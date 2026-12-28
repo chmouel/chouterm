@@ -2,13 +2,9 @@
 
 ## Current handoff
 
-**Phase 4.1 is implemented.** Mouse-aware programs receive taps and
-vertical swipes. Hold text for Copy, Share, Paste and More. More also
-opens the keyboard. Horizontal swipes are unassigned.
-
-The optimized build is installed. Check gestures on the phone before
-Phase 5 keyboard navigation. Keep workspace switching deferred. Physical
-keyboard and alternate-screen checks from earlier phases remain open.
+**Phase 5 is in progress.** Implement the two-row Whipit keyboard,
+JSON layout editor, prefix shortcuts and searchable snippets. Keep
+the Phase 4.1 hands-on phone check open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -248,6 +244,8 @@ resolved. The subsequent Back handler passed the emulator retest.
   scrolling to the selection. Test focus retention, new tabs inheriting
   the working directory without a naming prompt, moves between spaces,
   workspace and agent navigation, and attention indicators.
+- [x] Verify Whipit layout JSON, aligned columns, key sizes, macro
+  escapes, configurable prefix sequences and snippet persistence on the JVM.
 - [ ] Persist two aligned key rows with a navigation block, drag-and-drop
   editor, Min/S/M/L sizing, labels and escape macros. Test Ctrl, Alt, Shift,
   Escape, Tab, arrows, Home, End, Backspace, autocomplete, hold-to-repeat

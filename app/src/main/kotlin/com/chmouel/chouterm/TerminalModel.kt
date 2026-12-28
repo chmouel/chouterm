@@ -51,6 +51,10 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
 
+    fun keyboard(value: KeyboardLayout) = update(library.value.copy(keyboard = value))
+
+    fun snippets(value: List<Snippet>) = update(library.value.copy(snippets = value))
+
     fun addKey(key: VaultKey) {
         val current = library.value
         update(current.copy(keys = current.keys + key))

@@ -49,6 +49,8 @@ internal data class Library(
     val last: String = "",
     val appearance: Appearance = Appearance(),
     val keys: List<VaultKey> = emptyList(),
+    val keyboard: KeyboardLayout = KeyboardLayout.default,
+    val snippets: List<Snippet> = emptyList(),
 ) {
     fun withoutKey(key: VaultKey): Library {
         require(hosts.none { it.keyId == key.id })
@@ -71,12 +73,19 @@ internal class Hosts(private val context: Context) {
                 row.getString("pin"), row.getString("id"), row.optString("keyId"), row.optBoolean("core"), row.optString("focus"))
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
+        val snippets = data.optJSONArray("snippets") ?: JSONArray()
+        val keyboard = data.optString("keyboard").takeIf { it.isNotBlank() }?.let {
+            KeyboardLayout.parse(it, KeySize.valueOf(data.getString("keySize")), data.getString("prefix"))
+        } ?: KeyboardLayout.default
         return Library(hosts, data.getString("last"), Appearance(
             data.getBoolean("systemFont"), data.getInt("size").coerceIn(9, 22), data.getBoolean("light"),
             data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(1000, 50000),
         ), List(keys.length()) {
             val row = keys.getJSONObject(it)
             VaultKey(row.getString("id"), row.getString("name"), row.getString("encrypted"))
+        }, keyboard, List(snippets.length()) {
+            val row = snippets.getJSONObject(it)
+            Snippet(row.getString("id"), row.getString("title"), row.getString("command"), row.getBoolean("sendEnter"))
         })
     }
 
@@ -92,8 +101,13 @@ internal class Hosts(private val context: Context) {
         for (key in library.keys) {
             keys.put(JSONObject().put("id", key.id).put("name", key.name).put("encrypted", key.encrypted))
         }
+        val snippets = JSONArray(library.snippets.map {
+            JSONObject().put("id", it.id).put("title", it.title).put("command", it.command).put("sendEnter", it.sendEnter)
+        })
         val value = with(library.appearance) {
             JSONObject().put("hosts", rows).put("keys", keys).put("last", library.last)
+                .put("keyboard", library.keyboard.json()).put("keySize", library.keyboard.size.name)
+                .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("systemFont", systemFont).put("size", size).put("light", light)
                 .put("cursor", cursor).put("history", history).toString()
         }
