@@ -183,7 +183,11 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
                 Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     ids.forEach { id ->
-                        AssistChip(onClick = { add(ToolbarKey(id)) }, label = { Text(keyLabels.getValue(id)) })
+                        val icon = keyIcon(id)
+                        AssistChip(onClick = { add(ToolbarKey(id)) }, label = {
+                            if (icon == null) Text(keyLabels.getValue(id))
+                            else KeyIcon(icon, id.replace('_', ' '))
+                        })
                     }
                 }
             }
@@ -243,7 +247,9 @@ private fun EditableRows(layout: KeyboardLayout, activeRow: Int, selected: Slot?
                                 target = bounds.entries.firstOrNull { it.value.contains(point) }?.key
                             }
                         }.clickable { select(if (selected == at) null else at) }.padding(10.dp)) {
-                        Text(key.label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        val icon = keyIcon(key.id)
+                        if (icon != null) KeyIcon(icon, key.id.replace('_', ' '))
+                        else Text(key.label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

@@ -82,9 +82,15 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: B
             if (!repeated) click()
             repeated = false
         }.padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
+        val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        val icon = keyIcon(key.id, active)
+        if (icon != null) {
+            KeyIcon(icon, null, (size.symbol + 3).dp, tint)
+            return@Box
+        }
         val font = if (key.label.length == 1) size.symbol.sp else size.font.sp
         Text(key.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = font, lineHeight = font,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            color = tint)
     }
 }
 
