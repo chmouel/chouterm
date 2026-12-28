@@ -8,9 +8,36 @@
 mod vt {
     include!(concat!(env!("OUT_DIR"), "/vt.rs"));
 }
+mod terminal;
 
-use jni::{JNIEnv, objects::JObject, sys::jstring};
-use std::{ffi::CStr, ptr::null_mut};
+use jni::{
+    JNIEnv,
+    objects::{JByteArray, JObject},
+    sys::{jboolean, jbyteArray, jint, jintArray, jstring},
+};
+use std::{cell::RefCell, ffi::CStr, ptr::null_mut};
+use terminal::Terminal;
+
+// Each session has a dedicated HandlerThread. No pointers cross JNI.
+thread_local! {
+    static SESSION: RefCell<Option<Terminal>> = const { RefCell::new(None) };
+}
+
+fn with_terminal<T>(
+    env: &mut JNIEnv,
+    f: impl FnOnce(&mut Terminal) -> Result<T, i32>,
+) -> Option<T> {
+    let result =
+        SESSION.with_borrow_mut(|slot| slot.as_mut().ok_or(vt::GHOSTTY_INVALID_VALUE).and_then(f));
+    result
+        .map_err(|code| {
+            let _ = env.throw_new(
+                "java/lang/IllegalStateException",
+                format!("Ghostty error {code}"),
+            );
+        })
+        .ok()
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_version(
@@ -24,4 +51,116 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_version(
     let version = unsafe { CStr::from_ptr(ptr) };
     env.new_string(version.to_string_lossy())
         .map_or(null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_resize(
+    mut env: JNIEnv,
+    _: JObject,
+    cols: jint,
+    rows: jint,
+    width: jint,
+    height: jint,
+) {
+    if !(1..=1024).contains(&cols) || !(1..=512).contains(&rows) || width < 1 || height < 1 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "Invalid terminal geometry",
+        );
+        return;
+    }
+    let (cols, rows) = (cols as u16, rows as u16);
+    let result = SESSION.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(Terminal::new(cols, rows)?);
+        }
+        slot.as_mut()
+            .unwrap()
+            .resize(cols, rows, width as u32, height as u32)
+    });
+    if let Err(code) = result {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            format!("Ghostty resize error {code}"),
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_write(
+    mut env: JNIEnv,
+    _: JObject,
+    data: JByteArray,
+) {
+    if let Ok(bytes) = env.convert_byte_array(data) {
+        with_terminal(&mut env, |t| {
+            t.write(&bytes);
+            Ok(())
+        });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_scroll(
+    mut env: JNIEnv,
+    _: JObject,
+    delta: jint,
+) {
+    with_terminal(&mut env, |t| t.scroll(delta));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_key(
+    mut env: JNIEnv,
+    _: JObject,
+    key: jint,
+    mods: jint,
+    text: JByteArray,
+    base: jint,
+) -> jbyteArray {
+    let Ok(bytes) = env.convert_byte_array(text) else {
+        return null_mut();
+    };
+    let Some(encoded) = with_terminal(&mut env, |t| {
+        t.key(key as u32, mods as u16, &bytes, base as u32)
+    }) else {
+        return null_mut();
+    };
+    env.byte_array_from_slice(&encoded)
+        .map_or(null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_replies(
+    mut env: JNIEnv,
+    _: JObject,
+) -> jbyteArray {
+    let Some(bytes) = with_terminal(&mut env, Terminal::replies) else {
+        return null_mut();
+    };
+    env.byte_array_from_slice(&bytes)
+        .map_or(null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_frame(
+    mut env: JNIEnv,
+    _: JObject,
+    full: jboolean,
+) -> jintArray {
+    let Some(data) = with_terminal(&mut env, |t| t.frame(full != 0)) else {
+        return null_mut();
+    };
+    let Ok(array) = env.new_int_array(data.len() as i32) else {
+        return null_mut();
+    };
+    if env.set_int_array_region(&array, 0, &data).is_err() {
+        return null_mut();
+    }
+    array.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_close(_: JNIEnv, _: JObject) {
+    SESSION.with_borrow_mut(|slot| *slot = None);
 }

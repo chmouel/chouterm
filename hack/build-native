@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export ANDROID_NDK_HOME=$1
-out=$2
-shift 2
+if [[ $1 != test ]]; then
+    export ANDROID_NDK_HOME=$1
+    out=$2
+    shift 2
+    toolchain=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$root/build/native
 export ZIG_GLOBAL_CACHE_DIR=$work/zig-cache
 version=1.1.0
 vt=libghostty-vt-$version
-toolchain=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
 
 mkdir -p "$work"
 cd "$work"
@@ -33,6 +35,16 @@ fetch() {
 }
 fetch "$vt" e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
 fetch "$vt-deps" a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+
+if [[ $1 == test ]]; then
+    cd "$work/$vt"
+    zig build --system "../$vt-deps" -Dcpu=baseline -Doptimize=ReleaseFast -Dsimd=false -p ../host
+    cd "$root/native"
+    export GHOSTTY_DIR="$work/host"
+    export LD_LIBRARY_PATH="$GHOSTTY_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    cargo test --locked
+    exit
+fi
 
 for abi in "$@"; do
     case "$abi" in

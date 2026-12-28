@@ -2,11 +2,12 @@
 
 ## Current handoff
 
-**Phase 2 is in progress.** Gradle builds Rust and Ghostty. The debug APK
-and optimized phone APK both launch and call the native version API.
+**Phase 2 is in progress.** The local terminal renders Ghostty output. Try
+`report` for a cursor position reply, `alt` for the alternate screen and
+`stress` for a 20,000-line replay. There is no remote shell yet.
 
-**Next step** — Exercise RenderState with recorded output and a local input
-loop. Check rendering and input on the phone before expanding the UI.
+**Next step** — Verify rendering and input on the unlocked phone. The
+optimized APK installed and started, but the display was locked.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -17,8 +18,8 @@ Include the device and build variant for device checks.
 - [x] Adapt Liseur's wrapper and version catalog. Build debug, optimized
   and release under one application ID, `com.chmouel.chouterm`.
 - [x] Verify `make check release-apk bundle` in a clean source copy without
-  release credentials, local properties or sibling checkouts. Lint reported
-  seven warnings and no errors. There are no JVM tests yet.
+  release credentials, local properties or sibling checkouts. All three
+  targets passed from an archive of `ae5cd42` including the native builds.
 - [x] Verify in-place updates and phone selection. On the API 36
   `medium_phone` emulator, `make run-bg` launched debug. With a simulated
   phone serial routed to that emulator, `make run` launched optimized
@@ -42,15 +43,25 @@ downloads before unpacking. The version API guarantees a non-null pointer.
 Use recorded output and a local input loop so rendering can be tested
 independently of SSH.
 
-- [ ] Feed bytes on a native worker. Use Ghostty for emulation, scrollback,
+- [x] Feed bytes on a native worker. Use Ghostty for emulation, scrollback,
   modes and input encoding. Batch changed RenderState rows across JNI.
   Render with a hardware-accelerated Canvas in a custom Android View.
 - [ ] On a physical phone check combining marks, wide glyphs, colours,
   cursor, alternate screen and scrolling. Test hardware and soft input,
   terminal replies, rotation and IME resizing with grid and cell dimensions.
-- [ ] Replay heavy output and record frame responsiveness. Check inactive
-  sessions keep processing bytes without continuous drawing. Resolve
-  rendering and input failures before building the rest of the interface.
+- [x] Replay heavy output and record frame responsiveness. On the API 36
+  x86_64 debug emulator, a 20,000-line replay recorded 3 janky frames out
+  of 201 and a 26 ms 95th percentile in `dumpsys gfxinfo`. In a second run
+  the frame count stayed at 275 while backgrounded and the final line was
+  visible on resume.
+
+The emulator also exercised the soft keyboard, ADB key events, cursor
+reports, rotation, scrollback and alternate screen. Native tests cover
+graphemes, colours, resize, keyboard modes and per-terminal replies.
+
+Phase 2 code review approved in two rounds by `google/gemini-4-neon`.
+JNI now returns immediately on errors and Ghostty uses a stable callback
+buffer. Incremental tests cover scrolling and alternate-screen changes.
 
 ## 3. Use a plain SSH shell
 

@@ -1,4 +1,3 @@
 <resources>
     <string name="app_name" translatable="false">ChouTerm</string>
-    <string name="terminal_version" translatable="false">ChouTerm · libghostty-vt %1$s</string>
 </resources>

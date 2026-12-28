@@ -1,0 +1,257 @@
+package com.chmouel.chouterm
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.InputType
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+internal class TerminalView(context: Context, private val session: TerminalSession) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.MONOSPACE
+        textSize = 14f * density
+    }
+    private val fill = Paint()
+    private val cellWidth = ceil(ink.measureText("M")).toInt()
+    private val cellHeight = ceil(ink.descent() - ink.ascent() + 2 * density).toInt()
+    private val baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
+    private val inset = (8 * density).roundToInt()
+    private var grid: Grid? = null
+    private var rows = emptyArray<Array<Cell>?>()
+    private var bg = 0xff101318.toInt()
+    private var cursorX = -1
+    private var cursorY = -1
+    private var cursorStyle = 1
+    private var cursorColor = 0
+    private var generation = 0
+    private var drawFrame: ((IntArray) -> Unit)? = null
+    private var scrollPixels = 0f
+
+    private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
+
+    init {
+        isFocusableInTouchMode = true
+        isFocusable = true
+        isClickable = true
+        setDefaultFocusHighlightEnabled(false)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = connect()
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) connect() else disconnect()
+    }
+
+    override fun onDetachedFromWindow() {
+        disconnect()
+        super.onDetachedFromWindow()
+    }
+
+    private fun connect() {
+        if (!isAttachedToWindow || windowVisibility != VISIBLE || width == 0 || height == 0) return
+        val size = Grid(
+            ((width - 2 * inset) / cellWidth).coerceIn(1, 1024),
+            ((height - 2 * inset) / cellHeight).coerceIn(1, 512), cellWidth, cellHeight,
+        )
+        if (size == grid && drawFrame != null) return
+        grid = size
+        val epoch = ++generation
+        val draw = { frame: IntArray -> if (epoch == generation) applyFrame(frame) }
+        drawFrame = draw
+        session.attach(size, draw)
+    }
+
+    private fun disconnect() {
+        generation++
+        drawFrame?.let(session::detach)
+        drawFrame = null
+    }
+
+    private fun applyFrame(frame: IntArray) {
+        val cols = frame[0]
+        if (rows.size != frame[1]) rows = arrayOfNulls(frame[1])
+        bg = frame[2]
+        cursorX = frame[3]
+        cursorY = frame[4]
+        cursorStyle = frame[5]
+        cursorColor = frame[6]
+        var offset = 7
+        while (offset < frame.size) {
+            val y = frame[offset++]
+            rows[y] = Array(cols) {
+                val fg = frame[offset++]
+                val background = frame[offset++]
+                val flags = frame[offset++]
+                val length = frame[offset++]
+                val text = if (length == 0) "" else String(frame, offset, length)
+                offset += length
+                Cell(fg, background, flags, text)
+            }
+        }
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(bg)
+        canvas.save()
+        canvas.translate(inset.toFloat(), inset.toFloat())
+        for ((y, row) in rows.withIndex()) {
+            if (row == null) continue
+            val top = (y * cellHeight).toFloat()
+            val bottom = top + cellHeight
+            // Backgrounds first so a wide glyph can cover its trailing cell.
+            for ((x, c) in row.withIndex()) {
+                val left = (x * cellWidth).toFloat()
+                val inverse = c.flags and 16 != 0
+                fill.color = if (inverse) c.fg else c.bg
+                if (fill.color != bg) canvas.drawRect(left, top, left + cellWidth, bottom, fill)
+                if (x != cursorX || y != cursorY) continue
+                fill.color = cursorColor
+                when (cursorStyle) {
+                    0 -> canvas.drawRect(left, top, left + 2 * density, bottom, fill)
+                    2 -> canvas.drawRect(left, bottom - 2 * density, left + cellWidth, bottom, fill)
+                    3 -> {
+                        fill.style = Paint.Style.STROKE
+                        canvas.drawRect(left, top, left + cellWidth, bottom, fill)
+                        fill.style = Paint.Style.FILL
+                    }
+                    else -> canvas.drawRect(left, top, left + cellWidth, bottom, fill)
+                }
+            }
+            for ((x, cell) in row.withIndex()) {
+                if (cell.flags and 32 != 0 || cell.text.isEmpty()) continue
+                ink.color = when {
+                    x == cursorX && y == cursorY && cursorStyle == 1 -> bg
+                    cell.flags and 16 != 0 -> cell.bg
+                    else -> cell.fg
+                }
+                ink.isFakeBoldText = cell.flags and 1 != 0
+                ink.textSkewX = if (cell.flags and 2 != 0) -0.22f else 0f
+                ink.alpha = if (cell.flags and 4 != 0) 150 else 255
+                ink.isStrikeThruText = cell.flags and 64 != 0
+                ink.isUnderlineText = cell.flags and 0x700 != 0
+                canvas.drawText(cell.text, (x * cellWidth).toFloat(), top + baseline, ink)
+            }
+        }
+        canvas.restore()
+    }
+
+    override fun onCheckIsTextEditor() = true
+
+    private var connection = 0
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
+        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        val id = ++connection
+        return object : BaseInputConnection(this, true) {
+            private fun active() = id == connection && isAttachedToWindow && isFocused && drawFrame != null
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!active()) return false
+                editable?.clear()
+                text?.let { sendText(it.toString()) }
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                if (!active()) return false
+                val composing = editable?.toString().orEmpty()
+                editable?.clear()
+                sendText(composing)
+                return super.finishComposingText()
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                if (!active()) return false
+                if (!editable.isNullOrEmpty()) return super.deleteSurroundingText(beforeLength, afterLength)
+                repeat(beforeLength.coerceIn(0, 256)) { session.key(53, 0) }
+                repeat(afterLength.coerceIn(0, 256)) { session.key(68, 0) }
+                return true
+            }
+
+            override fun sendKeyEvent(event: KeyEvent): Boolean =
+                active() && (event.action != KeyEvent.ACTION_DOWN || onKeyDown(event.keyCode, event))
+
+            override fun closeConnection() {
+                if (connection == id) connection++
+                super.closeConnection()
+            }
+        }
+    }
+
+    private fun sendText(text: String) {
+        if (text.isEmpty()) return
+        if (text == "\n" || text == "\r") session.key(58, 0)
+        else session.key(0, 0, text)
+    }
+
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val key = when (code) {
+            in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 20 + code - KeyEvent.KEYCODE_A
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> 6 + code - KeyEvent.KEYCODE_0
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> 58
+            KeyEvent.KEYCODE_DEL -> 53
+            KeyEvent.KEYCODE_FORWARD_DEL -> 68
+            KeyEvent.KEYCODE_TAB -> 64
+            KeyEvent.KEYCODE_ESCAPE -> 120
+            KeyEvent.KEYCODE_DPAD_UP -> 78
+            KeyEvent.KEYCODE_DPAD_DOWN -> 75
+            KeyEvent.KEYCODE_DPAD_LEFT -> 76
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 77
+            KeyEvent.KEYCODE_MOVE_HOME -> 71
+            KeyEvent.KEYCODE_MOVE_END -> 69
+            KeyEvent.KEYCODE_PAGE_UP -> 74
+            KeyEvent.KEYCODE_PAGE_DOWN -> 73
+            KeyEvent.KEYCODE_SPACE -> 63
+            else -> 0
+        }
+        val point = event.getUnicodeChar(if (event.isShiftPressed) KeyEvent.META_SHIFT_ON else 0)
+        val text = if (point >= 32 && Character.isValidCodePoint(point) && point != 127) {
+            String(Character.toChars(point))
+        } else ""
+        if (key == 0 && text.isEmpty()) return super.onKeyDown(code, event)
+        val mods = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or
+            (if (event.isAltPressed) 4 else 0)
+        session.key(key, mods, text, event.getUnicodeChar(0).takeIf { it >= 32 } ?: 0)
+        return true
+    }
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(event: MotionEvent): Boolean {
+            scrollPixels = 0f
+            return true
+        }
+        override fun onSingleTapUp(e: MotionEvent) = performClick()
+        override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
+            scrollPixels += dy
+            val lines = (scrollPixels / cellHeight).toInt()
+            if (lines != 0) {
+                session.scroll(lines)
+                scrollPixels -= lines * cellHeight
+            }
+            return true
+        }
+    })
+
+    override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        requestFocus()
+        context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)
+        return true
+    }
+}

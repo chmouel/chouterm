@@ -22,7 +22,7 @@ the next phase and stop there unless the task spans phases.
 - Use the Gradle wrapper with JDK 17. Keep Android dependencies in
   `gradle/libs.versions.toml`. With AGP 9, use built-in Kotlin.
 - Native builds use Linux x86_64, Android SDK 37.1, NDK 27.1.12297006,
-  Zig 0.17.x and Rust stable. Install both targets with
+  Zig 0.17.x, libclang and Rust stable. Install both targets with
   `rustup target add aarch64-linux-android x86_64-linux-android`.
   Gradle calls `hack/build-native` to fetch and verify the pinned Ghostty
   source and dependencies. `make clean` preserves the shared native compiler

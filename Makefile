@@ -57,13 +57,17 @@ bundle:
 test-phone:
 	hack/test-phone
 
-test: test-phone
+.PHONY: test-native
+test-native:
+	hack/build-native test
+
+test: test-phone test-native
 	$(GRADLE) testDebugUnitTest
 
 lint:
 	$(GRADLE) lintDebug
 
-check: test-phone
+check: test-phone test-native
 	$(GRADLE) testDebugUnitTest lintDebug assembleDebug assembleOptimized
 
 clean:

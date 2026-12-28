@@ -1,0 +1,374 @@
+use crate::vt::*;
+use std::ptr::{from_mut, null};
+use std::{cell::RefCell, ffi::c_void, rc::Rc};
+
+type Result<T> = std::result::Result<T, GhosttyResult>;
+
+fn check(status: GhosttyResult) -> Result<()> {
+    if status == GHOSTTY_SUCCESS {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+#[derive(Default)]
+pub struct Terminal {
+    term: GhosttyTerminal,
+    state: GhosttyRenderState,
+    rows: GhosttyRenderStateRowIterator,
+    cells: GhosttyRenderStateRowCells,
+    encoder: GhosttyKeyEncoder,
+    event: GhosttyKeyEvent,
+    // The address passed to Ghostty must survive moves of Terminal.
+    replies: Rc<RefCell<Replies>>,
+}
+
+#[derive(Default)]
+struct Replies {
+    bytes: Vec<u8>,
+    overflow: bool,
+}
+
+unsafe extern "C" fn reply(_: GhosttyTerminal, data: *mut c_void, buf: *const u8, len: usize) {
+    // Ghostty invokes this synchronously during a terminal operation.
+    let mut replies = unsafe { &*data.cast::<RefCell<Replies>>() }.borrow_mut();
+    if len > 1024 * 1024 - replies.bytes.len() {
+        replies.overflow = true;
+    } else if len != 0 {
+        replies
+            .bytes
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(buf, len) });
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        unsafe {
+            ghostty_key_event_free(self.event);
+            ghostty_key_encoder_free(self.encoder);
+            ghostty_render_state_row_cells_free(self.cells);
+            ghostty_render_state_row_iterator_free(self.rows);
+            ghostty_render_state_free(self.state);
+            ghostty_terminal_free(self.term);
+        }
+    }
+}
+
+impl Terminal {
+    pub fn new(cols: u16, lines: u16) -> Result<Self> {
+        let mut t = Self::default();
+        unsafe {
+            check(ghostty_terminal_new(null(), &mut t.term, cols, lines))?;
+            check(ghostty_render_state_new(null(), &mut t.state))?;
+            check(ghostty_render_state_row_iterator_new(null(), &mut t.rows))?;
+            check(ghostty_render_state_row_cells_new(null(), &mut t.cells))?;
+            check(ghostty_key_encoder_new(null(), &mut t.encoder))?;
+            check(ghostty_key_event_new(null(), &mut t.event))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_USERDATA,
+                Rc::as_ptr(&t.replies).cast(),
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+                reply as *const c_void,
+            ))?;
+            let bg = GhosttyColorRgb {
+                r: 16,
+                g: 19,
+                b: 24,
+            };
+            let fg = GhosttyColorRgb {
+                r: 223,
+                g: 231,
+                b: 239,
+            };
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
+                (&raw const bg).cast(),
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
+                (&raw const fg).cast(),
+            ))?;
+        }
+        Ok(t)
+    }
+
+    pub fn resize(&mut self, cols: u16, lines: u16, width: u32, height: u32) -> Result<()> {
+        unsafe {
+            check(ghostty_terminal_resize(
+                self.term, cols, lines, width, height,
+            ))?;
+        }
+        Ok(())
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) {
+        unsafe { ghostty_terminal_vt_write(self.term, bytes.as_ptr(), bytes.len()) }
+    }
+
+    pub fn replies(&mut self) -> Result<Vec<u8>> {
+        let pending = self.replies.take();
+        if pending.overflow {
+            Err(GHOSTTY_OUT_OF_SPACE)
+        } else {
+            Ok(pending.bytes)
+        }
+    }
+
+    pub fn scroll(&mut self, delta: i32) -> Result<()> {
+        let behavior = GhosttyTerminalScrollViewport {
+            tag: if delta == 0 {
+                GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
+            } else {
+                GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA
+            },
+            value: GhosttyTerminalScrollViewportValue {
+                delta: delta as isize,
+            },
+        };
+        unsafe { check(ghostty_terminal_scroll_viewport(self.term, behavior)) }
+    }
+
+    pub fn key(&mut self, key: GhosttyKey, mods: u16, text: &[u8], base: u32) -> Result<Vec<u8>> {
+        let mut buffer = vec![0; text.len() + 128];
+        let mut written = 0;
+        unsafe {
+            check(ghostty_key_encoder_set_from_terminal(
+                self.encoder,
+                self.term,
+            ))?;
+            check(ghostty_key_event_set_action(
+                self.event,
+                GHOSTTY_KEY_ACTION_PRESS,
+            ))?;
+            check(ghostty_key_event_set_key(self.event, key))?;
+            check(ghostty_key_event_set_mods(self.event, mods))?;
+            check(ghostty_key_event_set_unshifted_codepoint(self.event, base))?;
+            check(ghostty_key_event_set_utf8(
+                self.event,
+                GhosttyString {
+                    ptr: text.as_ptr(),
+                    len: text.len(),
+                },
+            ))?;
+            let mut status = ghostty_key_encoder_encode(
+                self.encoder,
+                self.event,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut written,
+            );
+            if status == GHOSTTY_OUT_OF_SPACE {
+                buffer.resize(written, 0);
+                status = ghostty_key_encoder_encode(
+                    self.encoder,
+                    self.event,
+                    buffer.as_mut_ptr(),
+                    buffer.len(),
+                    &mut written,
+                );
+            }
+            ghostty_key_event_set_utf8(
+                self.event,
+                GhosttyString {
+                    ptr: null(),
+                    len: 0,
+                },
+            );
+            check(status)?;
+        }
+        buffer.truncate(written);
+        Ok(buffer)
+    }
+
+    // One JNI array per frame. Each row starts with its index and contains
+    // exactly cols records of (fg, bg, flags, codepoint count, codepoints...).
+    pub fn frame(&mut self, full: bool) -> Result<Vec<i32>> {
+        let mut cursor = GhosttyRenderStateCursor {
+            size: size_of::<GhosttyRenderStateCursor>(),
+            ..Default::default()
+        };
+        let mut colors = GhosttyRenderStateColors {
+            size: size_of::<GhosttyRenderStateColors>(),
+            ..Default::default()
+        };
+        let (mut cols, mut lines) = (0u16, 0u16);
+        unsafe {
+            check(ghostty_render_state_update(self.state, self.term))?;
+            check(ghostty_render_state_get(
+                self.state,
+                GHOSTTY_RENDER_STATE_DATA_COLS,
+                from_mut(&mut cols).cast(),
+            ))?;
+            check(ghostty_render_state_get(
+                self.state,
+                GHOSTTY_RENDER_STATE_DATA_ROWS,
+                from_mut(&mut lines).cast(),
+            ))?;
+            check(ghostty_render_state_get(
+                self.state,
+                GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                from_mut(&mut cursor).cast(),
+            ))?;
+            check(ghostty_render_state_get(
+                self.state,
+                GHOSTTY_RENDER_STATE_DATA_COLORS,
+                from_mut(&mut colors).cast(),
+            ))?;
+            check(ghostty_render_state_get(
+                self.state,
+                GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
+                from_mut(&mut self.rows).cast(),
+            ))?;
+        }
+        let visible = cursor.viewport_has_value && cursor.visible;
+        let mut frame = vec![
+            cols.into(),
+            lines.into(),
+            rgb(colors.background),
+            if visible {
+                cursor.viewport_x.into()
+            } else {
+                -1
+            },
+            cursor.viewport_y.into(),
+            cursor.visual_style as i32,
+            rgb(if colors.cursor_has_value {
+                colors.cursor
+            } else {
+                colors.foreground
+            }),
+        ];
+        let mut y = 0;
+        while unsafe {
+            if full {
+                ghostty_render_state_row_iterator_next(self.rows)
+            } else {
+                ghostty_render_state_row_iterator_next_dirty(self.rows, &mut y)
+            }
+        } {
+            frame.push(y.into());
+            unsafe {
+                check(ghostty_render_state_row_get(
+                    self.rows,
+                    GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                    from_mut(&mut self.cells).cast(),
+                ))?;
+                while ghostty_render_state_row_cells_next(self.cells) {
+                    self.append_cell(&mut frame, &colors)?;
+                }
+            }
+            if full {
+                y += 1;
+            }
+        }
+        unsafe {
+            check(ghostty_render_state_clean(self.state))?;
+        }
+        Ok(frame)
+    }
+
+    fn append_cell(&self, frame: &mut Vec<i32>, colors: &GhosttyRenderStateColors) -> Result<()> {
+        let mut fg = colors.foreground;
+        let mut bg = colors.background;
+        let mut style = GhosttyStyle::default();
+        let mut points = [0; 16];
+        let mut buf = GhosttyCodepointBuffer {
+            ptr: points.as_mut_ptr(),
+            cap: points.len(),
+            len: 0,
+        };
+        unsafe {
+            let get = |kind, out| ghostty_render_state_row_cells_get(self.cells, kind, out);
+            for (kind, color) in [
+                (GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &mut fg),
+                (GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &mut bg),
+            ] {
+                let status = get(kind, from_mut(color).cast());
+                if status != GHOSTTY_NO_VALUE {
+                    check(status)?;
+                }
+            }
+            check(get(
+                GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
+                from_mut(&mut style).cast(),
+            ))?;
+            let kind = GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF;
+            let status = get(kind, from_mut(&mut buf).cast());
+            frame.extend([rgb(fg), rgb(bg), style.flags.into(), buf.len as i32]);
+            if status == GHOSTTY_OUT_OF_SPACE {
+                let mut extra = vec![0; buf.len];
+                buf.ptr = extra.as_mut_ptr();
+                buf.cap = extra.len();
+                check(get(kind, from_mut(&mut buf).cast()))?;
+                frame.extend(extra.into_iter().map(|p| p as i32));
+            } else {
+                check(status)?;
+                frame.extend(points[..buf.len].iter().map(|&p| p as i32));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn rgb(c: GhosttyColorRgb) -> i32 {
+    i32::from_be_bytes([255, c.r, c.g, c.b])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_rows_include_graphemes_and_resolved_colours() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        t.frame(true).unwrap();
+        t.write("\x1b[38;2;12;34;56me\u{301}界".as_bytes());
+        let f = t.frame(false).unwrap();
+        assert_eq!(&f[3..5], &[3, 0]);
+        assert_eq!(f[7], 0);
+        assert_eq!(f[8] as u32, 0xff0c2238);
+        assert_eq!(&f[11..14], &[2, 101, 0x301]);
+        assert_eq!(&f[17..19], &[1, '界' as i32]);
+        assert_eq!(t.frame(false).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn keyboard_modes_and_replies_belong_to_one_terminal() {
+        let mut t = Terminal::new(30, 4).unwrap();
+        let mut other = Terminal::new(30, 4).unwrap();
+        t.write(b"abc\x1b[6n\x1b[?1h");
+        assert_eq!(t.replies().unwrap(), b"\x1b[1;4R");
+        assert!(other.replies().unwrap().is_empty());
+        assert_eq!(t.key(GHOSTTY_KEY_ARROW_UP, 0, b"", 0).unwrap(), b"\x1bOA");
+        assert_eq!(
+            other.key(GHOSTTY_KEY_ARROW_UP, 0, b"", 0).unwrap(),
+            b"\x1b[A"
+        );
+        assert_eq!(t.key(GHOSTTY_KEY_C, 2, b"c", 99).unwrap(), b"\x03");
+        assert_eq!(t.key(0, 0, "文".as_bytes(), 0).unwrap(), "文".as_bytes());
+    }
+
+    #[test]
+    fn resize_scrollback_and_alternate_screen() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        t.write(b"a\r\nb\r\nc\r\nd\r\ne");
+        assert_eq!(t.frame(true).unwrap()[12], 98);
+        t.scroll(-1).unwrap();
+        assert_eq!(t.frame(false).unwrap()[12], 97);
+        t.scroll(0).unwrap();
+        assert_eq!(t.frame(false).unwrap()[12], 98);
+        t.write(b"\x1b[?1049h\x1b[H!");
+        assert_eq!(t.frame(false).unwrap()[12], 33);
+        t.write(b"\x1b[?1049l");
+        assert_eq!(t.frame(false).unwrap()[12], 98);
+        t.resize(20, 6, 8, 16).unwrap();
+        assert_eq!(&t.frame(false).unwrap()[0..2], &[20, 6]);
+    }
+}
