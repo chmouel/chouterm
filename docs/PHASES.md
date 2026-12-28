@@ -7,8 +7,7 @@ settings. The plus button opens another shell on the active connection.
 A cold start opens a fresh shell on the last trusted host. Local remains
 available for `report`, `alt`, `copy`, `clear` and `stress`.
 
-**Next step** — Phase 4 starts with the standalone Herdr protocol and socket
-discovery. Keep the remaining physical keyboard and alternate-screen
+**Next step** — Start Phase 4 with the Herdr Core design review. Keep the remaining physical keyboard and alternate-screen
 checks open. No personal SSH credentials were used for device tests.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
@@ -123,6 +122,11 @@ device tests used the API 36 emulator, including removal of the test host
 and its encrypted credentials.
 
 ## 4. Attach to Herdr Core
+
+- [ ] Before implementation, iterate with Gemini Neon on several phone UI
+  proposals. Show how each handles spaces, tabs, panes and mobile focus
+  with the keyboard open. Compare tradeoffs, present mockups and agree on
+  a direction with the owner before building it.
 
 - [ ] Reuse Whipit's standalone `crates/herdr-protocol` with its licences
   and notices. Discover the remote hc socket. Test direct Unix socket
