@@ -17,6 +17,10 @@ concrete step. Leave unverified checks open. Run `reviou` on each phase,
 resolve blockers and record the verdict in the handoff. Once a phase passes, point to
 the next phase and stop there unless the task spans phases.
 
+Until all phases are complete, skip migration planning and implementation.
+Use the current data format directly. Ask before clearing data or changing
+saved credentials on a phone.
+
 ## Build and validation
 
 - Use the Gradle wrapper with JDK 17. Keep Android dependencies in
