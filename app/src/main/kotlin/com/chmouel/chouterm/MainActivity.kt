@@ -108,6 +108,42 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
+            if (current != null && core != null && core.tabs.isNotEmpty()) {
+                val session = current
+                val selected = core.tabs.find { it.id == focused?.tab }
+                TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
+                    if (status != ShellState.Active) return@TabRail
+                    if (tab == split) picking = true else {
+                        val pane = tab.panes.find { it.id == previous[tab.id] } ?: tab.panes.first()
+                        if (tab != selected) session.selectPane(core.target(tab, pane))
+                    }
+                }, { tab, to ->
+                    if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
+                }, { tab, active ->
+                    val pane = tab.panes.find { it.id == focused?.pane && tab == selected }
+                    TabLabel(tab.title, session.host.color, active, tab.panes.size > 1, pane?.title)
+                }) { tab, dismiss ->
+                    Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
+                    DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
+                        dismiss()
+                        model.close(session)
+                    })
+                }
+            } else {
+                TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
+                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active) }) { tab, dismiss ->
+                    if (!tab.host.core) DropdownMenuItem(text = { Text("New shell") }, onClick = {
+                        dismiss()
+                        model.open(tab.host)
+                    })
+                    DropdownMenuItem(text = {
+                        Text(if (tab.host.core) "Disconnect from host" else "Close tab", color = MaterialTheme.colorScheme.error)
+                    }, onClick = {
+                        dismiss()
+                        if (tab.host.core) model.close(tab) else closing = tab
+                    })
+                }
+            }
             Box {
                 var expanded by remember { mutableStateOf(false) }
                 val iconSize = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() }
@@ -123,42 +159,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
                     DropdownMenuItem(text = { Text("Settings") }, onClick = {
                         expanded = false
                         settings = true
-                    })
-                }
-            }
-            if (current != null && core != null && core.tabs.isNotEmpty()) {
-                val session = current
-                val selected = core.tabs.find { it.id == focused?.tab }
-                TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
-                    if (status != ShellState.Active) return@TabRail
-                    if (tab == split) picking = true else {
-                        val pane = tab.panes.find { it.id == previous[tab.id] } ?: tab.panes.first()
-                        if (tab != selected) session.selectPane(core.target(tab, pane))
-                    }
-                }, { tab, to ->
-                    if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
-                }, { tab, active ->
-                    val pane = tab.panes.find { it.id == focused?.pane && tab == selected }
-                    TabLabel(tab.title, session.host.color, active, tab == core.tabs.first(), tab.panes.size > 1, pane?.title)
-                }) { tab, dismiss ->
-                    Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
-                    DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
-                        dismiss()
-                        model.close(session)
-                    })
-                }
-            } else {
-                TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
-                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active, tab == tabs.first()) }) { tab, dismiss ->
-                    if (!tab.host.core) DropdownMenuItem(text = { Text("New shell") }, onClick = {
-                        dismiss()
-                        model.open(tab.host)
-                    })
-                    DropdownMenuItem(text = {
-                        Text(if (tab.host.core) "Disconnect from host" else "Close tab", color = MaterialTheme.colorScheme.error)
-                    }, onClick = {
-                        dismiss()
-                        if (tab.host.core) model.close(tab) else closing = tab
                     })
                 }
             }
@@ -393,19 +393,23 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
 }
 
 @Composable
-private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, first: Boolean, split: Boolean = false, pane: String? = null) {
+private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: Boolean = false, pane: String? = null) {
     val color = hostColors[colorIndex]
     val detail = pane?.takeIf { split && it != title && LocalDensity.current.fontScale <= 1.15f }
-    val width = if (split) Modifier.width(80.dp) else Modifier.widthIn(40.dp, 120.dp)
-    Box(Modifier.height(tabHeight).then(width).padding(start = if (first) 0.dp else 2.dp, end = 2.dp)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+    val width = if (split) Modifier.width(144.dp) else Modifier.widthIn(64.dp, 180.dp)
+    val pill = if (selected) color.copy(alpha = .18f) else Color.Transparent
+    Box(Modifier.height(tabHeight).then(width)
+        .padding(horizontal = 2.dp, vertical = if (split) 1.dp else 4.dp)
+        .background(pill, RoundedCornerShape(50))
+        .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f, fill = false)) {
                 Text(title, color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                 if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 2.dp), color = color)
+            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 5.dp), color = color)
         }
     }
 }
