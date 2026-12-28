@@ -114,11 +114,14 @@ internal class TerminalSelection(
     private fun x(at: Int, after: Boolean) = (at % cols + if (after) 1 else 0) * cw
     private fun y(at: Int) = (at / cols - top / cols) * ch
 
+    fun repositionToolbar() { mode?.invalidateContentRect() }
+
     override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
         val row = y(start).coerceIn(0, (grid.rows - 1) * ch)
         val left = if (y(start) == y(end)) x(start, false) else 0
         val right = if (y(start) == y(end)) x(end, true) else cols * cw
-        outRect.set(inset + left, inset + row, inset + right, inset + row + ch + (2 * radius).roundToInt())
+        val top = this.view.topInset + row
+        outRect.set(inset + left, top, inset + right, top + ch + (2 * radius).roundToInt())
     }
 
     fun draw(canvas: Canvas) {
@@ -149,7 +152,7 @@ internal class TerminalSelection(
     fun touch(event: MotionEvent): Boolean {
         if (!ready) return true
         val px = event.x - inset
-        val py = event.y - inset
+        val py = event.y - view.topInset
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val a = distance(start, false, px, py)

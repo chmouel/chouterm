@@ -43,8 +43,11 @@ internal class TerminalView(
     }
     private val fill = Paint()
     private val cellWidth = ink.measureText("M").roundToInt()
-    private val cellHeight = ceil(ink.descent() - ink.ascent()).toInt()
-    private val baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
+    private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
+    private var cellHeight = minCellHeight
+    private var baseline = 0f
+    internal var topInset = 0
+        private set
     private val inset = (4 * density).roundToInt()
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
@@ -86,11 +89,20 @@ internal class TerminalView(
 
     private fun connect() {
         if (!isAttachedToWindow || windowVisibility != VISIBLE || width == 0 || height == 0) return
+        // Spread spare pixels across rows instead of leaving a gap above the keys.
+        val count = (height / minCellHeight).coerceIn(1, 512)
+        cellHeight = (height / count).coerceIn(minCellHeight, minCellHeight + 2)
+        val previousInset = topInset
+        topInset = ((height - count * cellHeight) / 2).coerceAtLeast(0)
+        baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
         val size = Grid(
             ((width - 2 * inset) / cellWidth).coerceIn(1, 1024),
-            ((height - 2 * inset) / cellHeight).coerceIn(1, 512), cellWidth, cellHeight,
+            count, cellWidth, cellHeight,
         )
-        if (size == grid && drawFrame != null) return
+        if (size == grid && drawFrame != null) {
+            if (previousInset != topInset) selection?.repositionToolbar()
+            return
+        }
         selection?.finish()
         actions.dismiss()
         grid = size
@@ -152,7 +164,7 @@ internal class TerminalView(
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(bg)
         canvas.save()
-        canvas.translate(inset.toFloat(), inset.toFloat())
+        canvas.translate(inset.toFloat(), topInset.toFloat())
         for ((y, row) in rows.withIndex()) {
             if (row == null) continue
             val top = (y * cellHeight).toFloat()
@@ -535,7 +547,7 @@ internal class TerminalView(
             lastX = e.x
             lastY = e.y
             val x = lastX.toInt() - inset
-            val y = lastY.toInt() - inset
+            val y = lastY.toInt() - topInset
             val token = generation
             val channel = boundChannel
             // Wait before sending a click to a TUI or opening a link.
@@ -552,7 +564,7 @@ internal class TerminalView(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (valid()) tap(e.x.toInt() - inset, e.y.toInt() - inset, true)
+            if (valid()) tap(e.x.toInt() - inset, e.y.toInt() - topInset, true)
         }
 
         fun finishSwipe(event: MotionEvent) {
@@ -570,7 +582,7 @@ internal class TerminalView(
             scrollPixels += dy
             val lines = (scrollPixels / cellHeight).toInt()
             if (lines != 0) {
-                session.pointer(e.x.toInt() - inset, e.y.toInt() - inset, lines)
+                session.pointer(e.x.toInt() - inset, e.y.toInt() - topInset, lines)
                 scrollPixels -= lines * cellHeight
             }
             return true

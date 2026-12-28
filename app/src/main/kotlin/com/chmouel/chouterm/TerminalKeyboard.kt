@@ -29,7 +29,9 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, action
     val size = layout.size
     val columns = remember(layout) { layout.columns() }
     if (columns.isEmpty()) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp),
+    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         for ((top, bottom) in columns) {
             Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(2.dp)) {
