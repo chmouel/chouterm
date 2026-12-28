@@ -6,8 +6,9 @@
 `report` for a cursor position reply, `alt` for the alternate screen and
 `stress` for a 20,000-line replay. There is no remote shell yet.
 
-**Next step** — Finish terminal links, clipboard and shell integration before
-connecting SSH. Exercise paste and command output on the emulator.
+**Next step** — Verify live keyboard corrections and completion before SSH.
+Try `copy` for an OSC 52 offer. Tap a link to inspect its destination or
+long press for paste, selection and copy actions.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -61,6 +62,15 @@ independently of SSH.
 The emulator also exercised the soft keyboard, ADB key events, cursor
 reports, rotation, scrollback and alternate screen. Native tests cover
 graphemes, colours, resize, keyboard modes and per-terminal replies.
+
+- [x] Support OSC 0/2 titles, OSC 7 working directory, OSC 8 links, OSC 52
+  text offers and OSC 133 output markers. The API 36 debug emulator showed
+  both link destinations and pasted a confirmed OSC 52 copy into the prompt.
+  Clipboard reads from remote programs are disabled. Ghostty handles
+  bracketed paste. Native tests cover soft wraps, resize, the right margin
+  and alternate screens. Without output markers, select visible text.
+  The follow-up review by `google/gemini-4-neon` approved in two rounds.
+  Dialog previews escape control and formatting characters.
 
 Phase 2 code review approved in two rounds by `google/gemini-4-neon`.
 JNI now returns immediately on errors and Ghostty uses a stable callback

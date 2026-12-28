@@ -164,3 +164,64 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_frame(
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_close(_: JNIEnv, _: JObject) {
     SESSION.with_borrow_mut(|slot| *slot = None);
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_paste(
+    mut env: JNIEnv,
+    _: JObject,
+    text: JByteArray,
+) -> jbyteArray {
+    let Ok(bytes) = env.convert_byte_array(text) else {
+        return null_mut();
+    };
+    let Some(encoded) = with_terminal(&mut env, |t| {
+        t.paste(&bytes)?;
+        t.replies()
+    }) else {
+        return null_mut();
+    };
+    env.byte_array_from_slice(&encoded)
+        .map_or(null_mut(), |s| s.into_raw())
+}
+
+fn terminal_string(mut env: JNIEnv, read: impl FnOnce(&Terminal) -> Option<String>) -> jstring {
+    let Some(value) = with_terminal(&mut env, |t| Ok(read(t))).flatten() else {
+        return null_mut();
+    };
+    env.new_string(value).map_or(null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_link(
+    env: JNIEnv,
+    _: JObject,
+    x: jint,
+    y: jint,
+) -> jstring {
+    terminal_string(env, |t| t.link(x.try_into().ok()?, y.try_into().ok()?).ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_clipboard(
+    env: JNIEnv,
+    _: JObject,
+) -> jstring {
+    terminal_string(env, Terminal::clipboard)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_lastOutput(
+    env: JNIEnv,
+    _: JObject,
+) -> jstring {
+    terminal_string(env, |t| t.last_output().ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_metadata(
+    env: JNIEnv,
+    _: JObject,
+    title: jboolean,
+) -> jstring {
+    terminal_string(env, |t| t.metadata(title != 0).ok())
+}

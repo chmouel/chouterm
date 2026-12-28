@@ -10,6 +10,11 @@ internal object TerminalNative {
     external fun write(data: ByteArray)
     external fun scroll(delta: Int)
     external fun key(key: Int, mods: Int, text: ByteArray, base: Int): ByteArray
+    external fun paste(text: ByteArray): ByteArray
+    external fun clipboard(): String?
+    external fun link(x: Int, y: Int): String?
+    external fun lastOutput(): String?
+    external fun metadata(title: Boolean): String?
     external fun replies(): ByteArray
     external fun frame(full: Boolean): IntArray
     external fun close()

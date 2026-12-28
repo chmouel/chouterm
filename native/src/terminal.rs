@@ -1,3 +1,4 @@
+mod actions;
 use crate::vt::*;
 use std::ptr::{from_mut, null};
 use std::{cell::RefCell, ffi::c_void, rc::Rc};
@@ -26,6 +27,7 @@ pub struct Terminal {
 
 #[derive(Default)]
 struct Replies {
+    actions: actions::Actions,
     bytes: Vec<u8>,
     overflow: bool,
 }
@@ -75,6 +77,22 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                 reply as *const c_void,
             ))?;
+            let limit = 256 * 1024usize;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES,
+                (&raw const limit).cast(),
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                actions::clipboard as *const c_void,
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
+                actions::prompt as *const c_void,
+            ))?;
             let bg = GhosttyColorRgb {
                 r: 16,
                 g: 19,
@@ -113,11 +131,12 @@ impl Terminal {
     }
 
     pub fn replies(&mut self) -> Result<Vec<u8>> {
-        let pending = self.replies.take();
-        if pending.overflow {
+        let mut pending = self.replies.borrow_mut();
+        let bytes = std::mem::take(&mut pending.bytes);
+        if std::mem::take(&mut pending.overflow) {
             Err(GHOSTTY_OUT_OF_SPACE)
         } else {
-            Ok(pending.bytes)
+            Ok(bytes)
         }
     }
 
@@ -253,8 +272,20 @@ impl Terminal {
                 ghostty_render_state_row_iterator_next_dirty(self.rows, &mut y)
             }
         } {
-            frame.push(y.into());
             unsafe {
+                let mut row: GhosttyRow = 0;
+                let mut wraps = false;
+                check(ghostty_render_state_row_get(
+                    self.rows,
+                    GHOSTTY_RENDER_STATE_ROW_DATA_RAW,
+                    from_mut(&mut row).cast(),
+                ))?;
+                check(ghostty_row_get(
+                    row,
+                    GHOSTTY_ROW_DATA_WRAP,
+                    from_mut(&mut wraps).cast(),
+                ))?;
+                frame.push(i32::from(y) | (i32::from(wraps) << 16));
                 check(ghostty_render_state_row_get(
                     self.rows,
                     GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
@@ -301,7 +332,30 @@ impl Terminal {
             ))?;
             let kind = GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF;
             let status = get(kind, from_mut(&mut buf).cast());
-            frame.extend([rgb(fg), rgb(bg), style.flags.into(), buf.len as i32]);
+            let mut raw: GhosttyCell = 0;
+            let mut link = false;
+            let mut wide = GHOSTTY_CELL_WIDE_NARROW;
+            check(get(
+                GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW,
+                from_mut(&mut raw).cast(),
+            ))?;
+            check(ghostty_cell_get(
+                raw,
+                GHOSTTY_CELL_DATA_HAS_HYPERLINK,
+                from_mut(&mut link).cast(),
+            ))?;
+            check(ghostty_cell_get(
+                raw,
+                GHOSTTY_CELL_DATA_WIDE,
+                from_mut(&mut wide).cast(),
+            ))?;
+            let spacer = matches!(
+                wide,
+                GHOSTTY_CELL_WIDE_SPACER_TAIL | GHOSTTY_CELL_WIDE_SPACER_HEAD
+            );
+            let flags =
+                i32::from(style.flags) | (i32::from(link) << 16) | (i32::from(spacer) << 17);
+            frame.extend([rgb(fg), rgb(bg), flags, buf.len as i32]);
             if status == GHOSTTY_OUT_OF_SPACE {
                 let mut extra = vec![0; buf.len];
                 buf.ptr = extra.as_mut_ptr();

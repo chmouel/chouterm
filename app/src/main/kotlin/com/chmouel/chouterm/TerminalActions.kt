@@ -1,0 +1,140 @@
+package com.chmouel.chouterm
+
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.core.net.toUri
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.net.URI
+import java.net.URISyntaxException
+
+private val webAddress = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
+internal fun webLink(text: String): String? {
+    if (text.length > 8192 || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return null
+    val uri = try {
+        URI(text)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    return text.takeIf {
+        uri.scheme?.lowercase() in listOf("http", "https") && !uri.host.isNullOrEmpty() && uri.userInfo == null
+    }
+}
+
+internal fun addressAt(line: String, offset: Int): String? {
+    val match = webAddress.findAll(line).firstOrNull { offset in it.range } ?: return null
+    val address = match.value.trimEnd('.', ',', ';', '!', '?').let {
+        if (it.endsWith(')') && it.count { c -> c == ')' } > it.count { c -> c == '(' }) it.dropLast(1) else it
+    }
+    return webLink(address)
+}
+
+internal fun preview(text: String, limit: Int = 512) = buildString {
+    for (c in text.take(limit)) {
+        if (c.isISOControl() || c.category == CharCategory.FORMAT || c == '\u2028' || c == '\u2029') {
+            append("\\u").append(c.code.toString(16).padStart(4, '0'))
+        } else append(c)
+    }
+    if (text.length > limit) append("… (truncated)")
+}
+
+internal class TerminalActions(private val view: TerminalView, private val session: TerminalSession) {
+    private val context = view.context
+    private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
+    private var dialog: AlertDialog? = null
+
+    fun dismiss() {
+        dialog?.dismiss()
+        dialog = null
+    }
+
+    private fun show(builder: AlertDialog.Builder) {
+        if (!view.isAttachedToWindow || !view.isShown) return
+        dismiss()
+        dialog = builder.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun notify(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+
+    private fun copy(text: String) {
+        if (text.toByteArray().size > MAX_BYTES) return notify("Selection too large")
+        clipboard.setPrimaryClip(ClipData.newPlainText("ChouTerm", text))
+    }
+
+    fun offerCopy(text: String) {
+        if (!view.hasWindowFocus() || dialog?.isShowing == true) return
+        show(AlertDialog.Builder(context).setTitle("Copy from terminal?")
+            .setMessage(preview(text)).setPositiveButton("Copy") { _, _ -> copy(text) })
+    }
+
+    fun paste() {
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        if (text.isNullOrEmpty()) return notify("No text on clipboard")
+        if (text.length > MAX_BYTES || text.toByteArray().size > MAX_BYTES) return notify("Paste too large")
+        if (text.any { it.isISOControl() }) {
+            show(AlertDialog.Builder(context).setTitle("Paste may run commands")
+                .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> session.paste(text) })
+        } else {
+            session.paste(text)
+        }
+    }
+
+    fun link(target: String) {
+        val address = webLink(target)
+        val builder = AlertDialog.Builder(context).setTitle("Link destination").setMessage(preview(target))
+            .setNeutralButton("Copy link") { _, _ -> copy(target) }
+        if (address != null && target.length <= 512) builder.setPositiveButton("Open") { _, _ ->
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri().normalizeScheme())
+                    .addCategory(Intent.CATEGORY_BROWSABLE))
+            } catch (_: ActivityNotFoundException) {
+                notify("No browser available")
+            }
+        }
+        show(builder)
+    }
+
+    fun menu(line: String, screen: String) {
+        val items = linkedMapOf<String, () -> Unit>("Paste" to ::paste)
+        if (line.isNotBlank()) items["Copy line"] = { copy(line) }
+        items["Copy last output"] = { lastOutput(screen) }
+        items["Select text"] = { select(screen) }
+        val epoch = view.generation
+        session.query({ listOfNotNull(metadata(true), metadata(false)) }) { info ->
+            if (epoch != view.generation || !view.hasWindowFocus()) return@query
+            val title = info.joinToString("\n") { preview(it, 80) }
+            show(AlertDialog.Builder(context).setTitle(title.ifBlank { "Terminal" })
+                .setItems(items.keys.toTypedArray()) { _, i -> items.values.elementAt(i)() })
+        }
+    }
+
+    fun lastOutput(screen: String) {
+        val epoch = view.generation
+        session.query({ lastOutput() }) { value ->
+            if (epoch != view.generation || !view.isShown) return@query
+            if (value.isNullOrEmpty()) select(screen) else copy(value)
+        }
+    }
+
+    private fun select(screen: String) {
+        val text = TextView(context).apply {
+            typeface = resources.getFont(R.font.jetbrains_mono_nerd_regular)
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            this.text = screen
+            setTextIsSelectable(true)
+        }
+        show(AlertDialog.Builder(context).setTitle("Select text")
+            .setView(ScrollView(context).apply { addView(text) })
+            .setPositiveButton("Copy all") { _, _ -> copy(screen) })
+    }
+
+    private companion object {
+        const val MAX_BYTES = 256 * 1024
+    }
+}

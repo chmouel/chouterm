@@ -35,13 +35,16 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     private val inset = (8 * density).roundToInt()
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
+    private var wraps = BooleanArray(0)
+    private val actions = TerminalActions(this, session)
     private var bg = 0xff101318.toInt()
     private var cursorX = -1
     private var cursorY = -1
     private var cursorStyle = 1
     private var cursorColor = 0
-    private var generation = 0
-    private var drawFrame: ((IntArray) -> Unit)? = null
+    var generation = 0
+        private set
+    private var drawFrame: ((TerminalFrame) -> Unit)? = null
     private var scrollPixels = 0f
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
@@ -74,12 +77,18 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         if (size == grid && drawFrame != null) return
         grid = size
         val epoch = ++generation
-        val draw = { frame: IntArray -> if (epoch == generation) applyFrame(frame) }
+        val draw = { frame: TerminalFrame ->
+            if (epoch == generation) {
+                applyFrame(frame.data)
+                frame.clipboard?.let(actions::offerCopy)
+            }
+        }
         drawFrame = draw
         session.attach(size, draw)
     }
 
     private fun disconnect() {
+        actions.dismiss()
         generation++
         drawFrame?.let(session::detach)
         drawFrame = null
@@ -87,7 +96,10 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     private fun applyFrame(frame: IntArray) {
         val cols = frame[0]
-        if (rows.size != frame[1]) rows = arrayOfNulls(frame[1])
+        if (rows.size != frame[1]) {
+            rows = arrayOfNulls(frame[1])
+            wraps = BooleanArray(frame[1])
+        }
         bg = frame[2]
         cursorX = frame[3]
         cursorY = frame[4]
@@ -95,7 +107,9 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         cursorColor = frame[6]
         var offset = 7
         while (offset < frame.size) {
-            val y = frame[offset++]
+            val row = frame[offset++]
+            val y = row and 0xffff
+            wraps[y] = row and 0x10000 != 0
             rows[y] = Array(cols) {
                 val fg = frame[offset++]
                 val background = frame[offset++]
@@ -146,7 +160,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                 ink.typeface = faces[cell.flags and 3]
                 ink.alpha = if (cell.flags and 4 != 0) 150 else 255
                 ink.isStrikeThruText = cell.flags and 64 != 0
-                ink.isUnderlineText = cell.flags and 0x700 != 0
+                ink.isUnderlineText = cell.flags and (0x700 or LINK) != 0
                 canvas.drawText(cell.text, (x * cellWidth).toFloat(), top + baseline, ink)
             }
         }
@@ -187,6 +201,12 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                 return true
             }
 
+            override fun performContextMenuAction(id: Int): Boolean {
+                if (!active() || id != android.R.id.paste) return false
+                actions.paste()
+                return true
+            }
+
             override fun sendKeyEvent(event: KeyEvent): Boolean =
                 active() && (event.action != KeyEvent.ACTION_DOWN || onKeyDown(event.keyCode, event))
 
@@ -204,6 +224,12 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (event.isCtrlPressed && event.isShiftPressed) {
+            when (code) {
+                KeyEvent.KEYCODE_V -> { actions.paste(); return true }
+                KeyEvent.KEYCODE_C -> { actions.lastOutput(visibleText()); return true }
+            }
+        }
         val key = when (code) {
             in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 20 + code - KeyEvent.KEYCODE_A
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> 6 + code - KeyEvent.KEYCODE_0
@@ -234,12 +260,68 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         return true
     }
 
+    private fun StringBuilder.appendRow(y: Int, limit: Int = Int.MAX_VALUE) {
+        val row = rows[y] ?: return
+        for (x in 0 until minOf(limit, row.size)) {
+            val cell = row[x]
+            if (cell.flags and SPACER == 0) {
+                append(if (cell.flags and 32 != 0 || cell.text.isEmpty()) " " else cell.text)
+            }
+        }
+    }
+
+    private fun visibleText() = buildString {
+        for (y in rows.indices) {
+            appendRow(y)
+            if (!wraps[y]) {
+                while (endsWith(' ')) deleteCharAt(lastIndex)
+                append('\n')
+            }
+        }
+    }.trimEnd()
+
+    private fun tap(event: MotionEvent, longPress: Boolean): Boolean {
+        if (rows.isEmpty()) return performClick()
+        val x = ((event.x.toInt() - inset) / cellWidth).coerceAtLeast(0)
+        val y = ((event.y.toInt() - inset) / cellHeight).coerceIn(rows.indices)
+        val cell = rows[y]?.getOrNull(x)
+        if (!longPress && cell != null && cell.flags and LINK != 0) {
+            val epoch = generation
+            session.query({ link(x, y) }) { target ->
+                if (epoch == generation && hasWindowFocus() && target != null) actions.link(target)
+            }
+            return true
+        }
+        var first = y
+        while (first > 0 && wraps[first - 1]) first--
+        var last = y
+        while (last < rows.lastIndex && wraps[last]) last++
+        val line = buildString { for (i in first..last) appendRow(i) }.trimEnd()
+        if (longPress) {
+            actions.menu(line, visibleText())
+            return true
+        }
+        val offset = buildString {
+            for (i in first until y) appendRow(i)
+            appendRow(y, x)
+        }.length
+        val link = addressAt(line, offset) ?: return performClick()
+        actions.link(link)
+        return true
+    }
+
+    private companion object {
+        const val LINK = 1 shl 16
+        const val SPACER = 1 shl 17
+    }
+
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean {
             scrollPixels = 0f
             return true
         }
-        override fun onSingleTapUp(e: MotionEvent) = performClick()
+        override fun onSingleTapUp(e: MotionEvent) = tap(e, false)
+        override fun onLongPress(e: MotionEvent) { tap(e, true) }
         override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
             scrollPixels += dy
             val lines = (scrollPixels / cellHeight).toInt()

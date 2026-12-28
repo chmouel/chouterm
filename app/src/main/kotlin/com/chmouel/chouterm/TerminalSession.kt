@@ -6,18 +6,20 @@ import android.os.Looper
 
 internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val cellHeight: Int)
 
+internal data class TerminalFrame(val data: IntArray, val clipboard: String?)
+
 internal class TerminalSession : AutoCloseable {
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private var grid: Grid? = null
-    private var screen: ((IntArray) -> Unit)? = null
+    private var screen: ((TerminalFrame) -> Unit)? = null
     private var full = false
     private var scheduled = false
     private var dirty = false
     private val loop = LocalTerminal(worker, ::output)
 
-    fun attach(size: Grid, draw: (IntArray) -> Unit) {
+    fun attach(size: Grid, draw: (TerminalFrame) -> Unit) {
         worker.post {
             val first = grid == null
             if (size != grid) {
@@ -31,7 +33,7 @@ internal class TerminalSession : AutoCloseable {
         }
     }
 
-    fun detach(draw: (IntArray) -> Unit) {
+    fun detach(draw: (TerminalFrame) -> Unit) {
         worker.post { if (screen === draw) screen = null }
     }
 
@@ -41,6 +43,23 @@ internal class TerminalSession : AutoCloseable {
             TerminalNative.scroll(0)
             loop.input(TerminalNative.key(key, mods, text.toByteArray(), base))
             invalidate()
+        }
+    }
+
+    fun paste(text: String) {
+        worker.post {
+            if (grid == null) return@post
+            TerminalNative.scroll(0)
+            loop.input(TerminalNative.paste(text.toByteArray()))
+            invalidate()
+        }
+    }
+
+    fun <T> query(read: TerminalNative.() -> T, result: (T) -> Unit) {
+        worker.post {
+            if (screen == null) return@post
+            val value = TerminalNative.read()
+            main.post { result(value) }
         }
     }
 
@@ -73,7 +92,7 @@ internal class TerminalSession : AutoCloseable {
                 scheduled = false
                 return@postDelayed
             }
-            val frame = TerminalNative.frame(full)
+            val frame = TerminalFrame(TerminalNative.frame(full), TerminalNative.clipboard())
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.
