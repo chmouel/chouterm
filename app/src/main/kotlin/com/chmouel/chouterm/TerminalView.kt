@@ -31,9 +31,9 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
     private val fill = Paint()
     private val cellWidth = ink.measureText("M").roundToInt()
-    private val cellHeight = ceil(ink.descent() - ink.ascent() + 2 * density).toInt()
+    private val cellHeight = ceil(ink.descent() - ink.ascent()).toInt()
     private val baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
-    private val inset = (8 * density).roundToInt()
+    private val inset = (4 * density).roundToInt()
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
     private var wraps = BooleanArray(0)

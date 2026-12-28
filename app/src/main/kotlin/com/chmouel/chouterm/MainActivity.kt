@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private val tabHeight = 40.dp
+
 @Composable
 private fun Workspace(model: TerminalModel, resumed: Boolean) {
     val library by model.library.collectAsState()
@@ -105,11 +107,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 var expanded by remember { mutableStateOf(false) }
                 val iconSize = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() }
-                IconButton(onClick = { expanded = true }, enabled = loaded, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { expanded = true }, enabled = loaded, modifier = Modifier.size(tabHeight)) {
                     Icon(painterResource(R.drawable.ic_more), contentDescription = "Menu",
                         modifier = Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
                 }
@@ -196,7 +198,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     if (showing) {
         BackHandler { picking = false }
         Box(Modifier.fillMaxSize().clickable { picking = false }.safeDrawingPadding().imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 48.dp)) {
+            .padding(start = 16.dp, end = 16.dp, top = tabHeight)) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp, shadowElevation = 10.dp,
                 modifier = Modifier.widthIn(max = 350.dp).fillMaxWidth()) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
@@ -394,8 +396,8 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
 private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, first: Boolean, split: Boolean = false, pane: String? = null) {
     val color = hostColors[colorIndex]
     val detail = pane?.takeIf { split && it != title && LocalDensity.current.fontScale <= 1.15f }
-    val width = if (split) Modifier.width(96.dp) else Modifier.widthIn(48.dp, 132.dp)
-    Box(Modifier.height(48.dp).then(width).padding(start = if (first) 0.dp else 4.dp, end = 4.dp)) {
+    val width = if (split) Modifier.width(80.dp) else Modifier.widthIn(40.dp, 120.dp)
+    Box(Modifier.height(tabHeight).then(width).padding(start = if (first) 0.dp else 2.dp, end = 2.dp)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f, fill = false)) {
                 Text(title, color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
@@ -403,7 +405,7 @@ private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, first: B
                 if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 3.dp), color = color)
+            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 2.dp), color = color)
         }
     }
 }
