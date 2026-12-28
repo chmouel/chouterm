@@ -2,10 +2,9 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** Check Ctrl+D and TG on the optimized ARM64
-phone build. Next implement moving tabs between
-workspaces. Keep agent status and other hardware checks open, including
-screen-off battery use.
+**Phase 5 and 6 navigation.** Check tab moves and Ctrl+D on the last
+tab of a workspace on the optimized ARM64 phone build. Next implement
+file sharing over SFTP. Keep the remaining hardware checks open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -147,8 +146,9 @@ the live layout. Treat missing or stale hints as optional. Prefer the last
 valid mobile selection, then the first live terminal in layout order.
 Keep phone focus independent after connection. Reconnect by stable IDs.
 After a terminal exits, keep focus in the split if possible, otherwise
-prefer the nearest surviving tab to the left, then the right. Stay in
-the same workspace and block input until a live pane is attached.
+prefer the nearest surviving tab to the left, then the right. When the
+workspace empties, resume a recent live pane or a neighboring workspace.
+Block input until a live pane is attached.
 
 - [x] Design C approved by `google/gemini-4-neon` in two rounds.
   Show the selected pane beneath the active split tab title in the same
@@ -173,10 +173,8 @@ the same workspace and block input until a live pane is attached.
   and removal of stale panes after layout changes.
 - [x] On the API 36 debug emulator, Ctrl+D returned from a new shell to
   the tab on its left, selected a surviving split pane, and opened the
-  right neighbor when the first tab closed. The final exit left input
-  blocked without changing workspaces. `make check` passed (36 JVM
-  and 27 Rust tests). Gemini 4 Neon approved in two rounds after
-  the fix for concurrent exits.
+  right neighbor when the first tab closed. Closing the last shell of a new
+  workspace returned to the previous split pane with the keyboard open.
 - [x] Test missing terminals, network loss and suspend/resume, including a
   reconnect completed during suspension. Verify focused-first recovery and
   no duplicate input or mutations. Exercise Claude Code and Codex remotely.
@@ -262,8 +260,14 @@ resolved. The subsequent Back handler passed the emulator retest.
 - [x] Show only the selected workspace on the terminal rail. Use TG to
   switch workspaces or expand one to choose a tab or pane. WJ and WK
   cycle live workspaces. JP and JA visit agents across workspaces.
-- [ ] Verify agent attention changes on the phone and implement moving
-  tabs between workspaces.
+- [x] Long-press a Herdr tab to move it to another shared workspace.
+  Moving an active tab keeps its pane attached. Moving a background tab
+  leaves focus in place. Empty workspaces can receive tabs. Verified
+  both cases on the API 36 debug emulator, including a split, a return
+  move to an empty workspace and cancellation on a concurrent rename.
+  `make check` passed (37 JVM and 30 Rust tests). Gemini 4 Neon approved
+  in two rounds. Automatic workspace changes require a confirmed exit.
+- [ ] Verify agent attention changes on the phone.
 - [x] Verify Whipit layout JSON, aligned columns, key sizes, macro
   escapes, configurable prefix sequences and snippet persistence on the JVM.
 - [x] Import two keyboard rows from JSON, preview them in the visual

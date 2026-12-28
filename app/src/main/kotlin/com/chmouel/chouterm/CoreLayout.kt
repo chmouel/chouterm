@@ -38,10 +38,13 @@ internal data class CoreLayout(
     val channel: Long,
     val notice: String?,
     val idle: List<Long> = emptyList(),
+    private val emptySpaces: List<CoreSpace> = emptyList(),
 ) {
     private val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
+
+    val moveTargets = if (shared) (spaces + emptySpaces).filter { it.shared && it.id != space } else emptyList()
 
     fun sameActionSource(other: CoreLayout?) = other != null && channel == other.channel &&
         version == other.version && space == other.space && focus == other.focus && shared == other.shared
@@ -82,9 +85,10 @@ internal data class CoreLayout(
                 CoreFocus(it.getString("space"), it.getString("tab"), it.getString("pane"), it.getString("terminal"), it.getLong("created"))
             }
             val idle = root.getJSONArray("idle")
-            return CoreLayout(layout.getString("space"), layout.getLong("version"), spaces,
+            val (live, empty) = spaces.partition { it.tabs.isNotEmpty() }
+            return CoreLayout(layout.getString("space"), layout.getLong("version"), live,
                 focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") },
-                List(idle.length()) { idle.getLong(it) })
+                List(idle.length()) { idle.getLong(it) }, empty)
         }
     }
 }

@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
@@ -132,6 +135,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
     var pending by remember(current, core?.version, status) { mutableStateOf<Pair<CoreTab, CoreTab>?>(null) }
+    var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
@@ -156,6 +160,12 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         pane?.title.takeIf { active }, agentMark(pane?.agent))
                 }) { tab, dismiss ->
                     Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
+                    if (status == ShellState.Active && focused != null && core.moveTargets.isNotEmpty()) {
+                        DropdownMenuItem(text = { Text("Move to workspace…") }, onClick = {
+                            dismiss()
+                            moving = if (tab == selected) focused else session.target(core, tab)
+                        })
+                    }
                     DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
                         dismiss()
                         model.close(session)
@@ -274,6 +284,15 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             }
         }
     }
+    if (core != null) moving?.let { source ->
+        val tab = core.tabs.find { t -> t.id == source.tab && t.panes.any { core.target(t, it) == source } }
+        if (tab != null && core.moveTargets.isNotEmpty()) {
+            MoveTabDialog(tab, core.moveTargets, { moving = null }) { destination ->
+                moving = null
+                current.moveTab(core, source, destination)
+            }
+        }
+    }
     pending?.let { (from, to) ->
         Confirm("Move ${from.title}?", "This also reorders tabs on the desktop.", "Move", { pending = null }) {
             pending = null
@@ -340,6 +359,44 @@ private data class TabDrag(val index: Int, val left: Float, val width: Int, val 
             ?: return items.lastOrNull()?.index ?: index
         return if (next.index > index) next.index - 1 else next.index
     }
+}
+
+@Composable
+private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, dismiss: () -> Unit, move: (String) -> Unit) {
+    var selected by remember { mutableStateOf<String?>(null) }
+    val destination = targets.find { it.id == selected }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Move to workspace") },
+        text = {
+            Column {
+                Text("Moving “${tab.title}” also moves it on the desktop.",
+                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                    targets.forEach { space ->
+                        val checked = destination == space
+                        Row(Modifier.fillMaxWidth().selectable(checked, role = Role.RadioButton,
+                            onClick = { selected = space.id }).heightIn(min = 52.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = checked, onClick = null)
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(space.title, style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                val count = space.tabs.size
+                                Text(if (count == 1) "1 tab" else "$count tabs",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = destination != null, onClick = { destination?.let { move(it.id) } }) { Text("Move") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -425,9 +482,12 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
                     alpha = if (index == held?.index) 0f else 1f
                 }.pointerInput(tab) {
                     awaitEachGesture {
-                        awaitFirstDown()
-                        // The rail needs the release event to finish a hold or drag.
-                        if (waitForUpOrCancellation() != null && drag == null) onSelect(tab)
+                        val down = awaitFirstDown()
+                        // The parent may have already cleared its drag on this release.
+                        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                        if (drag == null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                            onSelect(tab)
+                        }
                     }
                 }.semantics {
                     onClick { onSelect(tab); true }

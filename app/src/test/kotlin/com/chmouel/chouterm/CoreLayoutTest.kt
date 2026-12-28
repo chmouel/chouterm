@@ -12,6 +12,7 @@ class CoreLayoutTest {
     private val packet = """
         {"idle":[],"channel":9,"focus":{"space":"a","tab":"tests","pane":"one","terminal":"t1","created":3},
         "layout":{"space":"a","version":4,"spaces":[
+          {"id":"empty","title":"Empty","shared":true,"tabs":[]},
           {"id":"a","title":"Work","shared":true,"tabs":[{"id":"tests","title":"Tests","panes":[
             {"id":"one","title":"pytest","terminal":"t1","created":3,"agent":null,"status":"unknown"},
             {"id":"two","title":"Review","terminal":"t2","created":1,"agent":"codex","status":"working"}]}]},
@@ -20,6 +21,15 @@ class CoreLayoutTest {
         ]}}
     """.trimIndent()
     private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+
+    @Test fun moveTargetsIncludeEmptySharedSpacesButSkipCurrentAndVirtualSpaces() {
+        assertEquals(listOf("empty"), layout.moveTargets.map { it.id })
+        assertEquals(listOf("a", "b"), layout.spaces.map { it.id })
+        assertTrue(layout.copy(space = "b").moveTargets.isEmpty())
+        val shared = layout.spaces.last().copy(shared = true)
+        assertEquals(listOf("b", "empty"), layout.copy(spaces = listOf(layout.spaces.first(), shared))
+            .moveTargets.map { it.id })
+    }
 
     @Test fun agentMarksFollowCoreIdentifiersAndIgnoreUnknownPrograms() {
         assertEquals(AgentMark.Codex, agentMark(layout.nextAgent(1)?.let { focus ->

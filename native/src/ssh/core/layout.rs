@@ -195,14 +195,19 @@ impl Layout {
                     });
                 }
             }
-            if !item.tabs.is_empty() {
+            // Empty desktop workspaces can receive a tab, but cannot be focused.
+            if !item.tabs.is_empty()
+                || desktop_spaces
+                    .get(location.space.as_str())
+                    .is_some_and(|s| s["tabs"].as_array().is_some_and(Vec::is_empty))
+            {
                 spaces.push(item);
             }
         }
         let selected = spaces
             .iter()
-            .find(|s| s.id == space)
-            .or_else(|| spaces.first().filter(|_| initial));
+            .find(|s| s.id == space && !s.tabs.is_empty())
+            .or_else(|| spaces.iter().find(|s| initial && !s.tabs.is_empty()));
         Ok(Self {
             space: selected.map_or_else(|| space.to_owned(), |s| s.id.clone()),
             version: docs.get(&document_key()).map_or(0, |d| d.version),
@@ -263,6 +268,32 @@ impl Layout {
                     .chain(&tabs[index + 1..])
                     .find_map(|tab| tab.panes.iter().find_map(|pane| surviving(tab, pane)))
             })
+    }
+
+    pub fn resume_if_empty(&mut self, previous: &Self, recent: Option<&Focus>) -> Option<Focus> {
+        if self.current().is_some_and(|s| !s.tabs.is_empty()) {
+            return None;
+        }
+        if let Some(focus) = recent
+            && self.switch(focus)
+        {
+            return Some(focus.clone());
+        }
+        let live = |id: &str| self.spaces.iter().any(|s| s.id == id && !s.tabs.is_empty());
+        let neighbor = previous
+            .spaces
+            .iter()
+            .position(|s| s.id == self.space)
+            .and_then(|i| {
+                previous.spaces[..i]
+                    .iter()
+                    .rev()
+                    .chain(&previous.spaces[i + 1..])
+                    .find(|s| live(&s.id))
+            });
+        let destination = neighbor.or_else(|| self.spaces.iter().find(|s| !s.tabs.is_empty()))?;
+        self.space = destination.id.clone();
+        self.resolve(&Focus::default(), true)
     }
 
     pub fn switch(&mut self, target: &Focus) -> bool {
@@ -348,6 +379,43 @@ impl Layout {
         let index = tabs.iter().position(|t| t["id"] == after)?;
         tabs.insert(index + 1, tab);
         doc.write(&document_key(), value).ok()
+    }
+
+    pub fn transfer(
+        &self,
+        doc: &Document,
+        version: u64,
+        source: &Focus,
+        destination: &str,
+    ) -> Option<DocSetParams> {
+        use herdr_protocol::hc::edits::{Change, Edit};
+        use projection::{SpaceLocation, TabLocation};
+        if version != self.version
+            || version != doc.version
+            || !self.shared()
+            || source.space != self.space
+            || !self.contains(source)
+            || !self.spaces.iter().any(|s| s.id == destination && s.shared)
+        {
+            return None;
+        }
+        let location = |space: &str| SpaceLocation {
+            key: document_key(),
+            space: space.to_owned(),
+            virtual_space: false,
+        };
+        let edit = Edit {
+            key: document_key(),
+            change: Change::MoveTab {
+                tab: TabLocation {
+                    space: location(&source.space),
+                    tab: source.tab.clone(),
+                    virtual_tab: false,
+                },
+                destination: location(destination),
+            },
+        };
+        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
     }
 
     pub fn reorder(
@@ -487,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn exit_prefers_siblings_then_left_then_right_without_crossing_workspaces() {
+    fn exit_prefers_siblings_then_left_then_right_within_workspace() {
         let (snapshot, docs, hint) = fixture();
         let read = || Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
         let before = read();
@@ -518,6 +586,88 @@ mod tests {
         assert!(before.after_exit(&closed, &next).is_none());
         next.spaces.retain(|s| s.id != "work");
         assert!(before.after_exit(&closed, &next).is_none());
+    }
+
+    #[test]
+    fn empty_workspace_returns_to_recent_live_pane_or_neighbor() {
+        let (snapshot, docs, hint) = fixture();
+        let before = Layout::read(&snapshot, &docs, "other", true).unwrap();
+        let mut next = Layout::read(&snapshot, &docs, "work", true).unwrap();
+        let recent = next.resolve(&hint, false).unwrap();
+        next.space = "other".into();
+        assert!(next.resume_if_empty(&before, Some(&recent)).is_none());
+        next.spaces[0].tabs.clear();
+        assert_eq!(
+            next.resume_if_empty(&before, Some(&recent)),
+            Some(recent.clone())
+        );
+        assert_eq!(next.space, "work");
+        next.space = "other".into();
+        next.spaces.remove(0);
+        let stale = Focus {
+            created: 9,
+            ..recent
+        };
+        assert_eq!(
+            next.resume_if_empty(&before, Some(&stale))
+                .unwrap()
+                .terminal,
+            "t2"
+        );
+        next.spaces.clear();
+        assert!(next.resume_if_empty(&before, None).is_none());
+    }
+
+    #[test]
+    fn transfer_moves_the_whole_split_and_rejects_stale_or_invalid_targets() {
+        let (snapshot, docs, hint) = fixture();
+        let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let mut source = layout.resolve(&hint, false).unwrap();
+        let doc = docs.get(&document_key()).unwrap();
+        let moved = layout.transfer(doc, 5, &source, "other").unwrap();
+        assert_eq!(moved.version, 5);
+        assert_eq!(
+            moved.value["spaces"][0]["tabs"][1],
+            doc.value["spaces"][1]["tabs"][1]
+        );
+        assert_eq!(
+            moved.value["spaces"][1]["tabs"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(moved.value["spaces"][1]["tabs"][0]["extra"], 42);
+        assert_eq!(moved.value["extra"], doc.value["extra"]);
+        assert!(layout.transfer(doc, 4, &source, "other").is_none());
+        assert!(layout.transfer(doc, 5, &source, "work").is_none());
+        assert!(layout.transfer(doc, 5, &source, "missing").is_none());
+        source.created += 1;
+        assert!(layout.transfer(doc, 5, &source, "other").is_none());
+    }
+
+    #[test]
+    fn moving_the_only_tab_keeps_an_empty_destination_for_the_return_trip() {
+        let (snapshot, docs, _) = fixture();
+        let layout = Layout::read(&snapshot, &docs, "other", true).unwrap();
+        let mut source = layout.resolve(&Focus::default(), true).unwrap();
+        let moved = layout
+            .transfer(docs.get(&document_key()).unwrap(), 5, &source, "work")
+            .unwrap();
+        let mut updated = Documents::default();
+        updated
+            .apply(
+                document_key(),
+                Document {
+                    value: moved.value,
+                    version: 6,
+                },
+            )
+            .unwrap();
+        let next = Layout::read(&snapshot, &updated, "other", true).unwrap();
+        assert_eq!(next.space, "work");
+        source.space = "work".into();
+        assert!(
+            next.transfer(updated.get(&document_key()).unwrap(), 6, &source, "other")
+                .is_some()
+        );
     }
 
     #[test]

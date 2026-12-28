@@ -171,6 +171,15 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
+    fun moveTab(current: CoreLayout, source: CoreFocus, destination: String) {
+        if (!canInput || !current.sameActionSource(layout.value)) return
+        val command = org.json.JSONObject().put("source", source.json()).put("destination", destination)
+            .put("version", current.version).put("channel", current.channel).toString()
+        worker.post {
+            if (!SshNative.select(id, command)) end()
+        }
+    }
+
     fun reorder(version: Long, from: String, to: String) {
         if (!active || layout.value?.version != version) return
         val command = org.json.JSONObject().put("version", version).put("from", from).put("to", to)

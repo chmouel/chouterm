@@ -104,6 +104,12 @@ pub enum Selection {
         nonce: String,
         name: Option<String>,
     },
+    Transfer {
+        source: Focus,
+        destination: String,
+        version: u64,
+        channel: u32,
+    },
     Move {
         from: String,
         to: String,
@@ -606,7 +612,7 @@ impl Viewer {
         link: &mut Link<S>,
     ) -> Result<bool> {
         let mut detached = false;
-        let next = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+        let mut next = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
         for i in (0..self.idle.len()).rev() {
             if !next.contains(&self.idle[i].focus) {
                 link.detach(self.idle.remove(i).channel).await?;
@@ -632,6 +638,9 @@ impl Viewer {
                 })
             {
                 target = Some(last.focus.clone());
+            }
+            if exited && target.is_none() {
+                target = next.resume_if_empty(&self.layout, self.idle.last().map(|p| &p.focus));
             }
             link.detach(self.channel).await?;
             self.channel = 0;
@@ -755,6 +764,41 @@ impl Viewer {
                         }
                     } else {
                         self.notice = Some("Unknown shortcut");
+                    }
+                    dirty = true;
+                }
+                Some(Input::Select(Selection::Transfer {
+                    source,
+                    destination,
+                    version,
+                    channel,
+                })) => {
+                    let params = self
+                        .docs
+                        .get(&document_key())
+                        .filter(|_| channel != 0 && channel == self.channel)
+                        .and_then(|d| self.layout.transfer(d, version, &source, &destination));
+                    self.notice = Some("Layout changed. Move cancelled.");
+                    if let Some(params) = params {
+                        if matches!(
+                            link.call(Request::doc_set(params)).await?,
+                            Some(Response::DocSet(_))
+                        ) {
+                            // The attachment belongs to the terminal, independent of its workspace.
+                            let moved = |f: &Focus| f.space == source.space && f.tab == source.tab;
+                            if let Some(focus) = self.focus.as_mut().filter(|f| moved(f)) {
+                                focus.space.clone_from(&destination);
+                                self.layout.space.clone_from(&destination);
+                            }
+                            for pane in &mut self.idle {
+                                if moved(&pane.focus) {
+                                    pane.focus.space.clone_from(&destination);
+                                }
+                            }
+                            self.notice = None;
+                        }
+                        self.fetch(link).await?;
+                        self.reload_layout(link).await?;
                     }
                     dirty = true;
                 }
