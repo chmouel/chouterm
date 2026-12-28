@@ -415,23 +415,25 @@ mod tests {
         a.write(b"a\r\nb\r\nc\r\nd");
         SESSION.with_borrow_mut(|slot| *slot = Some(a));
         switch_pane(7, 9);
-        let mut b = Terminal::new(10, 4).unwrap();
-        b.write(b"B");
+        let mut b = Terminal::new(10, 2).unwrap();
+        b.write(b"\x1b[?1049hB");
         SESSION.with_borrow_mut(|slot| *slot = Some(b));
         idle_output(b"\x02\x07\0\0\0\r\ne\x1b[6n\x1b]52;c;SGk=\x07");
         switch_pane(9, 7);
         SESSION.with_borrow_mut(|slot| {
             let t = slot.as_mut().unwrap();
-            assert_eq!(t.frame(true).unwrap()[12], b'b' as i32);
+            let frame = t.frame(true).unwrap();
+            assert_eq!((frame[1], frame[7], frame[13]), (4, 0, b'b' as i32));
             t.scroll(-1).unwrap();
-            assert_eq!(t.frame(true).unwrap()[12], b'a' as i32);
+            assert_eq!(t.frame(true).unwrap()[13], b'a' as i32);
             assert!(t.clipboard().is_none());
             assert!(t.replies().unwrap().is_empty());
         });
         switch_pane(0, 9);
         assert!(IDLE.with_borrow(|idle| idle.is_empty()));
         SESSION.with_borrow_mut(|slot| {
-            assert_eq!(slot.take().unwrap().frame(true).unwrap()[12], b'B' as i32)
+            let frame = slot.take().unwrap().frame(true).unwrap();
+            assert_eq!((frame[1], frame[7], frame[13]), (2, 1, b'B' as i32));
         });
     }
 }

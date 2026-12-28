@@ -53,7 +53,7 @@ internal class TerminalSelection(
     private var edge = 0
     private var scrolling = false
     private var touchX = 0
-    private var touchY = 0
+    private var touchY = 0f
     private var line = ""
     private var link: String? = null
 
@@ -161,7 +161,7 @@ internal class TerminalSelection(
         val row = y(start).coerceIn(0, (grid.rows - 1) * ch)
         val left = if (y(start) == y(end)) x(start, false) else 0
         val right = if (y(start) == y(end)) x(end, true) else cols * cw
-        val top = this.view.topInset + row
+        val top = (this.view.topInset + row).coerceIn(0, (view.height - ch).coerceAtLeast(0))
         outRect.set(inset + left, top, inset + right, top + ch + (2 * radius).roundToInt())
     }
 
@@ -202,10 +202,10 @@ internal class TerminalSelection(
             }
             MotionEvent.ACTION_MOVE -> if (draggingStart != null) {
                 touchX = (px / cw).roundToInt()
-                touchY = ((py - radius) / ch).roundToInt() - 1
+                touchY = event.y
                 edge = when {
-                    py < ch -> -1
-                    py > (grid.rows - 1) * ch -> 1
+                    event.y < ch -> -1
+                    event.y > view.height - ch -> 1
                     else -> 0
                 }
                 move()
@@ -221,7 +221,7 @@ internal class TerminalSelection(
     }
 
     private fun move() {
-        val row = touchY.coerceIn(0, grid.rows - 1)
+        val row = (((touchY - view.topInset - radius) / ch).roundToInt() - 1).coerceIn(0, grid.rows - 1)
         val first = draggingStart ?: return
         val col = (touchX - if (first) 0 else 1).coerceIn(0, cols - 1)
         val at = top + row * cols + view.snapColumn(col, row, first)
@@ -234,6 +234,14 @@ internal class TerminalSelection(
         if (edge == 0 || scrolling || view.selection !== this) return
         scrolling = true
         val delta = edge
+        if (view.pan(delta * ch) != 0) {
+            move()
+            view.postDelayed({
+                scrolling = false
+                scroll()
+            }, 55)
+            return
+        }
         session.query({ selectionFrame(delta) }) { frame ->
             scrolling = false
             if (view.selection !== this || frame == null || top == frame.last() * cols) return@query

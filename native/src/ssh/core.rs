@@ -416,14 +416,8 @@ impl Viewer {
             }
             self.channel = pane.channel;
             self.focus = Some(target);
-            if pane.size.columns != self.size.columns
-                || pane.size.rows != self.size.rows
-                || pane.size.cell != self.size.cell
-            {
-                for (kind, data) in self.size.updates()? {
-                    link.frame(self.channel, kind, data).await?;
-                }
-            }
+            // Android chooses the size after seeing this pane's active screen.
+            self.size = pane.size;
             return Ok(());
         }
         if let Some(Response::TerminalAttach(attached)) = link
@@ -864,7 +858,14 @@ impl Viewer {
                     }
                 }
                 Some(Input::Resize(size)) => {
-                    self.size = geometry(size)?;
+                    let next = geometry(size)?;
+                    if next.columns == self.size.columns
+                        && next.rows == self.size.rows
+                        && next.cell == self.size.cell
+                    {
+                        continue;
+                    }
+                    self.size = next;
                     if self.channel != 0 {
                         for (kind, data) in self.size.updates()? {
                             link.frame(self.channel, kind, data).await?;

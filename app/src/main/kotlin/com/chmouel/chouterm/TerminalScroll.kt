@@ -6,7 +6,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
-internal class TerminalScroll(val channel: Long, private val cellHeight: Int) {
+internal class TerminalScroll(
+    val channel: Long,
+    private val cellHeight: Int,
+    private val pan: (Int) -> Int = { 0 },
+) {
     private var pixels = 0f
     private var glide: OverScroller? = null
     private var previousY = 0
@@ -19,6 +23,7 @@ internal class TerminalScroll(val channel: Long, private val cellHeight: Int) {
 
     fun lines(delta: Float): Int {
         pixels += delta
+        pixels -= pan(pixels.toInt())
         val count = (pixels / cellHeight).toInt()
         pixels -= count * cellHeight
         return count

@@ -56,6 +56,15 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             Choice("Scrollback lines", history.map { "${it / 1000}k" }, history.indexOf(style.history)) {
                 apply(style.copy(history = history[it]))
             }
+            Choice("Resize terminal for keyboard", KeyboardResize.entries.map { it.name }, style.keyboardResize.ordinal) {
+                apply(style.copy(keyboardResize = KeyboardResize.entries[it]))
+            }
+            Text(when (style.keyboardResize) {
+                KeyboardResize.Off -> "Keep the terminal size fixed and scroll to show the cursor."
+                KeyboardResize.Auto -> "Resize full-screen apps like Vim. In a shell, scroll to show the cursor."
+                KeyboardResize.Always -> "Fit every terminal above the keyboard."
+            }, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Section("Input")
             Link("Keyboard", "Key rows, size and Herdr prefix") { page = "keyboard" }
             Link("Snippets", when (val n = library.snippets.size) { 0 -> "None saved"; 1 -> "1 saved"; else -> "$n saved" }) {

@@ -298,10 +298,13 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             key(current.id, library.appearance) {
                 val session = current
                 var terminal by remember { mutableStateOf<TerminalView?>(null) }
+                val density = LocalDensity.current
+                val overlap = WindowInsets.ime.exclude(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                 AndroidView(factory = { context ->
-                    TerminalView(context, session, library.appearance, changeSize = { size ->
-                        model.style(model.library.value.appearance.copy(size = size))
-                    }) { model.navigate(session, it) }
+                    TerminalView(context, session, library.appearance,
+                        keyboardOverlap = { overlap.getBottom(density) },
+                        changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
+                    ) { model.navigate(session, it) }
                         .also { terminal = it }
                 },
                     update = { it.bind(core?.channel ?: 0L, showing) },

@@ -40,6 +40,7 @@ internal data class Appearance(
     val light: Boolean = false,
     val cursor: Int = 1,
     val history: Int = 10000,
+    val keyboardResize: KeyboardResize = KeyboardResize.Auto,
 )
 
 internal data class VaultKey(
@@ -83,6 +84,7 @@ internal class Hosts(private val context: Context) {
         return Library(hosts, data.getString("last"), Appearance(
             data.getBoolean("systemFont"), data.getInt("size").coerceIn(9, 22), data.getBoolean("light"),
             data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(1000, 50000),
+            KeyboardResize.entries.find { it.name == data.optString("keyboardResize") } ?: KeyboardResize.Auto,
         ), List(keys.length()) {
             val row = keys.getJSONObject(it)
             val id = row.getString("id")
@@ -115,7 +117,7 @@ internal class Hosts(private val context: Context) {
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("systemFont", systemFont).put("size", size).put("light", light)
-                .put("cursor", cursor).put("history", history).toString()
+                .put("cursor", cursor).put("history", history).put("keyboardResize", keyboardResize.name).toString()
         }
         context.settings.edit { it[libraryKey] = value }
     }

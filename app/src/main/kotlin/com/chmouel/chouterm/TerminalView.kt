@@ -62,6 +62,7 @@ internal class TerminalView(
     context: Context,
     private val session: TerminalSession,
     private val style: Appearance,
+    private val keyboardOverlap: () -> Int,
     private val changeSize: (Int) -> Unit,
     private val navigate: (String) -> Unit,
 ) : View(context) {
@@ -86,8 +87,8 @@ internal class TerminalView(
     private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
     private var cellHeight = minCellHeight
     private var baseline = 0f
-    internal var topInset = 0
-        private set
+    private val viewport = KeyboardViewport()
+    internal val topInset get() = viewport.topInset
     private val inset = (4 * density).roundToInt()
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
@@ -126,20 +127,21 @@ internal class TerminalView(
         super.onDetachedFromWindow()
     }
 
-    private fun connect() {
+    private fun connect(rendered: Grid? = grid) {
         if (!isAttachedToWindow || windowVisibility != VISIBLE || width == 0 || height == 0) return
         // Spread spare pixels across rows instead of leaving a gap above the keys.
-        val count = (height / minCellHeight).coerceIn(1, 512)
-        cellHeight = (height / count).coerceIn(minCellHeight, minCellHeight + 2)
-        val previousInset = topInset
-        topInset = ((height - count * cellHeight) / 2).coerceAtLeast(0)
+        val gridHeight = style.keyboardResize.gridHeight(height, keyboardOverlap(), session.alternateScreen)
+        val count = (gridHeight / minCellHeight).coerceIn(1, 512)
+        cellHeight = (gridHeight / count).coerceIn(minCellHeight, minCellHeight + 2)
+        viewport.layout(height, count, cellHeight, if (selection == null) cursorY else -1)
         baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
         val size = Grid(
             ((width - 2 * inset) / cellWidth).coerceIn(1, 1024),
             count, cellWidth, cellHeight,
         )
-        if (size == grid && drawFrame != null) {
-            if (previousInset != topInset) selection?.repositionToolbar()
+        if (size == grid && size == rendered && drawFrame != null) {
+            selection?.repositionToolbar()
+            invalidate()
             return
         }
         selection?.finish()
@@ -150,8 +152,19 @@ internal class TerminalView(
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
                 if (selection == null) {
-                    frame.images?.let { images = it }
-                    applyFrame(frame.data)
+                    val alternate = frame.data[7] != 0
+                    val changed = session.alternateScreen != alternate
+                    if (changed) {
+                        session.alternateScreen = alternate
+                        viewport.follow(-1, resume = true)
+                    }
+                    if (frame.grid != grid || changed && style.keyboardResize == KeyboardResize.Auto) {
+                        connect(frame.grid)
+                    }
+                    if (frame.grid == grid) {
+                        frame.images?.let { images = it }
+                        applyFrame(frame.data)
+                    }
                     frame.clipboard?.let(actions::offerCopy)
                 }
             }
@@ -184,7 +197,8 @@ internal class TerminalView(
         cursorY = frame[4]
         cursorStyle = frame[5]
         cursorColor = frame[6]
-        var offset = 7
+        if (!frozen) viewport.follow(cursorY)
+        var offset = 8
         val limit = if (frozen) frame.lastIndex else frame.size
         while (offset < limit) {
             val row = frame[offset++]
@@ -217,6 +231,7 @@ internal class TerminalView(
             if (row == null) continue
             val top = (y * cellHeight).toFloat()
             val bottom = top + cellHeight
+            if (scale == 1f && (bottom + topInset <= 0 || top + topInset >= height)) continue
             // Backgrounds first so a wide glyph can cover its trailing cell.
             for ((x, c) in row.withIndex()) {
                 val left = (x * cellWidth).toFloat()
@@ -278,6 +293,7 @@ internal class TerminalView(
             selection?.finish()
             showKeyboardOnFocus = false
             clearModifiers()
+            if (channel != boundChannel) viewport.follow(-1, resume = true)
             boundChannel = channel
             picking = blocked
             actions.dismiss()
@@ -315,9 +331,21 @@ internal class TerminalView(
 
     private fun takeMods(): Int = modifiers.also { modifiers = locked }
 
+    private fun beginInput() {
+        touches.stopScroll()
+        viewport.follow(cursorY, resume = true)
+        invalidate()
+    }
+
+    internal fun pan(delta: Int): Int {
+        val consumed = viewport.pan(delta)
+        if (consumed != 0) invalidate()
+        return consumed
+    }
+
     private fun modifiedText(value: String): Boolean {
         if (modifiers == 0 || !acceptsInput()) return false
-        touches.stopScroll()
+        beginInput()
         val mods = takeMods()
         val c = value.single().lowercaseChar()
         val code = when (c) {
@@ -332,7 +360,7 @@ internal class TerminalView(
 
     fun sendMacro(text: String) {
         if (!acceptsInput()) return
-        touches.stopScroll()
+        beginInput()
         restartEditor()
         clearModifiers()
         session.raw(text)
@@ -340,7 +368,7 @@ internal class TerminalView(
 
     fun press(key: ToolbarKey, prefix: String) {
         if (!acceptsInput()) return
-        touches.stopScroll()
+        beginInput()
         val id = key.id
         val bit = modifierBits[id]
         if (bit != null) {
@@ -385,7 +413,7 @@ internal class TerminalView(
 
     fun paste(text: String) {
         if (!acceptsInput()) return
-        touches.stopScroll()
+        beginInput()
         restartEditor()
         session.paste(text)
     }
@@ -415,7 +443,7 @@ internal class TerminalView(
         info.configureTerminal(session.suggestions)
         val input = TerminalEditor(
             this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null },
-            { touches.stopScroll(); session.edit(it) },
+            { beginInput(); session.edit(it) },
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
             actions::paste, ::restartEditor, ::modifiedText,
         )
@@ -425,7 +453,7 @@ internal class TerminalView(
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         if (!acceptsInput()) return super.onKeyDown(code, event)
-        touches.stopScroll()
+        beginInput()
         if (code == KeyEvent.KEYCODE_DEL && modifiers == 0 && event.hasNoModifiers()) {
             if (editor?.deleteSurroundingText(1, 0) == true) return true
         }
@@ -611,7 +639,7 @@ internal class TerminalView(
             }
             startX = event.x
             startY = event.y
-            motion = TerminalScroll(boundChannel, cellHeight)
+            motion = TerminalScroll(boundChannel, cellHeight, ::pan)
             vertical = null
             epoch = generation
             startChannel = boundChannel
@@ -675,7 +703,7 @@ internal class TerminalView(
             if (vertical != true || !valid() || !session.canInput ||
                 motion?.fling(context, height, velocityX, velocityY) != true) return false
             flingX = e.x.toInt() - inset
-            flingY = e.y.toInt() - topInset
+            flingY = e.y.toInt()
             postOnAnimation(this)
             return true
         }
@@ -687,7 +715,7 @@ internal class TerminalView(
                 return
             }
             val lines = scroll.nextLines()
-            if (lines != 0) session.pointer(flingX, flingY, lines, scroll, momentum = true)
+            if (lines != 0) session.pointer(flingX, flingY - topInset, lines, scroll, momentum = true)
             if (scroll.gliding) postOnAnimation(this)
         }
     }

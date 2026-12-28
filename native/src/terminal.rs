@@ -342,13 +342,18 @@ impl Terminal {
             } else {
                 -1
             },
-            cursor.viewport_y.into(),
+            if cursor.viewport_has_value {
+                cursor.viewport_y.into()
+            } else {
+                -1
+            },
             cursor.visual_style as i32,
             rgb(if colors.cursor_has_value {
                 colors.cursor
             } else {
                 colors.foreground
             }),
+            i32::from(!actions::primary(self.term)),
         ];
         let mut y = 0;
         while unsafe {
@@ -481,11 +486,22 @@ mod tests {
         t.write("\x1b[38;2;12;34;56me\u{301}界".as_bytes());
         let f = t.frame(false).unwrap();
         assert_eq!(&f[3..5], &[3, 0]);
-        assert_eq!(f[7], 0);
-        assert_eq!(f[8] as u32, 0xff0c2238);
-        assert_eq!(&f[11..14], &[2, 101, 0x301]);
-        assert_eq!(&f[17..19], &[1, '界' as i32]);
-        assert_eq!(t.frame(false).unwrap().len(), 7);
+        assert_eq!(f[8], 0);
+        assert_eq!(f[9] as u32, 0xff0c2238);
+        assert_eq!(&f[12..15], &[2, 101, 0x301]);
+        assert_eq!(&f[18..20], &[1, '界' as i32]);
+        assert_eq!(t.frame(false).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn frame_tracks_screen_changes_independently_of_mouse_reporting() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        t.write(b"\x1b[?1000h");
+        assert_eq!(t.frame(true).unwrap()[7], 0);
+        t.write(b"\x1b[?1049h");
+        assert_eq!(t.frame(false).unwrap()[7], 1);
+        t.write(b"\x1b[?1049l");
+        assert_eq!(t.frame(false).unwrap()[7], 0);
     }
 
     #[test]
@@ -535,15 +551,15 @@ mod tests {
     fn resize_scrollback_and_alternate_screen() {
         let mut t = Terminal::new(10, 4).unwrap();
         t.write(b"a\r\nb\r\nc\r\nd\r\ne");
-        assert_eq!(t.frame(true).unwrap()[12], 98);
+        assert_eq!(t.frame(true).unwrap()[13], 98);
         t.scroll(-1).unwrap();
-        assert_eq!(t.frame(false).unwrap()[12], 97);
+        assert_eq!(t.frame(false).unwrap()[13], 97);
         t.scroll(0).unwrap();
-        assert_eq!(t.frame(false).unwrap()[12], 98);
+        assert_eq!(t.frame(false).unwrap()[13], 98);
         t.write(b"\x1b[?1049h\x1b[H!");
-        assert_eq!(t.frame(false).unwrap()[12], 33);
+        assert_eq!(t.frame(false).unwrap()[13], 33);
         t.write(b"\x1b[?1049l");
-        assert_eq!(t.frame(false).unwrap()[12], 98);
+        assert_eq!(t.frame(false).unwrap()[13], 98);
         t.resize(20, 6, 8, 16).unwrap();
         assert_eq!(&t.frame(false).unwrap()[0..2], &[20, 6]);
     }

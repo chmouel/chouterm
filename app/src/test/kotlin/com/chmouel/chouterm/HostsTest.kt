@@ -85,7 +85,7 @@ class HostsTest {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
             focus = CoreFocus("work", "build", "logs", "t3", 3).encode())
-        val saved = Library(listOf(host, second), host.id, Appearance(true, 18, true, 2, 50000))
+        val saved = Library(listOf(host, second), host.id, Appearance(true, 18, true, 2, 50000, KeyboardResize.Always))
         Hosts(app).save(saved)
         assertEquals(saved, Hosts(app).load())
         Hosts(app).save(Library())

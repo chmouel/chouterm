@@ -12,7 +12,12 @@ import kotlin.concurrent.thread
 
 internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val cellHeight: Int)
 
-internal data class TerminalFrame(val data: IntArray, val clipboard: String?, val images: TerminalImages?)
+internal data class TerminalFrame(
+    val data: IntArray,
+    val clipboard: String?,
+    val images: TerminalImages?,
+    val grid: Grid,
+)
 
 internal sealed interface ShellState {
     data object Locked : ShellState
@@ -37,6 +42,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     val active get() = !closed && state.value == ShellState.Active
     @Volatile var showKeyboard = false
     var suggestions = true
+    var alternateScreen = false
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -118,6 +124,11 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         if (!SshNative.send(id, bytes, layout.value?.channel ?: 0L)) end()
     }
 
+    private fun resizeRemote(size: Grid) {
+        if (active && !SshNative.resize(id, size.cols, size.rows,
+                size.cols * size.cellWidth, size.rows * size.cellHeight)) end()
+    }
+
     fun attach(size: Grid, style: Appearance, draw: (TerminalFrame) -> Unit) {
         worker.post {
             if (closed) return@post
@@ -125,8 +136,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             if (size != grid) {
                 TerminalNative.resize(size.cols, size.rows, size.cellWidth, size.cellHeight)
                 grid = size
-                if (!first && active && !SshNative.resize(id, size.cols, size.rows,
-                        size.cols * size.cellWidth, size.rows * size.cellHeight)) end()
+                if (!first) resizeRemote(size)
             }
             if (style != appearance) {
                 TerminalNative.configure(style.light, style.cursor, style.history)
@@ -222,7 +232,12 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             val keep = previous in next.idle
             if (keep) idleSettings[previous] = grid to appearance
             TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
-            if (cached?.first != grid) grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
+            // Keep the cached grid until its first frame tells the view which screen is active.
+            val restored = cached?.first
+            if (restored != null) grid = restored
+            else grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
+            // Reconcile any resize in flight during the switch. Core suppresses identical sizes.
+            if (next.channel != 0L) grid?.let(::resizeRemote)
             if (cached?.second != appearance) appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
         }
         layout.value = next
@@ -372,7 +387,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             val channel = layout.value?.channel
             val data = TerminalNative.frame(full)
             val images = TerminalNative.images()?.let(imageCache::load)
-            val frame = TerminalFrame(data, TerminalNative.clipboard(), images)
+            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, requireNotNull(grid))
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.

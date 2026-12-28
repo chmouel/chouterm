@@ -22,7 +22,7 @@ impl Drop for Marker {
     }
 }
 
-fn primary(term: GhosttyTerminal) -> bool {
+pub(super) fn primary(term: GhosttyTerminal) -> bool {
     let mut screen = GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
     unsafe {
         ghostty_terminal_get(
