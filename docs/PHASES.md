@@ -2,9 +2,9 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** Check tab moves and Ctrl+D on the last
-tab of a workspace on the optimized ARM64 phone build. Next implement
-file sharing over SFTP. Keep the remaining hardware checks open.
+**Phase 6 file sharing.** Test sharing and picking files in plain SSH
+and Herdr on the optimized phone build. Tab moves and the Ctrl+D
+workspace fallback still need phone checks. Next verify OSC 133.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -369,10 +369,21 @@ overlapping activities and stale notification actions.
 
 - [ ] Verify OSC 133 Copy last output with the in-place selection fallback
   for missing or expired markers. Test search, external links and pinch-to-zoom.
-- [ ] Accept shares and picker files via russh-sftp. Check type, owner and
+- [x] Accept shares and picker files via russh-sftp. Check type, owner and
   permissions of `/tmp/s` and avoid filename collisions. After a successful
   upload, insert the quoted path only into the original terminal. Save history only
   after the terminal write completes. Test failures and tab changes.
+
+  Android shares and Upload files accept up to 10 files of 128 MiB each.
+  Confirm the destination before transfer. The host needs SFTP and
+  `id -u`. Recent paths stay in memory for the session. On API 36 with
+  an isolated SSH/SFTP server, verified picker and Files shares, batch
+  order, byte content, private file modes, quoted paths without Enter
+  in SSH and Herdr, and rejection of a world-writable directory. Changing
+  tabs during a delayed upload left both panes untouched. Rotation kept
+  the confirmation bound and disconnect cleared it. A new shell could
+  upload again. `make check` passed (39 JVM and 31 Rust tests, lint and
+  both builds). Gemini 4 Neon approved in two rounds with no open findings.
 
 On the API 36 debug emulator, a disposable Core session switched between
 workspaces and returned to the previous split pane. Search, agent jumps

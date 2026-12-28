@@ -3,6 +3,8 @@ package com.chmouel.chouterm
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
@@ -23,6 +25,8 @@ internal sealed interface ShellState {
 internal class TerminalSession(val host: Profile, private val share: Long = 0, private val resume: String = "") : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
+    val uploadEpoch = AtomicLong()
+    val uploads = MutableStateFlow<List<UploadedFile>>(emptyList())
     val layout = MutableStateFlow<CoreLayout?>(null)
     @Volatile private var switching = false
     val canInput get() = active && (!host.core || (!switching && layout.value?.focus != null))
@@ -204,6 +208,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             idleSettings.remove(id)
         }
         if (changed) {
+            uploadEpoch.incrementAndGet()
             val keep = previous in next.idle
             if (keep) idleSettings[previous] = grid to appearance
             TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
@@ -257,6 +262,15 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             send(batch.toByteArray())
             invalidate()
         }
+    }
+
+    suspend fun encodeUpload(text: String, epoch: Long): ByteArray? {
+        val result = CompletableDeferred<ByteArray?>()
+        if (!worker.post {
+            result.complete(if (canInput && grid != null && epoch == uploadEpoch.get())
+                TerminalNative.paste(text.toByteArray()) else null)
+        }) return null
+        return withTimeoutOrNull(3000) { result.await() }
     }
 
     fun paste(text: String) {

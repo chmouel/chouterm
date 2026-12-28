@@ -20,6 +20,7 @@ struct Shell {
     connection: Arc<Connection>,
     backend: Backend,
     stop: Notify,
+    stop_upload: Notify,
 }
 enum Backend {
     Pty(AsyncMutex<ChannelReadHalf>, ChannelWriteHalf<Msg>),
@@ -113,6 +114,7 @@ async fn start(
         connection,
         backend,
         stop: Notify::new(),
+        stop_upload: Notify::new(),
     };
     Ok(Arc::new(shell))
 }
@@ -256,6 +258,66 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_send(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_upload(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    fd: jint,
+    name: JString,
+) -> jstring {
+    use std::os::fd::BorrowedFd;
+    let result = (|| {
+        let failure = "Could not start file transfer.";
+        let shell = lookup(id).ok_or(failure)?;
+        let name = env
+            .get_string(&name)
+            .map(String::from)
+            .map_err(|_| failure)?;
+        // Kotlin keeps its private staging descriptor open throughout this call.
+        if fd < 0 {
+            return Err(failure);
+        }
+        let file = unsafe { BorrowedFd::borrow_raw(fd) }
+            .try_clone_to_owned()
+            .map_err(|_| failure)?;
+        IO.block_on(upload::upload(
+            &shell.connection,
+            file.into(),
+            &name,
+            &shell.stop_upload,
+        ))
+    })();
+    match result {
+        Ok(()) => null_mut(),
+        Err(message) => env.new_string(message).expect("upload message").into_raw(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_insert(
+    env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    data: JByteArray,
+    channel: jlong,
+) -> jboolean {
+    let (Some(shell), Ok(bytes)) = (lookup(id), env.convert_byte_array(data)) else {
+        return 0;
+    };
+    match &shell.backend {
+        Backend::Pty(_, writer) => send(writer.data_bytes(bytes)),
+        Backend::Core(core) => send(async {
+            let (done, written) = tokio::sync::oneshot::channel();
+            core.commands
+                .send(Input::Insert(channel as u32, bytes, done))
+                .await
+                .map_err(|_| ())?;
+            written.await.map_err(|_| ())
+        }),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_SshNative_select(
     mut env: JNIEnv,
     _: JObject,
@@ -315,6 +377,7 @@ fn close(id: i64) {
 
 fn shutdown(shell: Arc<Shell>) {
     shell.stop.notify_one();
+    shell.stop_upload.notify_one();
     IO.spawn(async move {
         if let Backend::Pty(_, writer) = &shell.backend {
             let _ = timeout_io(writer.close()).await;

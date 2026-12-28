@@ -1,5 +1,6 @@
 package com.chmouel.chouterm
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -7,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
@@ -89,8 +91,14 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        model.transfers.receive(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) model.transfers.receive(intent)
         setContent {
             val light = model.library.collectAsState().value.appearance.light
             LaunchedEffect(light) {
@@ -123,6 +131,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     }
     val core = current?.let { key(it.id) { it.layout.collectAsState().value } }
     val error by model.error.collectAsState()
+    val uploadStatus by model.transfers.status.collectAsState()
+    val pickFile = uploadControls(model, current, status, core)
     var picking by remember(current, core?.channel) { mutableStateOf(false) }
     val focused = core?.focus
     LaunchedEffect(current, focused) {
@@ -186,6 +196,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     })
                 }
             }
+            if (uploadStatus != null) CircularProgressIndicator(Modifier.padding(8.dp).size(18.dp), strokeWidth = 2.dp)
             Box {
                 var expanded by remember { mutableStateOf(false) }
                 val iconSize = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() }
@@ -194,6 +205,12 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         modifier = Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    if (current != null && status == ShellState.Active && (!current.host.core || focused != null)) {
+                        DropdownMenuItem(text = { Text("Upload files…") }, enabled = uploadStatus == null, onClick = {
+                            expanded = false
+                            pickFile()
+                        })
+                    }
                     DropdownMenuItem(text = { Text("Hosts") }, onClick = {
                         expanded = false
                         hosts = true
@@ -335,7 +352,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     error?.let { message ->
-        AlertDialog(onDismissRequest = { model.error.value = null }, text = { Text(message) },
+        AlertDialog(onDismissRequest = { model.error.value = null }, text = {
+            SelectionContainer { Text(message, Modifier.verticalScroll(rememberScrollState())) }
+        },
             confirmButton = { TextButton(onClick = { model.error.value = null }) { Text("OK") } })
     }
 }

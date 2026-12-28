@@ -2,6 +2,7 @@ mod android;
 mod core;
 #[cfg(test)]
 mod tests;
+mod upload;
 use russh::{
     Channel, ChannelMsg,
     client::{self, Handle, Msg},

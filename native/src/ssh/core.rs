@@ -37,7 +37,11 @@ fn geometry(size: PtySize) -> Result<Geometry> {
     )?)
 }
 
-async fn probe(connection: &Connection, command: String, limit: usize) -> Result<Vec<u8>> {
+pub(super) async fn probe(
+    connection: &Connection,
+    command: String,
+    limit: usize,
+) -> Result<Vec<u8>> {
     let mut channel = connection.0.channel_open_session().await?;
     channel.exec(false, command).await?;
     let mut output = Vec::new();
@@ -85,6 +89,7 @@ async fn connect(connection: &Connection) -> Result<Channel<Msg>> {
 
 pub enum Input {
     Data(u32, Vec<u8>),
+    Insert(u32, Vec<u8>, tokio::sync::oneshot::Sender<()>),
     Resize(PtySize),
     Select(Selection),
 }
@@ -716,6 +721,12 @@ impl Viewer {
                 Some(Input::Data(channel, bytes)) => {
                     if channel != 0 && channel == self.channel {
                         link.frame(channel, Kind::Data, bytes).await?;
+                    }
+                }
+                Some(Input::Insert(channel, bytes, done)) => {
+                    if channel != 0 && channel == self.channel && !done.is_closed() {
+                        link.frame(channel, Kind::Data, bytes).await?;
+                        let _ = done.send(());
                     }
                 }
                 Some(Input::Resize(size)) => {

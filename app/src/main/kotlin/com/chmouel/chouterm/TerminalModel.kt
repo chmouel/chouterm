@@ -21,6 +21,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     val selected = MutableStateFlow<TerminalSession?>(null)
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
+    val transfers = Uploads(app, this, viewModelScope)
 
     init {
         viewModelScope.launch {
@@ -102,6 +103,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(session: TerminalSession?) {
+        if (selected.value !== session) selected.value?.uploadEpoch?.incrementAndGet()
         selected.value = session
         val id = session?.host?.id.orEmpty()
         if (library.value.last != id) update(library.value.copy(last = id))
