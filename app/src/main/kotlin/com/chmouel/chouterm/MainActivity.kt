@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -147,7 +148,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var pending by remember(current, core?.version, status) { mutableStateOf<Pair<CoreTab, CoreTab>?>(null) }
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -317,15 +318,30 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
-    if (settings) Settings(library.appearance, model::style, model, library) { settings = false }
+    // Keep the result registered even if rotation closes the settings dialog.
+    val backupFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"), model::writeBackup)
+    if (settings) Settings(library.appearance, model::style, model, library, { bytes ->
+        model.pendingBackup = bytes
+        try {
+            backupFile.launch("ChouTerm-${java.time.LocalDate.now()}.chouterm")
+        } catch (e: Exception) {
+            model.pendingBackup = null
+            throw e
+        }
+    }) { settings = false }
     if (current != null && status == ShellState.Locked && !hosts && !settings) {
         val session = current
         val context = LocalContext.current
-        LaunchedEffect(session) {
-            val host = session.host
+        val host = session.host
+        val key = library.keys.singleOrNull { it.id == host.keyId }
+        var phrase by remember(session) { mutableStateOf<String?>(null) }
+        if (key?.askPassphrase == true && phrase == null) {
+            KeyPassphrase(key.name, { model.close(session) }) { phrase = it }
+        } else LaunchedEffect(session) {
             try {
-                val key = library.keys.single { it.id == host.keyId }
-                session.unlock(KeyVault.unlock(context, key, host))
+                val credentials = KeyVault.unlock(context, requireNotNull(key), host)
+                session.unlock((phrase ?: credentials.first) to credentials.second)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

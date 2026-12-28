@@ -75,9 +75,17 @@ internal object KeyVault {
         }
     }
 
-    suspend fun unlock(context: Context, key: VaultKey, host: Profile): Pair<String, String> {
+    suspend fun unlock(context: Context, key: VaultKey, host: Profile): Pair<String, String> =
+        read(context, key, "Unlock SSH key", "${key.name} · ${host.user}@${host.endpoint}")
+
+    suspend fun export(context: Context, key: VaultKey): BackupKey {
+        val (password, pem) = read(context, key, "Back up SSH key", key.name)
+        return BackupKey(key.source, key.name, pem, key.askPassphrase || password.isNotEmpty())
+    }
+
+    private suspend fun read(context: Context, key: VaultKey, title: String, subtitle: String): Pair<String, String> {
         val bytes = Base64.decode(key.encrypted, Base64.NO_WRAP)
-        val cipher = authorize(context, key.id, "Unlock SSH key", "${key.name} · ${host.user}@${host.endpoint}", bytes)
+        val cipher = authorize(context, key.id, title, subtitle, bytes)
         return withContext(Dispatchers.IO) {
             cipher.updateAAD(key.id.toByteArray())
             val data = cipher.doFinal(bytes, 12, bytes.size - 12)

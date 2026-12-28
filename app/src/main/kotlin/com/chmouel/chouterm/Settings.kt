@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -19,10 +20,10 @@ import kotlin.math.roundToInt
 private val fonts = listOf("JetBrains Mono Nerd Font", "System monospace")
 
 @Composable
-internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: TerminalModel, library: Library, dismiss: () -> Unit) {
+internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: TerminalModel, library: Library, saveFile: (ByteArray) -> Unit, dismiss: () -> Unit) {
     var style by remember { mutableStateOf(initial) }
     var size by remember { mutableFloatStateOf(initial.size.toFloat()) }
-    var page by remember { mutableStateOf("") }
+    var page by rememberSaveable { mutableStateOf("") }
     var choosingFont by remember { mutableStateOf(false) }
     fun apply(value: Appearance) {
         style = value
@@ -64,6 +65,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             Link("SSH keys", when (val n = library.keys.size) { 0 -> "None imported"; 1 -> "1 key"; else -> "$n keys" }) {
                 page = "keys"
             }
+            Link("Backup and restore", "Hosts and SSH keys") { page = "backup" }
             Section("About")
             ListItem(headlineContent = { Text("ChouTerm") }, supportingContent = { Text("Version $version") })
             Spacer(Modifier.height(16.dp))
@@ -72,6 +74,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
     when (page) {
         "keyboard" -> KeyboardEditor(library.keyboard, model::keyboard) { page = "" }
         "snippets" -> Snippets(library.snippets, model::snippets, null) { page = "" }
+        "backup" -> BackupPage(model, library, saveFile) { page = "" }
         "keys" -> KeyList(model, library) { page = "" }
     }
     if (choosingFont) AlertDialog(onDismissRequest = { choosingFont = false }, title = { Text("Font") }, text = {

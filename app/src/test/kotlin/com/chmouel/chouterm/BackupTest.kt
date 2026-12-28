@@ -1,0 +1,61 @@
+package com.chmouel.chouterm
+
+import java.util.UUID
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class BackupTest {
+    private val password = "test only café"
+    private val id = UUID.randomUUID().toString()
+    private val key = BackupKey(id, "Work", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n", true)
+    private val host = Profile("Test 👨‍💻", "example.org", 2222, "tester", 2, encrypted = "localOnly",
+        fingerprint = "pin", keyId = id, core = true, focus = "last pane")
+    private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", core = false)
+    private val backup = Backup(listOf(host, login), listOf(key))
+
+    @Test fun roundTripExcludesLocalCredentialsAndTrust() {
+        val bytes = backup.encrypt(password)
+        assertFalse(bytes.decodeToString().contains(key.pem))
+        assertFalse(bytes.contentEquals(backup.encrypt(password)))
+        val result = Backup.read(bytes.inputStream(), password)
+        assertEquals(listOf(host, login).map { it.copy(encrypted = "", fingerprint = "", focus = "") }, result.hosts)
+        assertEquals(key.pem, result.keys.single().pem)
+        assertTrue(result.keys.single().needsPassphrase)
+        assertEquals(id, result.keys.single().id)
+    }
+
+    @Test fun refusesWrongPasswordCorruptionAndTruncation() {
+        val bytes = backup.encrypt(password)
+        for ((input, pass) in listOf(bytes to "wrong password", bytes.copyOf(20) to password,
+            bytes.clone().apply { this[lastIndex] = (last().toInt() xor 1).toByte() } to password)) {
+            assertThrows(Exception::class.java) { Backup.read(input.inputStream(), pass) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { backup.encrypt("short") }
+    }
+
+    @Test fun refusesMisleadingLabelsAndHiddenAddressCharacters() {
+        for (invalid in listOf(host.copy(name = "broken\nname"), host.copy(user = "a\u202eb"),
+            host.copy(name = "a\u2066b"), host.copy(address = "a\u200db"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                Backup(listOf(invalid), listOf(key)).encrypt(password)
+            }
+        }
+    }
+
+    @Test fun mergeKeepsEditsAndNeverMatchesKeysByNameAlone() {
+        val existing = VaultKey("device", "Work", "sealed", source = id)
+        val library = Library(hosts = listOf(login.copy(name = "Edited")), keys = listOf(existing))
+        val missing = backup.missing(library)
+        assertEquals(listOf(host), missing.hosts)
+        assertTrue(missing.keys.isEmpty())
+        val conflict = backup.missing(library.copy(keys = listOf(existing.copy(source = "other"))))
+        assertTrue(conflict.keys.isEmpty())
+        assertTrue(conflict.hosts.isEmpty())
+        assertEquals(2, backup.missing(Library()).hosts.size)
+    }
+}

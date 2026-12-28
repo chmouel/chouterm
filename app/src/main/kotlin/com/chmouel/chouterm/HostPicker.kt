@@ -133,7 +133,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     }
                 }
             }, modifier = Modifier.combinedClickable(onLongClickLabel = "Host actions", onLongClick = { menu = true }) {
-                open(host)
+                if (host.encrypted.isEmpty()) edit(host) else open(host)
             })
         }
         Spacer(Modifier.height(88.dp))
@@ -179,7 +179,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     var password by remember(useKey) { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val same = existing && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
+    val same = existing && host.encrypted.isNotEmpty() && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
     val addressValid = address.trim().none { it.isWhitespace() || it.isISOControl() ||
         it.category == CharCategory.FORMAT || it in "/@" }
     val portValid = (port.toIntOrNull() ?: 0) in 1..65535
@@ -412,7 +412,7 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
 }
 
 @Composable
-private fun Field(label: String, value: String, modifier: Modifier = Modifier,
+internal fun Field(label: String, value: String, modifier: Modifier = Modifier,
     type: KeyboardType = KeyboardType.Ascii, reveal: Boolean = false, error: String? = null,
     supporting: String? = null, change: (String) -> Unit) {
     var visible by remember(label) { mutableStateOf(false) }

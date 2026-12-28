@@ -42,7 +42,10 @@ internal data class Appearance(
     val history: Int = 10000,
 )
 
-internal data class VaultKey(val id: String, val name: String, val encrypted: String)
+internal data class VaultKey(
+    val id: String, val name: String, val encrypted: String,
+    val source: String = id, val askPassphrase: Boolean = false,
+)
 
 internal data class Library(
     val hosts: List<Profile> = emptyList(),
@@ -82,7 +85,9 @@ internal class Hosts(private val context: Context) {
             data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(1000, 50000),
         ), List(keys.length()) {
             val row = keys.getJSONObject(it)
-            VaultKey(row.getString("id"), row.getString("name"), row.getString("encrypted"))
+            val id = row.getString("id")
+            VaultKey(id, row.getString("name"), row.getString("encrypted"),
+                row.optString("source", id), row.optBoolean("askPassphrase"))
         }, keyboard, List(snippets.length()) {
             val row = snippets.getJSONObject(it)
             Snippet(row.getString("id"), row.getString("title"), row.getString("command"), row.getBoolean("sendEnter"))
@@ -99,7 +104,8 @@ internal class Hosts(private val context: Context) {
         }
         val keys = JSONArray()
         for (key in library.keys) {
-            keys.put(JSONObject().put("id", key.id).put("name", key.name).put("encrypted", key.encrypted))
+            keys.put(JSONObject().put("id", key.id).put("name", key.name).put("encrypted", key.encrypted)
+                .put("source", key.source).put("askPassphrase", key.askPassphrase))
         }
         val snippets = JSONArray(library.snippets.map {
             JSONObject().put("id", it.id).put("title", it.title).put("command", it.command).put("sendEnter", it.sendEnter)

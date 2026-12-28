@@ -10,10 +10,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val store = Hosts(app)
+    private val writes = Mutex()
     private val retiredKeys = mutableSetOf<String>()
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
@@ -43,7 +47,11 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it, it.focus) }
             for (value in saves) {
                 try {
-                    store.save(value)
+                    writes.withLock {
+                        if (library.value !== value) return@withLock
+                        store.save(value)
+                    }
+                    if (library.value !== value) continue
                     for (id in retiredKeys.toList()) {
                         if (value.keys.none { it.id == id }) {
                             withContext(Dispatchers.IO) { KeyVault.delete(id) }
@@ -71,6 +79,63 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     fun addKey(key: VaultKey) {
         val current = library.value
         update(current.copy(keys = current.keys + key))
+    }
+
+    var pendingBackup: ByteArray? = null
+
+    fun writeBackup(uri: android.net.Uri?) {
+        val bytes = pendingBackup
+        pendingBackup = null
+        if (uri == null) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(bytes)
+                    require(uri.scheme == "content")
+                    requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                }
+                "Backup saved."
+            } catch (_: Exception) {
+                "Backup not saved. Choose a new file and try again."
+            }
+            android.widget.Toast.makeText(app, result, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    suspend fun restore(context: android.content.Context, backup: Backup) {
+        val added = mutableListOf<VaultKey>()
+        try {
+            for (key in backup.keys) {
+                val local = KeyVault.importKey(context, key.name, "", key.pem)
+                added += local.copy(source = key.id, askPassphrase = key.needsPassphrase)
+            }
+            val sources = (library.value.keys + added).associateBy { it.source }
+            val hosts = withContext(Dispatchers.IO) {
+                backup.hosts.map { host ->
+                    if (host.keyId.isEmpty()) host
+                    else Credentials.seal(host.copy(keyId = sources.getValue(host.keyId).id), "")
+                }
+            }
+            withContext(NonCancellable) {
+                writes.withLock {
+                    val current = library.value
+                    val missing = backup.missing(current.copy(keys = current.keys + added))
+                    check(missing.hosts.size == hosts.size && added.none { key ->
+                        current.keys.any { it.source == key.source || it.name.equals(key.name, true) }
+                    })
+                    fun merge(base: Library) = base.copy(hosts = base.hosts + hosts, keys = base.keys + added)
+                    store.save(merge(current))
+                    // Preserve focus or appearance changes made during the disk write.
+                    update(merge(library.value))
+                    added.clear()
+                }
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                for (key in added) runCatching { KeyVault.delete(key.id) }
+            }
+        }
     }
 
     fun deleteKey(key: VaultKey) {
