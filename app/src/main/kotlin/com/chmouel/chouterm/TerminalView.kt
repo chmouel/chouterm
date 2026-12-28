@@ -295,10 +295,10 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         }
     }.trimEnd()
 
-    private fun tap(event: MotionEvent, longPress: Boolean): Boolean {
+    private fun tap(px: Int, py: Int, longPress: Boolean): Boolean {
         if (rows.isEmpty()) return performClick()
-        val x = ((event.x.toInt() - inset) / cellWidth).coerceAtLeast(0)
-        val y = ((event.y.toInt() - inset) / cellHeight).coerceIn(rows.indices)
+        val x = (px / cellWidth).coerceAtLeast(0)
+        val y = (py / cellHeight).coerceIn(rows.indices)
         val cell = rows[y]?.getOrNull(x)
         if (!longPress && cell != null && cell.flags and LINK != 0) {
             val epoch = generation
@@ -331,17 +331,41 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        private var vertical: Boolean? = null
+        private var startChannel = 0L
+        private var epoch = 0
+        private fun valid() = epoch == generation && startChannel == boundChannel && acceptsInput()
+
         override fun onDown(event: MotionEvent): Boolean {
             scrollPixels = 0f
+            vertical = null
+            epoch = generation
+            startChannel = boundChannel
             return true
         }
-        override fun onSingleTapUp(e: MotionEvent) = tap(e, false)
-        override fun onLongPress(e: MotionEvent) { tap(e, true) }
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (!valid()) return true
+            val x = e.x.toInt() - inset
+            val y = e.y.toInt() - inset
+            val token = generation
+            session.pointer(x, y, 0) {
+                if (token == generation && hasWindowFocus() && acceptsInput()) tap(x, y, false)
+            }
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            if (valid()) tap(e.x.toInt() - inset, e.y.toInt() - inset, true)
+        }
+
         override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (vertical == null) vertical = kotlin.math.abs(dy) > kotlin.math.abs(dx)
+            if (vertical != true || !valid()) return true
             scrollPixels += dy
             val lines = (scrollPixels / cellHeight).toInt()
             if (lines != 0) {
-                session.scroll(lines)
+                session.pointer(e.x.toInt() - inset, e.y.toInt() - inset, lines)
                 scrollPixels -= lines * cellHeight
             }
             return true

@@ -9,6 +9,7 @@ internal object TerminalNative {
     external fun resize(cols: Int, rows: Int, width: Int, height: Int)
     external fun configure(light: Boolean, cursor: Int, lines: Int)
     external fun write(data: ByteArray)
+    external fun mouse(x: Int, y: Int, lines: Int): ByteArray?
     external fun scroll(delta: Int)
     external fun key(key: Int, mods: Int, text: ByteArray, base: Int): ByteArray
     external fun paste(text: ByteArray): ByteArray

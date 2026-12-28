@@ -225,11 +225,23 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
-    fun scroll(delta: Int) {
+    fun pointer(x: Int, y: Int, lines: Int, localTap: (() -> Unit)? = null) {
+        val channel = layout.value?.channel
+        if (!canInput) return
         worker.post {
-            if (grid == null) return@post
-            TerminalNative.scroll(delta)
-            invalidate()
+            val size = grid ?: return@post
+            if (screen == null) return@post
+            if (!canInput || channel != layout.value?.channel) return@post
+            val bytes = TerminalNative.mouse(x.coerceIn(0, size.cols * size.cellWidth - 1),
+                y.coerceIn(0, size.rows * size.cellHeight - 1), lines)
+            when {
+                bytes != null -> send(bytes)
+                lines != 0 -> {
+                    TerminalNative.scroll(lines)
+                    invalidate()
+                }
+                localTap != null -> main.post { if (channel == layout.value?.channel) localTap() }
+            }
         }
     }
 

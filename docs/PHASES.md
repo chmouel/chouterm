@@ -192,9 +192,10 @@ with all five findings resolved.
 
 Implement and verify each step separately on plain SSH and Herdr Core.
 
-- [ ] **Tap and scroll in TUIs.** When the foreground program requests
+- [x] **Tap and scroll in TUIs.** When the foreground program requests
   mouse reporting, send a left-button press and release for a completed
-  tap and wheel events for vertical swipes. Use Ghostty's current mouse
+  tap and wheel events for vertical swipes. Leave horizontal swipes
+  unassigned. Use Ghostty's current mouse
   mode and coordinates. A swipe or hold must never also send a click.
   Keep ordinary shell taps, link previews and scrollback unchanged.
   Provide a keyboard action even when the TUI consumes taps.

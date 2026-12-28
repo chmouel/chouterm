@@ -111,6 +111,20 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_scroll(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_mouse(
+    mut env: JNIEnv,
+    _: JObject,
+    x: jint,
+    y: jint,
+    lines: jint,
+) -> jbyteArray {
+    with_terminal(&mut env, |t| t.mouse(x, y, lines))
+        .flatten()
+        .and_then(|bytes| env.byte_array_from_slice(&bytes).ok())
+        .map_or(null_mut(), |array| array.into_raw())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_key(
     mut env: JNIEnv,
     _: JObject,

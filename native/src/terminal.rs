@@ -1,4 +1,5 @@
 mod actions;
+mod mouse;
 use crate::vt::*;
 use std::ptr::{from_mut, null};
 use std::{cell::RefCell, ffi::c_void, rc::Rc};
@@ -21,6 +22,8 @@ pub struct Terminal {
     cells: GhosttyRenderStateRowCells,
     encoder: GhosttyKeyEncoder,
     event: GhosttyKeyEvent,
+    mouse: GhosttyMouseEncoder,
+    pointer: GhosttyMouseEvent,
     // The address passed to Ghostty must survive moves of Terminal.
     replies: Rc<RefCell<Replies>>,
 }
@@ -47,6 +50,8 @@ unsafe extern "C" fn reply(_: GhosttyTerminal, data: *mut c_void, buf: *const u8
 impl Drop for Terminal {
     fn drop(&mut self) {
         unsafe {
+            ghostty_mouse_event_free(self.pointer);
+            ghostty_mouse_encoder_free(self.mouse);
             ghostty_key_event_free(self.event);
             ghostty_key_encoder_free(self.encoder);
             ghostty_render_state_row_cells_free(self.cells);
@@ -66,6 +71,8 @@ impl Terminal {
             check(ghostty_render_state_row_iterator_new(null(), &mut t.rows))?;
             check(ghostty_render_state_row_cells_new(null(), &mut t.cells))?;
             check(ghostty_key_encoder_new(null(), &mut t.encoder))?;
+            check(ghostty_mouse_encoder_new(null(), &mut t.mouse))?;
+            check(ghostty_mouse_event_new(null(), &mut t.pointer))?;
             check(ghostty_key_event_new(null(), &mut t.event))?;
             check(ghostty_terminal_set(
                 t.term,
@@ -142,6 +149,19 @@ impl Terminal {
 
     pub fn resize(&mut self, cols: u16, lines: u16, width: u32, height: u32) -> Result<()> {
         unsafe {
+            let geometry = GhosttyMouseEncoderSize {
+                size: size_of::<GhosttyMouseEncoderSize>(),
+                screen_width: u32::from(cols) * width,
+                screen_height: u32::from(lines) * height,
+                cell_width: width,
+                cell_height: height,
+                ..Default::default()
+            };
+            check(ghostty_mouse_encoder_set(
+                self.mouse,
+                GHOSTTY_MOUSE_ENCODER_OPT_SIZE,
+                (&raw const geometry).cast(),
+            ))?;
             check(ghostty_terminal_resize(
                 self.term, cols, lines, width, height,
             ))?;
