@@ -130,7 +130,7 @@ private fun Workspace(model: TerminalModel) {
             "Trust and connect", { model.close(session) }) { model.trust(session, trust.fingerprint) }
     }
     closing?.let { tab ->
-        Confirm("Close tab ${tabs.indexOf(tab) + 1}?", "This ends the SSH session on ${tab.host.name}.", "Close",
+        Confirm("Close ${tab.host.name}?", "This ends the SSH session on ${tab.host.endpoint}.", "Close",
             { closing = null }) {
             closing = null
             model.close(tab)
@@ -239,7 +239,7 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
                     onClick { model.select(tab); true }
                     onLongClick("Tab actions") { menu = tab; true }
                 }) {
-                    TabLabel(index, tab, current == tab)
+                    TabLabel(tab, current == tab)
                     DropdownMenu(expanded = menu == tab, onDismissRequest = { menu = null }) {
                         DropdownMenuItem(text = { Text("New shell") }, onClick = {
                             menu = null
@@ -254,17 +254,17 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
         if (held != null) {
             Box(Modifier.offset { IntOffset(held.x.roundToInt(), 0) }
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))) {
-                TabLabel(held.index, tabs[held.index], true)
+                TabLabel(tabs[held.index], true)
             }
         }
     }
 }
 
 @Composable
-private fun TabLabel(index: Int, tab: TerminalSession, selected: Boolean) {
+private fun TabLabel(tab: TerminalSession, selected: Boolean) {
     val color = hostColors[tab.host.color]
     Column(Modifier.height(48.dp).widthIn(64.dp, 150.dp), verticalArrangement = Arrangement.Center) {
-        Text("${index + 1}  ${tab.host.name}", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        Text(tab.host.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
         if (selected) Box(Modifier.padding(start = 10.dp).size(28.dp, 2.dp).background(color))
