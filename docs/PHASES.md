@@ -219,6 +219,11 @@ with all five findings resolved.
 - [ ] Run native and Android tests, lint, `make check` and device scenarios
   via `make e2e`. Compare frame responsiveness with phase 2 and measure idle
   battery and memory with multiple sessions. Record any unverified checks.
+- [ ] Keep open sessions alive in the background for up to 90 minutes with
+  a foreground service and an ongoing notification offering Disconnect.
+  Skip wake and Wi-Fi locks, lengthen the SSH keepalive and stop redraws
+  while hidden. Returning resets the timer. On expiry, disconnect every
+  session and stop the service. Test under forced Doze and measure battery.
 - [ ] Adapt Liseur's pass-based signing helpers, ignored local properties
   and CI secret references. Verify `make release-apk`, `make bundle`, APK
   identity, version allocation and release notes.
