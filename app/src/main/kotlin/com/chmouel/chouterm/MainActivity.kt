@@ -7,7 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyRow
@@ -51,7 +51,7 @@ private fun Workspace(model: TerminalModel) {
     val error by model.error.collectAsState()
     var hosts by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
-    var closing by remember(current) { mutableStateOf(false) }
+    var closing by remember { mutableStateOf<TerminalSession?>(null) }
     val rail = rememberLazyListState()
     LaunchedEffect(current) { rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0)) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -66,22 +66,41 @@ private fun Workspace(model: TerminalModel) {
             LazyRow(Modifier.weight(1f), state = rail) {
                 itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
                     val color = tab.host?.let { hostColors[it.color] } ?: Color(0xff70debd)
-                    Column(Modifier.clickable { model.select(tab) }.height(44.dp).widthIn(64.dp, 150.dp),
-                        verticalArrangement = Arrangement.Center) {
-                        Text(tab.host?.let { "$index  ${it.name}" } ?: "Local",
-                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            color = if (current == tab) color else color.copy(alpha = .65f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                        if (current == tab) Box(Modifier.padding(start = 10.dp).size(28.dp, 2.dp).background(color))
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        Column(Modifier.combinedClickable(
+                            onClick = { model.select(tab) },
+                            onLongClickLabel = "Tab actions",
+                            onLongClick = { menu = true },
+                        ).height(48.dp).widthIn(64.dp, 150.dp), verticalArrangement = Arrangement.Center) {
+                            Text(tab.host?.let { "$index  ${it.name}" } ?: "Local",
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                color = if (current == tab) color else color.copy(alpha = .65f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                            if (current == tab) Box(Modifier.padding(start = 10.dp).size(28.dp, 2.dp).background(color))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            val host = tab.host
+                            DropdownMenuItem(text = { Text("New shell") }, enabled = loaded, onClick = {
+                                menu = false
+                                if (host == null) hosts = true else model.open(host)
+                            })
+                            if (host != null) {
+                                DropdownMenuItem(text = { Text("Move left") }, enabled = index > 1, onClick = {
+                                    menu = false
+                                    model.move(tab, -1)
+                                })
+                                DropdownMenuItem(text = { Text("Move right") }, enabled = index < tabs.lastIndex, onClick = {
+                                    menu = false
+                                    model.move(tab, 1)
+                                })
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Close tab", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { menu = false; closing = tab })
+                            }
+                        }
                     }
                 }
-            }
-            TextButton(onClick = { current.host?.let { model.open(it) } ?: run { hosts = true } },
-                enabled = loaded && status == ShellState.Active, modifier = Modifier.width(48.dp)) {
-                Text("+", style = MaterialTheme.typography.titleLarge)
-            }
-            if (current.host != null) TextButton(onClick = { closing = true }, modifier = Modifier.width(48.dp)) {
-                Text("×", style = MaterialTheme.typography.titleLarge)
             }
         }
         when (val state = status) {
@@ -130,8 +149,13 @@ private fun Workspace(model: TerminalModel) {
         Confirm("Trust this SSH host?", "${session.host?.endpoint}\n\n${trust.fingerprint}\n\nVerify this fingerprint with the server owner before connecting.",
             "Trust and connect", { model.close(session) }) { model.trust(session, trust.fingerprint) }
     }
-    if (closing) Confirm("Close shell?", "This ends the selected SSH session.", "Close",
-        { closing = false }) { model.close(current) }
+    closing?.let { tab ->
+        Confirm("Close tab ${tabs.indexOf(tab)}?", "This ends the SSH session on ${tab.host?.name}.", "Close",
+            { closing = null }) {
+            closing = null
+            model.close(tab)
+        }
+    }
     error?.let { message ->
         AlertDialog(onDismissRequest = { model.error.value = null }, text = { Text(message) },
             confirmButton = { TextButton(onClick = { model.error.value = null }) { Text("OK") } })

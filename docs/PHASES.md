@@ -3,7 +3,8 @@
 ## Current handoff
 
 **Phase 3 is complete.** Use Hosts to add an SSH profile or change terminal
-settings. The plus button opens another shell on the active connection.
+settings. Long-press an SSH tab to open another shell, move the tab or
+close it. Local stays pinned on the left.
 A cold start opens a fresh shell on the last trusted host. Key-based
 connections prompt for biometrics. Local remains
 available for `report`, `alt`, `copy`, `clear` and `stress`.

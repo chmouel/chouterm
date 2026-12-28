@@ -98,6 +98,14 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         select(session)
     }
 
+    fun move(session: TerminalSession, offset: Int) {
+        val current = tabs.value
+        val from = current.indexOf(session)
+        val to = from + offset
+        if (from <= 0 || to !in 1..current.lastIndex) return
+        tabs.value = current.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
     fun close(session: TerminalSession) {
         if (session.host == null) return
         val index = tabs.value.indexOf(session)
