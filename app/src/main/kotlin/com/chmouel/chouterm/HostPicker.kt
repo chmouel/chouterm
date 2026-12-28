@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -111,6 +113,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
             keyId = it.id
             importing = false
         }
+        return
     }
     val same = existing && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
     val valid = address.isNotBlank() && address.trim().none { it.isWhitespace() || it.isISOControl() ||
@@ -175,6 +178,13 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
 private fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<VaultKey?>(null) }
+    if (importing) {
+        ImportKey(library, { importing = false }) {
+            model.addKey(it)
+            importing = false
+        }
+        return
+    }
     AlertDialog(onDismissRequest = dismiss, title = { Text("SSH keys") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("Use one key across hosts. New connections require biometrics.")
@@ -189,10 +199,6 @@ private fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit)
         }
     }, confirmButton = { Button(onClick = { importing = true }) { Text("Import SSH key") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Done") } })
-    if (importing) ImportKey(library, { importing = false }) {
-        model.addKey(it)
-        importing = false
-    }
     removing?.let { key ->
         Confirm("Remove ${key.name}?", "This permanently deletes the saved key and passphrase.",
             "Remove", { removing = null }) {
@@ -241,50 +247,74 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
         }
     }
     val duplicate = library.keys.any { it.name.equals(name.trim(), ignoreCase = true) }
-    AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text("Import SSH key") }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Key name", name) { name = it }
-                if (duplicate) Text("Choose a different name.", color = MaterialTheme.colorScheme.error)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = {
-                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                        acceptKey(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
-                    }) { Text("Paste key") }
-                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Choose file") }
+    val normalized = remember(key) { normalizePrivateKey(key) }
+    var visible by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn,
+    )) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 600.dp).fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Import SSH key", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = dismiss) { Text("Cancel") }
                 }
-                Field("Private key", key, type = KeyboardType.Password, lines = 3) {
-                    key = it
-                    error = null
+                HorizontalDivider()
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Field("Key name", name) { name = it }
+                    if (duplicate) Text("Choose a different name.", color = MaterialTheme.colorScheme.error)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(onClick = {
+                            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                            acceptKey(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+                            visible = false
+                        }) { Text("Paste key") }
+                        TextButton(onClick = {
+                            visible = false
+                            picker.launch(arrayOf("*/*"))
+                        }) { Text("Choose file") }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide key" else "Show key") }
+                    }
+                    OutlinedTextField(key, { key = it; error = null }, Modifier.fillMaxWidth(),
+                        label = { Text("Private key") },
+                        placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }),
+                        minLines = 10, maxLines = 12,
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                    Field("Passphrase (optional)", passphrase, type = KeyboardType.Password, reveal = true) { passphrase = it }
+                    Text("Keep a backup. Changing enrolled biometrics can invalidate saved keys.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Field("Passphrase (optional)", passphrase, type = KeyboardType.Password, reveal = true) { passphrase = it }
-                Text("Keep a backup. Changing enrolled biometrics can invalidate saved keys.",
-                    style = MaterialTheme.typography.bodySmall)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+                Button(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(48.dp),
+                    enabled = !saving && !duplicate && name.isNotBlank() && normalized != null, onClick = {
+                        visible = false
+                        saving = true
+                        scope.launch {
+                            try {
+                                save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = (e as? VaultError)?.message ?: "Could not protect this SSH key (${e.javaClass.simpleName})."
+                            } finally { saving = false }
+                        }
+                    }) { Text("Save key") }
             }
-        }, confirmButton = {
-            val normalized = remember(key) { normalizePrivateKey(key) }
-            Button(enabled = !saving && !duplicate && name.isNotBlank() && normalized != null, onClick = {
-                saving = true
-                scope.launch {
-                    try {
-                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        error = (e as? VaultError)?.message ?: "Could not protect this SSH key (${e.javaClass.simpleName})."
-                    } finally { saving = false }
-                }
-            }) { Text("Save key") }
-        }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+        }
+    }
 }
 
 @Composable
 private fun Field(label: String, value: String, modifier: Modifier = Modifier,
-    type: KeyboardType = KeyboardType.Ascii, lines: Int = 1, reveal: Boolean = false, change: (String) -> Unit) {
+    type: KeyboardType = KeyboardType.Ascii, reveal: Boolean = false, change: (String) -> Unit) {
     var visible by remember(label) { mutableStateOf(false) }
     OutlinedTextField(value, change, modifier.fillMaxWidth(), label = { Text(label) },
-        singleLine = lines == 1, maxLines = lines,
+        singleLine = true,
         trailingIcon = if (reveal) {
             { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") } }
         } else null,

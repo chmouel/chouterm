@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +57,12 @@ private fun Workspace(model: TerminalModel) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { hosts = true }, enabled = loaded) { Text("Hosts") }
+            IconButton(onClick = { hosts = true }, enabled = loaded, modifier = Modifier.padding(start = 4.dp)) {
+                val mint = MaterialTheme.colorScheme.primary
+                Icon(painterResource(R.drawable.ic_hosts), contentDescription = "Hosts",
+                    modifier = Modifier.size(36.dp).background(mint.copy(alpha = .12f), RoundedCornerShape(11.dp))
+                        .padding(7.dp), tint = mint.copy(alpha = if (loaded) 1f else .4f))
+            }
             LazyRow(Modifier.weight(1f), state = rail) {
                 itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
                     val color = tab.host?.let { hostColors[it.color] } ?: Color(0xff70debd)
