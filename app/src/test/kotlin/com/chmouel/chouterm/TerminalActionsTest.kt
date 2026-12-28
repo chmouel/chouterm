@@ -27,3 +27,25 @@ class TerminalActionsTest {
         assertNull(addressAt(text, 0))
     }
 }
+
+class HistorySearchTest {
+    @Test fun historySnippetsDropPartialEmojiAtEitherEdge() {
+        assertEquals("hello", "🌍hello🌍".historySlice(1, 8))
+        assertEquals("hello🌍", "🌍hello🌍".historySlice(2, 9))
+        assertEquals("", "🌍".historySlice(0, 1))
+    }
+
+    @Test fun historyMatchesAreLiteralAndUseUtf16Offsets() {
+        val text = "🌍É.*\né.* é1"
+        assertEquals(listOf(6, 2), historyMatches(text, "é.*"))
+        assertEquals(emptyList<Int>(), historyMatches(text, ""))
+        assertEquals(emptyList<Int>(), historyMatches(text, "missing"))
+    }
+
+    @Test fun frequentMatchesKeepTheNewestResultsAndAnOverflowIndicator() {
+        val matches = historyMatches("a".repeat(9000), "aa")
+        assertEquals(1001, matches.size)
+        assertEquals(8998, matches.first())
+        assertEquals(6998, matches.last())
+    }
+}

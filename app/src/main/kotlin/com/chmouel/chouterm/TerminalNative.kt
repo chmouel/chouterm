@@ -21,6 +21,7 @@ internal object TerminalNative {
     external fun endSelection()
     external fun clipboard(): String?
     external fun link(x: Int, y: Int): String?
+    external fun history(): String?
     external fun lastOutput(): String?
     external fun metadata(title: Boolean): String?
     external fun replies(): ByteArray

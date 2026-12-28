@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 use std::ptr::null_mut;
 
 const MAX_COPY: usize = 256 * 1024;
@@ -151,6 +152,30 @@ unsafe extern "C" fn read_text(data: *mut c_void, _: GhosttyString, writer: Ghos
     writer
         .write
         .is_some_and(|write| unsafe { write(writer.userdata, text.ptr, text.len) })
+}
+
+// Copy is all-or-nothing. Search retains the newest bytes of large histories.
+struct TextBuffer {
+    bytes: VecDeque<u8>,
+    limit: usize,
+    keep_tail: bool,
+}
+
+unsafe extern "C" fn write_text(data: *mut c_void, ptr: *const u8, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let out = unsafe { &mut *data.cast::<TextBuffer>() };
+    let chunk = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let overflow = (out.bytes.len() + len).saturating_sub(out.limit);
+    if overflow > 0 {
+        if !out.keep_tail {
+            return false;
+        }
+        out.bytes.drain(..overflow.min(out.bytes.len()));
+    }
+    out.bytes.extend(&chunk[len.saturating_sub(out.limit)..]);
+    true
 }
 
 impl Terminal {
@@ -336,9 +361,20 @@ impl Terminal {
             end: self.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, last_x, last_y))?,
             rectangle: false,
         };
+        self.format_text(Some(selection), MAX_COPY)
+    }
+
+    pub fn history(&self) -> Result<String> {
+        self.format_text(None, 8 * 1024 * 1024)
+    }
+
+    fn format_text(&self, selection: Option<GhosttySelection>, limit: usize) -> Result<String> {
         let mut formatter = null_mut();
-        let mut bytes = vec![0; MAX_COPY];
-        let mut len = 0;
+        let mut out = TextBuffer {
+            bytes: VecDeque::new(),
+            limit,
+            keep_tail: selection.is_none(),
+        };
         unsafe {
             check(ghostty_formatter_terminal_new(
                 null(),
@@ -352,6 +388,9 @@ impl Terminal {
                 (&raw const unwrap).cast(),
             ))
             .and_then(|_| {
+                let Some(selection) = selection else {
+                    return Ok(());
+                };
                 check(ghostty_formatter_set(
                     formatter,
                     GHOSTTY_FORMATTER_OPT_SELECTION,
@@ -359,24 +398,53 @@ impl Terminal {
                 ))
             })
             .and_then(|_| {
-                check(ghostty_formatter_format_buf(
+                check(ghostty_formatter_format(
                     formatter,
-                    bytes.as_mut_ptr(),
-                    bytes.len(),
-                    &mut len,
+                    GhosttyWriter {
+                        write: Some(write_text),
+                        userdata: from_mut(&mut out).cast(),
+                    },
                 ))
             });
             ghostty_formatter_free(formatter);
             result?;
         }
-        bytes.truncate(len);
-        String::from_utf8(bytes).map_err(|_| GHOSTTY_INVALID_VALUE)
+        while out.bytes.front().is_some_and(|b| b & 0xc0 == 0x80) {
+            out.bytes.pop_front();
+        }
+        String::from_utf8(out.bytes.into()).map_err(|_| GHOSTTY_INVALID_VALUE)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_truncates_at_a_utf8_boundary_but_copy_never_truncates() {
+        let mut t = Terminal::new(20, 1).unwrap();
+        t.write("before🌍after".as_bytes());
+        assert_eq!(t.format_text(None, 7).unwrap(), "after");
+        let selection = GhosttySelection {
+            start: t.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, 0, 0)).unwrap(),
+            end: t.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, 12, 0)).unwrap(),
+            rectangle: false,
+        };
+        assert!(t.format_text(Some(selection), 7).is_err());
+    }
+
+    #[test]
+    fn history_joins_soft_wraps_without_moving_the_viewport() {
+        let mut t = Terminal::new(8, 3).unwrap();
+        t.resize(8, 3, 10, 20).unwrap();
+        t.write("abcdefghi\r\n猫🌍\r\nnext\r\nlast".as_bytes());
+        t.scroll(-1).unwrap();
+        let offset = t.viewport().unwrap().offset;
+        assert_eq!(t.history().unwrap(), "abcdefghi\n猫🌍\nnext\nlast");
+        assert_eq!(t.viewport().unwrap().offset, offset);
+        t.write(b"\x1b[?1049h\x1b[Halt");
+        assert_eq!(t.history().unwrap().trim(), "alt");
+    }
 
     #[test]
     fn selection_survives_live_output_and_scroll() {

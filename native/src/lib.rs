@@ -337,6 +337,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_clipboard(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_history(
+    env: JNIEnv,
+    _: JObject,
+) -> jstring {
+    terminal_string(env, |t| t.history().ok())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_lastOutput(
     env: JNIEnv,
     _: JObject,

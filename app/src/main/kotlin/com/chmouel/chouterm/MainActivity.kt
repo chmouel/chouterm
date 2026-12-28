@@ -134,6 +134,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val error by model.error.collectAsState()
     val uploadStatus by model.transfers.status.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
+    var searching by remember(current, core?.channel, status) { mutableStateOf(false) }
+    if (searching && current != null) key(current, core?.channel) {
+        HistorySearch(current) { searching = false }
+    }
     var picking by remember(current, core?.channel) { mutableStateOf(false) }
     val focused = core?.focus
     LaunchedEffect(current, focused) {
@@ -207,6 +211,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     if (current != null && status == ShellState.Active && (!current.host.core || focused != null)) {
+                        DropdownMenuItem(text = { Text("Search history") }, onClick = {
+                            expanded = false
+                            searching = true
+                        })
                         DropdownMenuItem(text = { Text("Upload files…") }, enabled = uploadStatus == null, onClick = {
                             expanded = false
                             pickFile()
