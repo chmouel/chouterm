@@ -3,9 +3,9 @@
 ## Current handoff
 
 **Phase 5 and 6 navigation.** TG now switches workspaces, panes, agents
-and SSH shells. Check TG and switching back to Codex on a real Herdr
-workspace with the optimized phone build. Moving tabs between spaces
-and creation actions are still open. Keep the hardware
+and SSH shells. Next check TG and agent status changes on a real Herdr
+workspace. Moving tabs between workspaces and creation actions are
+still open. Keep the hardware
 checks in Phases 4.1, 5 and 5.1 open, including screen-off battery use.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
@@ -166,6 +166,7 @@ Block input if the chosen terminal disappears until another is selected.
   viewer received background output and preserved scrollback across
   switches without resizing the PTY. Opening a fifth pane released the
   oldest one. Returning to an evicted pane can still trigger a redraw.
+  Switching back to Codex was smooth on the optimized ARM64 phone build.
   `make check` passed (34 JVM and 22 Rust tests). Gemini 4 Neon approved
   in two rounds after fixes for simultaneous attach and close events
   and removal of stale panes after layout changes.
