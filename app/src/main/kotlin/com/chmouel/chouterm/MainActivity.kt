@@ -316,13 +316,36 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     var snippets by remember { mutableStateOf(false) }
                     var jump by remember { mutableStateOf(false) }
-                    TerminalKeyboard(library.keyboard, view, hostColors[session.host.color]) { action ->
-                        if (current !== model.selected.value || core?.channel != session.layout.value?.channel) return@TerminalKeyboard
-                        when (action) {
+                    var palette by remember { mutableStateOf(false) }
+                    var naming by remember { mutableStateOf(false) }
+                    val accent = hostColors[session.host.color]
+                    fun execute(command: String) {
+                        palette = false
+                        if (session !== model.selected.value || !session.canInput || core?.channel != session.layout.value?.channel) return
+                        val herdr = herdrActions[command]
+                        if (herdr != null && core == null) {
+                            model.error.value = "This command requires Herdr Core"
+                            return
+                        }
+                        when (val action = herdr?.id ?: command) {
+                            "prefix" -> if (core == null) view.sendMacro(prefixBytes(library.keyboard.prefix)) else palette = true
                             "snippets" -> snippets = true
                             "goto" -> jump = true
+                            "search" -> searching = true
+                            "new_workspace" -> if (core?.shared == true) naming = true
+                                else model.error.value = "Create a workspace from a shared workspace"
+                            "close_tab" -> if (core?.shared == true) closingTab = core.tabs.find { it.id == focused?.tab }
+                                else model.error.value = "This tab is not in a shared workspace"
+                            "move_tab" -> if (core?.moveTargets?.isNotEmpty() == true) moving = focused
+                                else model.error.value = "No other shared workspace"
                             else -> model.navigate(session, action)
                         }
+                    }
+                    TerminalKeyboard(library.keyboard, view, accent, ::execute)
+                    if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
+                    if (naming && core != null) NewWorkspace(session, { naming = false }) { name ->
+                        naming = false
+                        if (session === model.selected.value) session.coreAction("new_workspace", core, name)
                     }
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(it.payload()) }) { snippets = false }
                     if (jump) TabJump(model, tabs, session) { jump = false }

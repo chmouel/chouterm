@@ -222,7 +222,17 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val focus = layout.focus ?: return
         val index = layout.tabs.indexOfFirst { it.id == focus.tab }
         if (index < 0) return
-        val target = when (action) {
+        val target = when (action.substringBefore(':')) {
+            "tab.select" -> {
+                val tab = layout.tabs.getOrNull(action.substringAfter(':').toInt() - 1)
+                    ?: run { error.value = "Tab unavailable"; return }
+                session.target(layout, tab)
+            }
+            "space.select" -> {
+                val space = layout.spaces.getOrNull(action.substringAfter(':').toInt() - 1)
+                    ?: run { error.value = "Workspace unavailable"; return }
+                space.resume(session.lastFocus[space.id]).focus
+            }
             "next_pane" -> {
                 val tab = layout.tabs[index]
                 val next = (tab.panes.indexOfFirst { it.id == focus.pane } + 1) % tab.panes.size

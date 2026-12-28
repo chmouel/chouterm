@@ -340,7 +340,6 @@ internal class TerminalView(
             id == "paste" -> actions.paste()
             id == "copy_output" -> actions.lastOutput()
             id == "autocomplete" -> toggleSuggestions()
-            id == "prefix" -> sendMacro(prefixBytes(prefix))
             key.send != null || id.startsWith("prefix+") -> sendMacro(prefixSequence(key.send ?: id, prefix))
             else -> {
                 restartEditor()

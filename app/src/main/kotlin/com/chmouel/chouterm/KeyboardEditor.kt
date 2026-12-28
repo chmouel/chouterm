@@ -75,7 +75,8 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
     }
 
     fun validated(): KeyboardLayout? = try {
-        KeyboardLayout.parse(json ?: layout.json(), layout.size, decodeKeys(prefix)).also { error = null }
+        val value = decodeKeys(prefix)
+        KeyboardLayout.parse(json ?: layout.copy(prefix = value).configJson(), layout.size, value).also { error = null }
     } catch (e: Exception) {
         error = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "Invalid layout" else "Invalid JSON"
         null
@@ -141,10 +142,11 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
             OutlinedTextField(json.orEmpty(), { json = it; error = null }, Modifier.fillMaxWidth(),
                 minLines = 10, maxLines = 18, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 label = { Text("Layout JSON") })
-            Text("""Example key  {"label":"WK","send":"prefix+k"}""", style = MaterialTheme.typography.bodySmall)
+            Text("""Herdr command  {"label":"WK","action":"space.prev"}""", style = MaterialTheme.typography.bodySmall)
+            Text("""Terminal keys  {"label":"WK","send":"prefix+k"}""", style = MaterialTheme.typography.bodySmall)
         } else {
             OutlinedTextField(prefix, { prefix = it; error = null }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Herdr prefix (PF)") }, supportingText = { Text("Use ctrl+b, a literal key or an escape like \\x02") })
+                label = { Text("Terminal prefix") }, supportingText = { Text("PF opens Commands in Herdr Core. SSH and text macros send this prefix.") })
             Text("Hold and drag to swap keys. Tap to edit or insert after a key.", style = MaterialTheme.typography.bodySmall)
             EditableRows(layout, row, slot, { row = it; select(null) }, ::select, ::swap)
             slot?.let { at ->
@@ -160,7 +162,7 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
                         val to = Slot(1 - at.row, minOf(at.index, layout.rows[1 - at.row].size))
                         change(to) { it[to.row].add(to.index, it[at.row].removeAt(at.index)) }
                     }) { Text("Other row") }
-                    if (key.send != null) TextButton(onClick = { editing = at; macro = key }) { Text("Edit") }
+                    if (key.id.isEmpty()) TextButton(onClick = { editing = at; macro = key }) { Text("Edit") }
                     TextButton(onClick = { change(null) { it[at.row].removeAt(at.index) } }) { Text("Remove") }
                 }
             }
@@ -192,15 +194,28 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
     macro?.let { key ->
         var label by remember { mutableStateOf(key.label) }
         var send by remember { mutableStateOf(encodeKeys(key.send.orEmpty())) }
-        AlertDialog(onDismissRequest = { macro = null }, title = { Text("Macro") }, text = {
-            Column {
+        var command by remember { mutableStateOf(key.action) }
+        var choosing by remember { mutableStateOf(false) }
+        if (choosing) HerdrPalette({ choosing = false }) {
+            command = it
+            choosing = false
+        } else AlertDialog(onDismissRequest = { macro = null }, title = { Text("Macro") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(label, { label = it }, singleLine = true, label = { Text("Label") })
-                OutlinedTextField(send, { send = it }, label = { Text("Send") },
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(command == null, { command = null }, { Text("Send text") })
+                    FilterChip(command != null, { choosing = true }, { Text("Herdr") })
+                }
+                val action = command
+                if (action == null) OutlinedTextField(send, { send = it }, label = { Text("Send") },
                     supportingText = { Text("Examples  prefix+k   \\x1b[A   \\u0003") })
+                else OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(herdrActions.getValue(action).label)
+                }
             }
         }, confirmButton = {
-            Button(enabled = label.isNotBlank() && send.isNotEmpty(), onClick = {
-                val result = ToolbarKey("", label, decodeKeys(send))
+            Button(enabled = label.isNotBlank() && (command != null || send.isNotEmpty()), onClick = {
+                val result = ToolbarKey("", label, if (command == null) decodeKeys(send) else null, command)
                 val at = editing
                 if (at == null) add(result) else change(at) { it[at.row][at.index] = result }
                 macro = null

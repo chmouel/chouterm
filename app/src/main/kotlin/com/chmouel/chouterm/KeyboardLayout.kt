@@ -36,8 +36,10 @@ internal val keyLabels = mapOf("keyboard" to "⌨", "esc" to "Esc", "tab" to "Ta
     "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "PF") +
     (1..12).associate { "f$it" to "F$it" } + actionLabels + symbols
 
-internal data class ToolbarKey(val id: String, val label: String = keyLabels[id] ?: id, val send: String? = null) {
-    fun json(): Any = if (send == null) id else JSONObject().put("label", label).put("send", send)
+internal data class ToolbarKey(val id: String, val label: String = keyLabels[id] ?: id,
+    val send: String? = null, val action: String? = null) {
+    fun json(): Any = if (id.isNotEmpty()) id else JSONObject().put("label", label)
+        .put(if (action != null) "action" else "send", action ?: send)
 }
 
 private val navTop = listOf("home", "arrow_up", "end", "pgup")
@@ -48,10 +50,17 @@ internal data class KeyboardLayout(
     val rows: List<List<ToolbarKey>>,
     val size: KeySize = KeySize.Normal,
     val prefix: String = "ctrl+b",
+    val bindings: Map<String, String> = defaultBindings,
 ) {
     fun json() = rows.joinToString(",\n  ", "[\n  ", "\n]") { row -> JSONArray(row.map { it.json() }).toString() }
 
-    fun configJson() = "{\n  \"prefix\": " + JSONObject.quote(prefix) + ",\n  \"rows\": " + json() + "\n}"
+    fun configJson(): String {
+        val config = "{\n  \"prefix\": " + JSONObject.quote(prefix)
+        val rows = ",\n  \"rows\": " + json() + "\n}"
+        val keys = ",\n  \"bindings\": " + JSONObject(bindings).toString(2).replace("\n", "\n  ")
+        return if (bindings == defaultBindings && config.length + keys.length + rows.length > 65536) config + rows
+            else config + keys + rows
+    }
 
     fun columns(): List<Pair<ToolbarKey?, ToolbarKey?>> {
         val present = rows.flatten().associateBy { it.id }
@@ -75,6 +84,7 @@ internal data class KeyboardLayout(
         fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "ctrl+b"): KeyboardLayout {
             require(json.length <= 65536) { "Layout exceeds 64 KiB" }
             var resolved = prefix
+            var bindings = defaultBindings
             val rows = JsonReader(StringReader(json)).use { reader ->
                 val result = if (reader.peek() == JsonToken.BEGIN_OBJECT) {
                     reader.beginObject()
@@ -88,6 +98,7 @@ internal data class KeyboardLayout(
                                 require(reader.peek() == JsonToken.STRING) { "Prefix must be a string" }
                                 resolved = reader.nextString()
                             }
+                            "bindings" -> bindings = readBindings(reader)
                             "rows" -> keys = readRows(reader)
                             else -> error("Unknown field $name")
                         }
@@ -100,9 +111,22 @@ internal data class KeyboardLayout(
             }
             require(resolved.isNotEmpty() && resolved.length <= 32) { "Enter a prefix of 1–32 characters" }
             prefixBytes(resolved)
-            val layout = KeyboardLayout(rows, size, resolved)
+            val layout = KeyboardLayout(rows, size, resolved, bindings)
             require(layout.configJson().length <= 65536) { "Encoded layout exceeds 64 KiB" }
             return layout
+        }
+
+        private fun readBindings(reader: JsonReader) = buildMap {
+            reader.beginObject()
+            while (reader.hasNext()) {
+                val key = reader.nextName()
+                require(bindingKey.matches(key) && key !in this) { "Invalid or duplicate shortcut $key" }
+                require(reader.peek() == JsonToken.STRING) { "Expected a Herdr action for $key" }
+                val action = reader.nextString()
+                require(action in herdrActions) { "Unsupported Herdr action $action" }
+                put(key, action)
+            }
+            reader.endObject()
         }
 
         private fun readRows(reader: JsonReader): List<List<ToolbarKey>> {
@@ -125,16 +149,19 @@ internal data class KeyboardLayout(
                         val fields = mutableMapOf<String, String>()
                         while (reader.hasNext()) {
                             val name = reader.nextName()
-                            require(reader.peek() == JsonToken.STRING && name in listOf("label", "send") && name !in fields)
-                                { "$where — expected label and send" }
+                            require(reader.peek() == JsonToken.STRING && name in listOf("label", "send", "action") && name !in fields)
+                                { "$where — expected label and either send or action" }
                             fields[name] = reader.nextString()
                         }
                         reader.endObject()
                         val label = fields["label"].orEmpty()
                         require(label.length <= 64) { "$where — label exceeds 64 characters" }
-                        val send = fields["send"].orEmpty()
-                        require(label.isNotBlank() && send.isNotEmpty() && send != "prefix+") { "$where — missing label or sequence" }
-                        keys.add(ToolbarKey("", label, send))
+                        val send = fields["send"]
+                        val action = fields["action"]
+                        require(label.isNotBlank() && fields.size == 2) { "$where — use a label and either send or action" }
+                        if (action != null) require(action in herdrActions) { "$where — unsupported Herdr action $action" }
+                        else require(!send.isNullOrEmpty() && send != "prefix+") { "$where — missing sequence" }
+                        keys.add(ToolbarKey("", label, send, action))
                     }
                 }
                 reader.endArray()

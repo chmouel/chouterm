@@ -34,9 +34,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-private const val stack = "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17"
-private const val search = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21"
-private const val robot = "M4 7H20V20H4Z M12 3V7 M9 12V14 M15 12V14 M2 12V15 M22 12V15"
+internal const val stack = "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17"
+internal const val search = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21"
+internal const val robot = "M4 7H20V20H4Z M12 3V7 M9 12V14 M15 12V14 M2 12V15 M22 12V15"
 private const val terminal = "M4 5L11 12L4 19 M12 19H21"
 
 @Composable
@@ -201,33 +201,36 @@ private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (St
                 })
         }
     }
-    if (naming) {
-        var name by remember { mutableStateOf("") }
-        val focus = remember { FocusRequester() }
-        fun submit() {
-            if (naming && name.isNotBlank()) create("new_workspace", name.trim())
-        }
-        AlertDialog(
-            onDismissRequest = { naming = false },
-            icon = { KeyIcon(stack, null, 24.dp) },
-            title = { Text("New workspace") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Open a shell in the current directory on ${session.host.name}.")
-                    OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
-                        Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                        label = { Text("Workspace name") })
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                }
-            },
-            confirmButton = {
-                Button(enabled = name.isNotBlank(), onClick = { submit() }) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } }
-        )
+    if (naming) NewWorkspace(session, { naming = false }) { create("new_workspace", it) }
+}
+
+@Composable
+internal fun NewWorkspace(session: TerminalSession, dismiss: () -> Unit, create: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    fun submit() {
+        if (name.isNotBlank()) create(name.trim())
     }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        icon = { KeyIcon(stack, null, 24.dp) },
+        title = { Text("New workspace") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Open a shell in the current directory on ${session.host.name}.")
+                OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
+                    Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    label = { Text("Workspace name") })
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+        },
+        confirmButton = {
+            Button(enabled = name.isNotBlank(), onClick = { submit() }) { Text("Create") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

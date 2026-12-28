@@ -49,7 +49,8 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent
                         val bit = modifierBits[key.id] ?: 0
                         val active = view.modifiers and bit != 0 || (key.id == "autocomplete" && !view.suggestions)
                         KeyButton(key, size, ink, active, view.locked and bit != 0) {
-                            if (key.id in actionLabels || key.id == "snippets") action(key.id)
+                            if (key.action != null) action(key.action)
+                            else if (key.id in actionLabels || key.id == "snippets" || key.id == "prefix") action(key.id)
                             else view.press(key, layout.prefix)
                         }
                     }

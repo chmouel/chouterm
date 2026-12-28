@@ -112,7 +112,7 @@ internal class Hosts(private val context: Context) {
         })
         val value = with(library.appearance) {
             JSONObject().put("hosts", rows).put("keys", keys).put("last", library.last)
-                .put("keyboard", library.keyboard.json()).put("keySize", library.keyboard.size.name)
+                .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("systemFont", systemFont).put("size", size).put("light", light)
                 .put("cursor", cursor).put("history", history).toString()

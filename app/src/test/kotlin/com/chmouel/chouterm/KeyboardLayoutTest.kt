@@ -26,9 +26,37 @@ class KeyboardLayoutTest {
 
     @Test fun invalidInputIsRejected() {
         for (invalid in listOf("[]", "[[],[],[]]", """[["nope"],[]]""", """[[{"label":"x"}],[]]""",
+            """[[{"label":"x","send":"hello","action":"space.next"}],[]]""",
+            """[[{"label":"x","action":"machine.exec"}],[]]""",
+            """{"bindings":{"prefix+k":"tab.next","prefix+k":"tab.prev"},"rows":[[],[]]}""",
+            """{"bindings":{"prefix+k":"mod.open:unknown"},"rows":[[],[]]}""",
+            """{"bindings":{"prefix+":"tab.next"},"rows":[[],[]]}""",
             """[["prefix+"],[]]""", """[["ctrl"],[]]x""")) {
             assertTrue(invalid, runCatching { KeyboardLayout.parse(invalid) }.isFailure)
         }
+    }
+
+    @Test fun herdrActionsAndLiteralKeysStayDistinct() {
+        val config = KeyboardLayout.parse("""{
+            "prefix":"\u0060", "bindings":{"prefix+k":"tab.prev","prefix+shift-x":"space.next"},
+            "rows":[["prefix",{"label":"WK","action":"space.prev"}],[{"label":"P","send":"prefix+k"}]]
+        }""")
+        val macro = config.rows.first().last()
+        assertNull(macro.send)
+        assertEquals("prev_workspace", herdrActions.getValue(macro.action!!).id)
+        assertEquals("tab.prev", config.bindings[prefixBinding("k")])
+        assertEquals("space.next", config.bindings[prefixBinding("X")])
+        assertEquals("\u0060k", prefixSequence(config.rows.last().first().send!!, config.prefix))
+        assertEquals(config, KeyboardLayout.parse(config.configJson()))
+    }
+
+    @Test fun paletteSearchMatchesLabelsAndCommandNames() {
+        assertEquals("space.prev", defaultBindings[prefixBinding("k")])
+        assertEquals("tab.next", defaultBindings[prefixBinding(" ")])
+        assertEquals("agent.next", defaultBindings[prefixBinding("\r")])
+        assertEquals(listOf("space.prev"), matchingActions("WORK prev", defaultBindings, null))
+        assertEquals(listOf("tab.select:3"), matchingActions("tab.select:3", emptyMap(), null))
+        assertTrue(matchingActions("missing", defaultBindings, null).isEmpty())
     }
 
     @Test fun standalonePrefixKeyUsesTheConfiguredPrefix() {
@@ -54,7 +82,8 @@ class KeyboardLayoutTest {
     }
 
     @Test fun snippetsAndKeyboardPersist() = runBlocking {
-        val layout = KeyboardLayout.parse("""[["prefix+k"],[{"label":"WK","send":"prefix+k"}]]""", KeySize.Compact, "\u0002")
+        val layout = KeyboardLayout.parse("""[["prefix+k"],[{"label":"WK","action":"space.prev"}]]""", KeySize.Compact, "\u0002")
+            .copy(bindings = mapOf("prefix+z" to "tab.new"))
         val snippet = Snippet(title = "Status", command = "git status\r\n")
         assertEquals("git status\r", snippet.payload())
         assertEquals("ls", snippet.copy(command = "ls", sendEnter = false).payload())
