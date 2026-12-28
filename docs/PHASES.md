@@ -128,10 +128,9 @@ Hosts → SSH keys stores named private keys and optional passphrases for
 reuse. Import from a file or paste a complete PEM block. Old inline keys
 require manual reimport. Login passwords remain per host. On Android 11+
 each import and fresh key authentication requires a strong biometric and
-hardware-backed Keystore protection. If StrongBox rejects authentication
-during import, Retry in Keystore requests a fresh biometric check with
-the default hardware-backed provider. Additional channels on a live
-connection reuse its authentication. Keep an independent key backup.
+hardware-backed protection from the default Android Keystore provider.
+Additional channels on a live connection reuse its authentication. Keep
+an independent key backup.
 
 - [x] `make check` passed with 13 Rust and 20 JVM tests. The API 36 debug
   emulator confirmed password login, visibility controls, invalid paste
