@@ -282,6 +282,7 @@ struct Viewer {
     docs: Documents,
     layout: Layout,
     focus: Option<Focus>,
+    pending_close: Option<Focus>,
     channel: u32,
     size: Geometry,
     notice: Option<&'static str>,
@@ -314,6 +315,7 @@ impl Viewer {
             docs: Documents::default(),
             layout: Layout::default(),
             focus: None,
+            pending_close: None,
             channel: 0,
             size: geometry(size)?,
             notice: None,
@@ -357,6 +359,7 @@ impl Viewer {
         link: &mut Link<S>,
         target: Focus,
     ) -> Result<()> {
+        self.pending_close = None;
         if self.focus.as_ref() == Some(&target) {
             return Ok(());
         }
@@ -531,10 +534,26 @@ impl Viewer {
         &mut self,
         link: &mut Link<S>,
     ) -> Result<bool> {
+        let mut dirty = false;
+        // Fetching a document or attaching a successor can also receive events.
+        loop {
+            let items = link.session.take_channel(self.events)?;
+            if items.is_empty() {
+                return Ok(dirty);
+            }
+            dirty |= self.apply_events(link, items).await?;
+        }
+    }
+
+    async fn apply_events<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        items: Vec<StreamItem>,
+    ) -> Result<bool> {
         let mut fetch = false;
         let mut changed = false;
         let mut detached = false;
-        for item in link.session.take_channel(self.events)? {
+        for item in items {
             let StreamItem::Data(bytes) = item else {
                 return Err(Failure::Transport);
             };
@@ -546,6 +565,13 @@ impl Viewer {
                         .iter()
                         .any(|(key, _)| key == &document_key());
                 changed |= updates.terminals;
+                if self
+                    .pending_close
+                    .as_ref()
+                    .is_some_and(|f| updates.restarted.contains(&f.terminal))
+                {
+                    self.pending_close = None;
+                }
                 for i in (0..self.idle.len()).rev() {
                     if updates.restarted.contains(&self.idle[i].focus.terminal) {
                         link.detach(self.idle.remove(i).channel).await?;
@@ -587,15 +613,37 @@ impl Viewer {
                 detached = true;
             }
         }
-        if self
-            .focus
-            .as_ref()
-            .is_some_and(|f| next.resolve(f, false).is_none())
+        if let Some(closed) = self.focus.as_ref().or(self.pending_close.as_ref())
+            && !next.contains(closed)
         {
+            let exited = self
+                .snapshot
+                .terminal(&closed.terminal)
+                .is_none_or(|t| t.state == "finished" && t.created_ms == closed.created);
+            let mut target = exited
+                .then(|| self.layout.after_exit(closed, &next))
+                .flatten();
+            if let Some(focus) = &target
+                && focus.tab != closed.tab
+                && let Some(last) = self.idle.iter().rev().find(|p| {
+                    p.focus.space == focus.space
+                        && p.focus.tab == focus.tab
+                        && self.layout.contains(&p.focus)
+                })
+            {
+                target = Some(last.focus.clone());
+            }
             link.detach(self.channel).await?;
             self.channel = 0;
             self.focus = None;
+            self.pending_close = None;
             self.layout = next;
+            if let Some(target) = target {
+                self.attach(link, target.clone()).await?;
+                if self.focus.is_none() {
+                    self.pending_close = Some(target);
+                }
+            }
             return Ok(true);
         }
         let dirty = self.layout != next;
@@ -639,7 +687,8 @@ impl Viewer {
                             link.detach(channel).await?;
                             if channel == self.channel {
                                 self.channel = 0;
-                                self.focus = None;
+                                // CLOSE can arrive before the terminal-finished event.
+                                self.pending_close = self.focus.take();
                             } else {
                                 self.idle.retain(|p| p.channel != channel);
                             }

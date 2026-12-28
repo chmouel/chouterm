@@ -232,6 +232,39 @@ impl Layout {
         })
     }
 
+    pub fn after_exit(&self, closed: &Focus, next: &Self) -> Option<Focus> {
+        if self.space != closed.space || next.space != closed.space {
+            return None;
+        }
+        let tabs = &self.current()?.tabs;
+        let index = tabs.iter().position(|tab| tab.id == closed.tab)?;
+        let panes = &tabs[index].panes;
+        let at = panes.iter().position(|pane| pane.id == closed.pane)?;
+        // Use the old order, but only select identities still present in the new layout.
+        let surviving = |tab: &Tab, pane: &Pane| {
+            let focus = Focus {
+                space: self.space.clone(),
+                tab: tab.id.clone(),
+                pane: pane.id.clone(),
+                terminal: pane.terminal.clone(),
+                created: pane.created,
+            };
+            next.contains(&focus).then_some(focus)
+        };
+        panes[..at]
+            .iter()
+            .rev()
+            .chain(&panes[at + 1..])
+            .find_map(|pane| surviving(&tabs[index], pane))
+            .or_else(|| {
+                tabs[..index]
+                    .iter()
+                    .rev()
+                    .chain(&tabs[index + 1..])
+                    .find_map(|tab| tab.panes.iter().find_map(|pane| surviving(tab, pane)))
+            })
+    }
+
     pub fn switch(&mut self, target: &Focus) -> bool {
         if !self.contains(target) {
             return false;
@@ -432,6 +465,59 @@ mod tests {
         );
         layout.version += 1;
         assert!(layout.add_workspace(doc, "dev", "Dev tools", tab).is_none());
+    }
+
+    #[test]
+    fn consecutive_exits_walk_left_even_with_a_live_tab_on_the_right() {
+        let (snapshot, docs, hint) = fixture();
+        let read = || {
+            let mut layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+            let right = layout.spaces[0].tabs.pop().unwrap();
+            layout.spaces[1].tabs.push(right);
+            layout
+        };
+        let before = read();
+        let closed = before.resolve(&hint, false).unwrap();
+        let mut first = read();
+        first.spaces[1].tabs[1].panes.pop();
+        let sibling = before.after_exit(&closed, &first).unwrap();
+        let mut second = read();
+        second.spaces[1].tabs.remove(1);
+        assert_eq!(first.after_exit(&sibling, &second).unwrap().terminal, "t2");
+    }
+
+    #[test]
+    fn exit_prefers_siblings_then_left_then_right_without_crossing_workspaces() {
+        let (snapshot, docs, hint) = fixture();
+        let read = || Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let before = read();
+        let closed = before.resolve(&hint, false).unwrap();
+        let mut next = read();
+        let work = next.spaces.iter_mut().find(|s| s.id == "work").unwrap();
+        work.tabs[1].panes.pop();
+        assert_eq!(before.after_exit(&closed, &next).unwrap().terminal, "t3");
+        next.spaces
+            .iter_mut()
+            .find(|s| s.id == "work")
+            .unwrap()
+            .tabs
+            .pop();
+        let left = before.after_exit(&closed, &next).unwrap();
+        assert_eq!(left.terminal, "t2");
+        let mut right = read();
+        right
+            .spaces
+            .iter_mut()
+            .find(|s| s.id == "work")
+            .unwrap()
+            .tabs
+            .remove(0);
+        assert_eq!(before.after_exit(&left, &right).unwrap().terminal, "t3");
+        let work = next.spaces.iter_mut().find(|s| s.id == "work").unwrap();
+        work.tabs[0].panes[0].created += 1;
+        assert!(before.after_exit(&closed, &next).is_none());
+        next.spaces.retain(|s| s.id != "work");
+        assert!(before.after_exit(&closed, &next).is_none());
     }
 
     #[test]

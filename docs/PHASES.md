@@ -2,8 +2,8 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** Check TG agent icons, labels and creation on
-the optimized ARM64 phone build. Next implement moving tabs between
+**Phase 5 and 6 navigation.** Check Ctrl+D and TG on the optimized ARM64
+phone build. Next implement moving tabs between
 workspaces. Keep agent status and other hardware checks open, including
 screen-off battery use.
 
@@ -146,7 +146,9 @@ size limit. Resolve `active`, `spaces[active]` and `tabs[tab].focused` against
 the live layout. Treat missing or stale hints as optional. Prefer the last
 valid mobile selection, then the first live terminal in layout order.
 Keep phone focus independent after connection. Reconnect by stable IDs.
-Block input if the chosen terminal disappears until another is selected.
+After a terminal exits, keep focus in the split if possible, otherwise
+prefer the nearest surviving tab to the left, then the right. Stay in
+the same workspace and block input until a live pane is attached.
 
 - [x] Design C approved by `google/gemini-4-neon` in two rounds.
   Show the selected pane beneath the active split tab title in the same
@@ -169,6 +171,12 @@ Block input if the chosen terminal disappears until another is selected.
   `make check` passed (34 JVM and 22 Rust tests). Gemini 4 Neon approved
   in two rounds after fixes for simultaneous attach and close events
   and removal of stale panes after layout changes.
+- [x] On the API 36 debug emulator, Ctrl+D returned from a new shell to
+  the tab on its left, selected a surviving split pane, and opened the
+  right neighbor when the first tab closed. The final exit left input
+  blocked without changing workspaces. `make check` passed (36 JVM
+  and 27 Rust tests). Gemini 4 Neon approved in two rounds after
+  the fix for concurrent exits.
 - [x] Test missing terminals, network loss and suspend/resume, including a
   reconnect completed during suspension. Verify focused-first recovery and
   no duplicate input or mutations. Exercise Claude Code and Codex remotely.
@@ -177,8 +185,8 @@ Verified with the API 36 debug emulator, an isolated SSH peer and hc
 0.1.22. Both transports worked. The second workspace opened at its
 desktop selection. Switching panes retained keyboard focus and routed
 input independently. Dragging preserved unknown document fields. Remote
-renames updated live and removing the active pane blocked input. Cold
-start, network loss and resume restored the mobile selection. A delayed
+renames updated live. Cold start, network loss and resume restored the
+mobile selection. A delayed
 reconnect completed in the background without another attachment on
 resume or repeated input or layout changes.
 
