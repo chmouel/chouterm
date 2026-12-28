@@ -6,8 +6,8 @@
 `report` for a cursor position reply, `alt` for the alternate screen and
 `stress` for a 20,000-line replay. There is no remote shell yet.
 
-**Next step** — Verify rendering and input on the unlocked phone. The
-optimized APK installed and started, but the display was locked.
+**Next step** — Finish terminal links, clipboard and shell integration before
+connecting SSH. Exercise paste and command output on the emulator.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -46,8 +46,11 @@ independently of SSH.
 - [x] Feed bytes on a native worker. Use Ghostty for emulation, scrollback,
   modes and input encoding. Batch changed RenderState rows across JNI.
   Render with a hardware-accelerated Canvas in a custom Android View.
-- [ ] On a physical phone check combining marks, wide glyphs, colours,
-  cursor, alternate screen and scrolling. Test hardware and soft input,
+- [x] Check combining marks, wide glyphs, colours and cursor on the API 37
+  ARM64 phone with the optimized APK. The default JetBrains Mono Nerd Font
+  Mono (Nerd Fonts v3.5.1) shows folder and branch icons in single cells.
+  Regular, bold, italic and bold italic are bundled with the OFL.
+- [ ] Check alternate screen and scrolling on the phone. Test hardware and soft input,
   terminal replies, rotation and IME resizing with grid and cell dimensions.
 - [x] Replay heavy output and record frame responsiveness. On the API 36
   x86_64 debug emulator, a 20,000-line replay recorded 3 janky frames out

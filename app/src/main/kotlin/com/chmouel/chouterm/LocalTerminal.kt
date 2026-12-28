@@ -16,7 +16,7 @@ internal class LocalTerminal(private val worker: Handler, private val output: (B
             append("libghostty-vt ${TerminalNative.version()}\r\n\r\n")
             for (color in 0..7) append("\u001b[${100 + color}m    ")
             append("\u001b[0m\r\n\r\n")
-            append("Café  e\u0301  東京  한글  🌍\r\n")
+            append("Café  e\u0301  東京  한글  🌍  \uf07b  \ue0a0\r\n")
             append("\u001b[3mItalic\u001b[0m  \u001b[4mUnderline\u001b[0m  \u001b[1mBold\u001b[0m\r\n\r\n")
             append("Commands  alt  clear  report  stress\r\n\r\n$prompt")
         }

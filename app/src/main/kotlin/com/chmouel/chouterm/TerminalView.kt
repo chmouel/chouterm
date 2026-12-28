@@ -3,7 +3,6 @@ package com.chmouel.chouterm
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.text.InputType
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -18,12 +17,19 @@ import kotlin.math.roundToInt
 
 internal class TerminalView(context: Context, private val session: TerminalSession) : View(context) {
     private val density = resources.displayMetrics.density
+    // Ghostty uses the two low style bits for bold and italic.
+    private val faces = arrayOf(
+        resources.getFont(R.font.jetbrains_mono_nerd_regular),
+        resources.getFont(R.font.jetbrains_mono_nerd_bold),
+        resources.getFont(R.font.jetbrains_mono_nerd_italic),
+        resources.getFont(R.font.jetbrains_mono_nerd_bolditalic),
+    )
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.MONOSPACE
+        typeface = faces[0]
         textSize = 14f * density
     }
     private val fill = Paint()
-    private val cellWidth = ceil(ink.measureText("M")).toInt()
+    private val cellWidth = ink.measureText("M").roundToInt()
     private val cellHeight = ceil(ink.descent() - ink.ascent() + 2 * density).toInt()
     private val baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
     private val inset = (8 * density).roundToInt()
@@ -137,8 +143,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                     cell.flags and 16 != 0 -> cell.bg
                     else -> cell.fg
                 }
-                ink.isFakeBoldText = cell.flags and 1 != 0
-                ink.textSkewX = if (cell.flags and 2 != 0) -0.22f else 0f
+                ink.typeface = faces[cell.flags and 3]
                 ink.alpha = if (cell.flags and 4 != 0) 150 else 255
                 ink.isStrikeThruText = cell.flags and 64 != 0
                 ink.isUnderlineText = cell.flags and 0x700 != 0
