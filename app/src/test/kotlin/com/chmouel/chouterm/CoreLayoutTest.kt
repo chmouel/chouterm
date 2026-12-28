@@ -1,0 +1,49 @@
+package com.chmouel.chouterm
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class CoreLayoutTest {
+    private val packet = """
+        {"channel":9,"focus":{"space":"a","tab":"tests","pane":"one","terminal":"t1","created":3},
+        "layout":{"space":"a","version":4,"spaces":[
+          {"id":"a","title":"Work","shared":true,"tabs":[{"id":"tests","title":"Tests","panes":[
+            {"id":"one","title":"pytest","terminal":"t1","created":3,"agent":null,"status":"unknown"},
+            {"id":"two","title":"Review","terminal":"t2","created":1,"agent":"codex","status":"working"}]}]},
+          {"id":"b","title":"Personal","shared":false,"tabs":[{"id":"docs","title":"Notes","panes":[
+            {"id":"three","title":"Draft","terminal":"t3","created":8,"agent":"claude","status":"blocked"}]}]}
+        ]}}
+    """.trimIndent()
+    private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+
+    @Test fun railStaysLocalWhileAgentShortcutsCrossWorkspaces() {
+        assertEquals(listOf("Tests"), layout.tabs.map { it.title })
+        assertEquals("t2", layout.nextAgent(1)?.terminal)
+        val previous = layout.nextAgent(-1)!!
+        assertEquals("b", previous.space)
+        assertEquals("t3", previous.terminal)
+        assertEquals("t2", layout.copy(focus = previous).nextAgent(1)?.terminal)
+        assertNull(layout.copy(focus = null).nextAgent(1))
+    }
+
+    @Test fun workspaceResumesOnlyAnExactLivePane() {
+        val work = layout.spaces.first()
+        val second = work.destinations.last()
+        assertEquals(second, work.resume(second.focus))
+        assertEquals(layout.focus, work.resume(second.focus.copy(created = 9)).focus)
+        assertEquals(layout.focus, work.resume(second.focus.copy(space = "b")).focus)
+    }
+
+    @Test fun searchIncludesAgentAndParentNames() {
+        val item = layout.spaces.last().destinations.single()
+        for (text in listOf("CLAUDE", "notes", "Pers", "draft")) assertTrue(item.matches(text))
+        assertFalse(item.matches("other"))
+        assertTrue(item.pane.attention)
+        assertFalse(layout.spaces.first().destinations.last().pane.attention)
+    }
+}

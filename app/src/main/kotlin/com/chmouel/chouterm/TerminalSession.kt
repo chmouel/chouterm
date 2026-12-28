@@ -138,7 +138,14 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         worker.post { if (screen === draw) screen = null }
     }
 
-    val lastPane = mutableMapOf<String, String>()
+    val lastFocus = mutableMapOf<String, CoreFocus>()
+    val lastPane = mutableMapOf<Pair<String, String>, CoreFocus>()
+
+    fun target(layout: CoreLayout, tab: CoreTab): CoreFocus {
+        val last = lastPane[layout.space to tab.id]
+        val pane = tab.panes.find { layout.target(tab, it) == last } ?: tab.panes.first()
+        return layout.target(tab, pane)
+    }
 
     fun coreAction(action: String, current: CoreLayout) {
         if (!canInput || layout.value != current) return
@@ -148,12 +155,18 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         switchTarget(command)
     }
 
-    fun selectPane(target: CoreFocus) = switchTarget(target.encode())
+    fun selectPane(target: CoreFocus, source: CoreLayout): Boolean {
+        if (!active || switching || layout.value != source) return false
+        if (target == source.focus) return true
+        val command = org.json.JSONObject().put("target", target.json())
+            .put("channel", source.channel).put("version", source.version)
+        return switchTarget(command.toString())
+    }
 
-    private fun switchTarget(command: String) {
-        if (!active || switching) return
+    private fun switchTarget(command: String): Boolean {
+        if (!active || switching) return false
         switching = true
-        worker.post {
+        return worker.post {
             if (!SshNative.select(id, command)) end()
         }
     }

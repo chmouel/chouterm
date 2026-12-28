@@ -6,6 +6,7 @@ use herdr_protocol::hc::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 pub fn document_key() -> DocumentKey {
     DocumentKey {
@@ -41,6 +42,8 @@ impl Focus {
 
 #[derive(Serialize, PartialEq, Debug)]
 pub struct Pane {
+    pub agent: Option<String>,
+    pub status: herdr_protocol::control::HerdrAgentStatus,
     pub id: String,
     pub title: String,
     pub terminal: String,
@@ -58,6 +61,13 @@ pub struct Tab {
 pub struct Layout {
     pub space: String,
     pub version: u64,
+    pub spaces: Vec<Space>,
+}
+
+#[derive(Serialize, PartialEq, Debug)]
+pub struct Space {
+    pub id: String,
+    pub title: String,
     pub tabs: Vec<Tab>,
     pub shared: bool,
 }
@@ -75,84 +85,132 @@ impl Layout {
     ) -> Result<Self, herdr_protocol::hc::Error> {
         let projection = projection::project("", snapshot, docs, &View::default())?;
         let model = &projection.snapshot;
-        let local = |id: &str| {
-            projection
-                .spaces
-                .get(id)
-                .filter(|s| s.key.machine.is_none())
-        };
-        let mut spaces = model.workspaces.iter().filter_map(|s| {
-            let location = local(&s.workspace_id)?;
-            (s.pane_count > 0.0).then_some((&s.workspace_id, location))
-        });
-        let chosen = spaces
-            .clone()
-            .find(|(_, s)| s.space == space)
-            .or_else(|| if initial { spaces.next() } else { None });
-        let Some((workspace, location)) = chosen else {
-            return Ok(Self {
-                space: space.to_owned(),
-                ..Default::default()
-            });
-        };
-        let mut layout = Layout {
-            space: location.space.clone(),
-            version: docs.get(&document_key()).map_or(0, |d| d.version),
-            shared: !location.virtual_space,
-            tabs: vec![],
-        };
-        for tab in model.tabs.iter().filter(|t| t.workspace_id == *workspace) {
-            let raw = &projection.tabs[&tab.tab_id];
-            let mut panes = vec![];
-            for pane in model.panes.iter().filter(|p| p.tab_id == tab.tab_id) {
-                let node = &projection.panes[&pane.pane_id];
-                let Some(t) = snapshot.terminal(&pane.terminal_id) else {
-                    continue;
-                };
-                if t.address.contains('/') {
-                    continue;
-                }
-                let name = pane
-                    .label
-                    .as_deref()
-                    .or(pane.terminal_title.as_deref())
-                    .or(pane.title.as_deref())
-                    .or_else(|| t.foreground.as_ref().map(|f| f.name.as_str()))
-                    .or_else(|| t.argv.first().and_then(|a| a.rsplit('/').next()))
-                    .unwrap_or("Shell");
-                panes.push(Pane {
-                    id: node.node.clone(),
-                    title: title(name),
-                    terminal: t.address.clone(),
-                    created: t.created_ms,
-                });
+        let mut panes_by_tab = HashMap::new();
+        for pane in &model.panes {
+            panes_by_tab
+                .entry(&pane.tab_id)
+                .or_insert_with(Vec::new)
+                .push(pane);
+        }
+        let mut tabs_by_space = HashMap::new();
+        for tab in &model.tabs {
+            tabs_by_space
+                .entry(&tab.workspace_id)
+                .or_insert_with(Vec::new)
+                .push(tab);
+        }
+        let mut spaces = Vec::new();
+        for workspace in &model.workspaces {
+            let location = &projection.spaces[&workspace.workspace_id];
+            if location.key.machine.is_some() {
+                continue;
             }
-            if let Some(first) = panes.first() {
-                let name = if tab.label_is_custom == Some(true) {
-                    title(&tab.label)
-                } else {
-                    first.title.clone()
-                };
-                layout.shared &= !raw.virtual_tab;
-                layout.tabs.push(Tab {
-                    id: raw.tab.clone(),
-                    title: name,
-                    panes,
-                });
+            let mut item = Space {
+                id: location.space.clone(),
+                title: title(&workspace.label),
+                shared: !location.virtual_space,
+                tabs: vec![],
+            };
+            for tab in tabs_by_space
+                .remove(&workspace.workspace_id)
+                .unwrap_or_default()
+            {
+                let raw = &projection.tabs[&tab.tab_id];
+                let mut panes = vec![];
+                for pane in panes_by_tab.remove(&tab.tab_id).unwrap_or_default() {
+                    let node = &projection.panes[&pane.pane_id];
+                    let Some(t) = snapshot.terminal(&pane.terminal_id) else {
+                        continue;
+                    };
+                    if t.address.contains('/') {
+                        continue;
+                    }
+                    let name = pane
+                        .label
+                        .as_deref()
+                        .or(pane.terminal_title.as_deref())
+                        .or(pane.title.as_deref())
+                        .or_else(|| t.foreground.as_ref().map(|f| f.name.as_str()))
+                        .or_else(|| t.argv.first().and_then(|a| a.rsplit('/').next()))
+                        .unwrap_or("Shell");
+                    panes.push(Pane {
+                        agent: pane
+                            .display_agent
+                            .as_deref()
+                            .or(pane.agent.as_deref())
+                            .map(title)
+                            .filter(|s| !s.trim().is_empty()),
+                        status: pane.agent_status,
+                        id: node.node.clone(),
+                        title: title(name),
+                        terminal: t.address.clone(),
+                        created: t.created_ms,
+                    });
+                }
+                if let Some(first) = panes.first() {
+                    let name = if tab.label_is_custom == Some(true) {
+                        title(&tab.label)
+                    } else {
+                        first.title.clone()
+                    };
+                    item.shared &= !raw.virtual_tab;
+                    item.tabs.push(Tab {
+                        id: raw.tab.clone(),
+                        title: name,
+                        panes,
+                    });
+                }
+            }
+            if !item.tabs.is_empty() {
+                spaces.push(item);
             }
         }
-        Ok(layout)
+        let selected = spaces
+            .iter()
+            .find(|s| s.id == space)
+            .or_else(|| spaces.first().filter(|_| initial));
+        Ok(Self {
+            space: selected.map_or_else(|| space.to_owned(), |s| s.id.clone()),
+            version: docs.get(&document_key()).map_or(0, |d| d.version),
+            spaces,
+        })
+    }
+
+    fn current(&self) -> Option<&Space> {
+        self.spaces.iter().find(|s| s.id == self.space)
+    }
+
+    pub fn shared(&self) -> bool {
+        self.current().is_some_and(|s| s.shared)
+    }
+
+    pub fn switch(&mut self, target: &Focus) -> bool {
+        let Some(space) = self.spaces.iter().find(|s| s.id == target.space) else {
+            return false;
+        };
+        if !space.tabs.iter().any(|t| {
+            t.id == target.tab
+                && t.panes.iter().any(|p| {
+                    p.id == target.pane
+                        && p.terminal == target.terminal
+                        && p.created == target.created
+                })
+        }) {
+            return false;
+        }
+        self.space.clone_from(&target.space);
+        true
     }
 
     pub fn resolve(&self, hint: &Focus, fallback: bool) -> Option<Focus> {
         if self.space != hint.space && !fallback {
             return None;
         }
-        let tab = self
-            .tabs
+        let tabs = &self.current()?.tabs;
+        let tab = tabs
             .iter()
             .find(|t| self.space == hint.space && t.id == hint.tab)
-            .or_else(|| self.tabs.first().filter(|_| fallback))?;
+            .or_else(|| tabs.first().filter(|_| fallback))?;
         let pane = tab
             .panes
             .iter()
@@ -179,91 +237,13 @@ impl Layout {
             .or_else(|| self.resolve(desktop, true))
     }
 
-    pub fn neighbor(
-        &self,
-        snapshot: &Snapshot,
-        docs: &Documents,
-        focus: &Focus,
-        action: &str,
-    ) -> Result<Option<(Self, Focus)>, herdr_protocol::hc::Error> {
-        let p = projection::project("", snapshot, docs, &View::default())?;
-        let mut spaces: Vec<_> = p
-            .snapshot
-            .workspaces
-            .iter()
-            .filter(|s| s.pane_count > 0.0)
-            .filter_map(|s| p.spaces.get(&s.workspace_id))
-            .filter(|s| s.key.machine.is_none())
-            .collect();
-        let backward = action.starts_with("prev_");
-        if backward {
-            spaces.reverse();
-        }
-        let Some(at) = spaces.iter().position(|s| s.space == self.space) else {
-            return Ok(None);
-        };
-        let target = match action {
-            "next_workspace" | "prev_workspace" if spaces.len() > 1 => {
-                let next = Self::read(
-                    snapshot,
-                    docs,
-                    &spaces[(at + 1) % spaces.len()].space,
-                    false,
-                )?;
-                next.resolve(&Focus::default(), true)
-                    .map(|target| (next, target))
-            }
-            "next_agent" | "prev_agent" => {
-                let mut panes: Vec<_> = self
-                    .tabs
-                    .iter()
-                    .flat_map(|tab| tab.panes.iter().map(move |pane| (tab, pane)))
-                    .collect();
-                if backward {
-                    panes.reverse();
-                }
-                let Some(i) = panes.iter().position(|(_, p)| p.terminal == focus.terminal) else {
-                    return Ok(None);
-                };
-                let len = panes.len();
-                let target =
-                    panes
-                        .into_iter()
-                        .cycle()
-                        .skip(i + 1)
-                        .take(len - 1)
-                        .find(|(_, pane)| {
-                            p.snapshot
-                                .agents
-                                .iter()
-                                .any(|a| a.terminal_id == pane.terminal)
-                        });
-                let Some((tab, pane)) = target else {
-                    return Ok(None);
-                };
-                Some((
-                    Self::read(snapshot, docs, &self.space, false)?,
-                    Focus {
-                        space: self.space.clone(),
-                        tab: tab.id.clone(),
-                        pane: pane.id.clone(),
-                        terminal: pane.terminal.clone(),
-                        created: pane.created,
-                    },
-                ))
-            }
-            _ => None,
-        };
-        Ok(target)
-    }
-
     pub fn insert_tab(
         &self,
         doc: &Document,
         after: &str,
         tab: serde_json::Value,
     ) -> Option<DocSetParams> {
-        if !self.shared || self.version != doc.version {
+        if !self.shared() || self.version != doc.version {
             return None;
         }
         let mut value = doc.value.clone();
@@ -284,7 +264,7 @@ impl Layout {
         from: &str,
         to: &str,
     ) -> Option<DocSetParams> {
-        if !self.shared || version != doc.version || from == to {
+        if !self.shared() || version != doc.version || from == to {
             return None;
         }
         let mut value = doc.value.clone();
@@ -316,7 +296,7 @@ mod tests {
                 .unwrap();
         let mut docs = Documents::default();
         let value = json!({"extra":{"unknown":true},"spaces":[
-            {"id":"other","tabs":[{"id":"other","root":{"id":"a","content":{"terminal":"t1"}}}]},
+            {"id":"other","name":"Personal","tabs":[{"id":"other","root":{"id":"a","content":{"terminal":"t1"}}}]},
             {"id":"work","tabs":[
                 {"id":"edit","name":"editor","extra":42,"root":{"id":"b","content":{"terminal":"t2"}}},
                 {"id":"test","name":"tests","root":{"children":[{"id":"c","content":{"terminal":"t3"}},{"id":"d","content":{"terminal":"t4"}}]}}
@@ -336,11 +316,8 @@ mod tests {
         let (snapshot, docs, hint) = fixture();
         let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
         let focus = layout.resolve(&hint, false).unwrap();
-        let (_, neighbor) = layout
-            .neighbor(&snapshot, &docs, &focus, "prev_workspace")
-            .unwrap()
-            .unwrap();
-        assert_eq!(neighbor.terminal, "t1");
+        assert_eq!(layout.spaces[0].title, "Personal");
+        assert_eq!(focus.terminal, "t4");
         let doc = docs.get(&document_key()).unwrap();
         let new = layout.insert_tab(doc, "edit", json!({"id":"new"})).unwrap();
         assert_eq!(new.value["spaces"][1]["tabs"][0]["extra"], 42);
@@ -349,12 +326,34 @@ mod tests {
     }
 
     #[test]
+    fn switch_requires_the_live_pane_in_the_requested_workspace() {
+        let (snapshot, docs, hint) = fixture();
+        let mut layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let mut target = Focus {
+            space: "other".into(),
+            tab: "other".into(),
+            pane: "a".into(),
+            terminal: "t1".into(),
+            created: 9,
+        };
+        assert!(!layout.switch(&target));
+        target.created = 1;
+        target.space = "work".into();
+        assert!(!layout.switch(&target));
+        assert_eq!(layout.space, "work");
+        target.space = "other".into();
+        assert!(layout.switch(&target));
+        assert_eq!(layout.resolve(&target, false), Some(target));
+        assert_eq!(layout.space, "other");
+    }
+
+    #[test]
     fn desktop_focus_is_scoped_to_workspace_and_reconnect_never_substitutes_a_pane() {
         let (snapshot, docs, hint) = fixture();
         let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
-        assert_eq!(layout.tabs.len(), 2);
-        assert_eq!(layout.tabs[1].title, "tests");
-        assert_eq!(layout.tabs[1].panes[1].title, "shell4");
+        assert_eq!(layout.current().unwrap().tabs.len(), 2);
+        assert_eq!(layout.current().unwrap().tabs[1].title, "tests");
+        assert_eq!(layout.current().unwrap().tabs[1].panes[1].title, "shell4");
         let mut saved = layout.resolve(&hint, true).unwrap();
         assert_eq!(saved.terminal, "t4");
         assert_eq!(
@@ -373,8 +372,8 @@ mod tests {
         assert!(
             Layout::read(&snapshot, &docs, "removed", false)
                 .unwrap()
-                .tabs
-                .is_empty()
+                .current()
+                .is_none()
         );
     }
     #[test]

@@ -3,7 +3,6 @@ package com.chmouel.chouterm
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -154,30 +153,4 @@ internal fun Snippets(items: List<Snippet>, save: (List<Snippet>) -> Unit, send:
         }
         Spacer(Modifier.height(72.dp))
     }
-}
-
-@Composable
-internal fun TabJump(model: TerminalModel, layout: CoreLayout?, tabs: List<TerminalSession>,
-    session: TerminalSession, dismiss: () -> Unit) {
-    var search by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Jump to tab") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            OutlinedTextField(search, { search = it }, singleLine = true, label = { Text("Search") })
-            if (layout != null) {
-                for (tab in layout.tabs) for (pane in tab.panes) {
-                    val title = if (tab.title == pane.title) tab.title else "${tab.title} · ${pane.title}"
-                    if (title.contains(search, true)) TextButton(onClick = {
-                        dismiss()
-                        if (session.layout.value?.channel == layout.channel && layout.focus != layout.target(tab, pane))
-                            session.selectPane(layout.target(tab, pane))
-                    }) { Text(title) }
-                }
-            } else {
-                for (tab in tabs) if (tab.host.name.contains(search, true)) TextButton(onClick = {
-                    dismiss()
-                    if (tab in model.tabs.value) model.select(tab)
-                }) { Text(tab.host.name) }
-            }
-        }
-    }, confirmButton = { TextButton(onClick = dismiss) { Text("Close") } })
 }

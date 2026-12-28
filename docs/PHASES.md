@@ -2,9 +2,10 @@
 
 ## Current handoff
 
-**Phase 5.1 is implemented.** Next check a full background interval on the
-ARM64 phone, including idle battery use on real Wi-Fi. The Phase 4.1 and
-Phase 5 phone checks remain open. Phase 6 follows these checks.
+**Phase 5 and 6 navigation.** TG now switches workspaces, panes, agents
+and SSH shells. Next check TG on a real Herdr workspace. Moving tabs
+between spaces and creation actions are still open. Keep the hardware
+checks in Phases 4.1, 5 and 5.1 open, including screen-off battery use.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -241,10 +242,11 @@ resolved. The subsequent Back handler passed the emulator retest.
   the API 36 debug emulator with eight Herdr tabs, including title, pane
   and padding taps, long press and drag confirmation.
 
-- [ ] Add scrollable tab and pane rails with live titles and automatic
-  scrolling to the selection. Test focus retention, new tabs inheriting
-  the working directory without a naming prompt, moves between spaces,
-  workspace and agent navigation, and attention indicators.
+- [x] Show only the selected workspace on the terminal rail. Use TG to
+  switch workspaces or expand one to choose a tab or pane. WJ and WK
+  cycle live workspaces. JP and JA visit agents across workspaces.
+- [ ] Verify agent attention changes on the phone and implement moving
+  tabs between workspaces.
 - [x] Verify Whipit layout JSON, aligned columns, key sizes, macro
   escapes, configurable prefix sequences and snippet persistence on the JVM.
 - [x] Import two keyboard rows from JSON, preview them in the visual
@@ -319,15 +321,29 @@ overlapping activities and stale notification actions.
 
 ## 6. Jump, copy and share
 
-- [ ] Search connected hosts, spaces and tabs from the TG jump sheet with
-  host colours and creation actions. Persist searchable snippets with a
-  title, command and optional Enter.
+- [x] Search connected SSH shells and live Core workspaces, tabs, panes
+  and agents from full-screen TG. Workspace rows resume the last valid
+  mobile pane for this connection, falling back to the first live pane.
+  Agent rows show reported status with blocked agents first.
+- [x] Persist searchable snippets with a title, command and optional Enter.
+- [ ] Add creation actions to TG.
+
 - [ ] Verify OSC 133 Copy last output with the in-place selection fallback
   for missing or expired markers. Test search, external links and pinch-to-zoom.
 - [ ] Accept shares and picker files via russh-sftp. Check type, owner and
   permissions of `/tmp/s` and avoid filename collisions. After a successful
   upload, insert the quoted path only into the original terminal. Save history only
   after the terminal write completes. Test failures and tab changes.
+
+On the API 36 debug emulator, a disposable Core session switched between
+workspaces and returned to the previous split pane. Search, agent jumps
+and live workspace renaming worked without changing desktop focus.
+TG also switched from SSH to Core and back, and showed just SSH shells
+after Core disconnected.
+`make check` passed with 34 JVM tests, 20 Rust tests, lint and both builds.
+`google/gemini-4-neon` approved the design in two rounds and implementation
+in one round. The switcher handles pending jumps, single workspaces,
+empty lists and blank agent names.
 
 ## 7. Verify performance and release tooling
 

@@ -71,10 +71,10 @@ class HostsTest {
 
     @Test fun paneSelectionUsesStableIdsEvenWithDuplicateTitles() {
         val packet = """{"channel":17,"focus":{"space":"w","tab":"a","pane":"y","terminal":"t2","created":2},
-            "layout":{"space":"w","shared":true,"version":9,"tabs":[
+            "layout":{"space":"w","version":9,"spaces":[{"id":"w","title":"Work","shared":true,"tabs":[
               {"id":"a","title":"tests","panes":[
-                {"id":"x","title":"sh","terminal":"t1","created":1},{"id":"y","title":"sh","terminal":"t2","created":2}
-              ]}]}}"""
+                {"id":"x","title":"sh","terminal":"t1","created":1,"status":"unknown"},{"id":"y","title":"sh","terminal":"t2","created":2,"status":"unknown"}
+              ]}]}]}}"""
         val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
         val tab = layout.tabs.single()
         assertEquals(layout.focus, layout.target(tab, tab.panes.last()))

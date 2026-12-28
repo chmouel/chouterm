@@ -92,7 +92,11 @@ pub enum Input {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Selection {
-    Focus(Focus),
+    Focus {
+        target: Focus,
+        channel: u32,
+        version: u64,
+    },
     Action {
         action: String,
         channel: u32,
@@ -350,7 +354,7 @@ impl Viewer {
         let Some(focus) = &self.focus else {
             return Ok(());
         };
-        if !self.layout.shared {
+        if !self.layout.shared() {
             return Ok(());
         }
         let Some(source) = self.snapshot.terminal(&focus.terminal) else {
@@ -417,13 +421,26 @@ impl Viewer {
 
     async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>) -> Result<()> {
         let mut packet = vec![0];
-        let metadata = json!({
+        let mut metadata = json!({
             "layout": self.layout, "focus": self.focus,
             "channel": self.channel, "notice": self.notice.take()
         });
         serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
         if packet.len() > 1024 * 1024 {
-            return Err(Failure::Core);
+            // Other workspaces must not disconnect an otherwise usable active workspace.
+            let spaces = metadata["layout"]["spaces"]
+                .as_array_mut()
+                .ok_or(Failure::Core)?;
+            spaces.retain(|space| space["id"] == self.layout.space);
+            if metadata["notice"].is_null() {
+                metadata["notice"] =
+                    json!("Workspace list too large. Showing the current workspace only.");
+            }
+            packet.truncate(1);
+            serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
+            if packet.len() > 1024 * 1024 {
+                return Err(Failure::Core);
+            }
         }
         tx.send(packet).await.map_err(|_| Failure::Transport)
     }
@@ -536,9 +553,16 @@ impl Viewer {
                         }
                     }
                 }
-                Some(Input::Select(Selection::Focus(target))) => {
-                    if let Some(next) = self.layout.resolve(&target, false) {
-                        self.attach(link, next).await?;
+                Some(Input::Select(Selection::Focus {
+                    target,
+                    channel,
+                    version,
+                })) => {
+                    if channel == self.channel
+                        && version == self.layout.version
+                        && self.layout.switch(&target)
+                    {
+                        self.attach(link, target).await?;
                     } else {
                         self.notice = Some("Pane unavailable");
                     }
@@ -554,16 +578,8 @@ impl Viewer {
                         self.notice = Some("Layout changed. Shortcut cancelled.");
                     } else if action == "new_tab" {
                         self.new_tab(link, &nonce).await?;
-                    } else if let Some(focus) = &self.focus {
-                        if let Some((layout, next)) =
-                            self.layout
-                                .neighbor(&self.snapshot, &self.docs, focus, &action)?
-                        {
-                            self.layout = layout;
-                            self.attach(link, next).await?;
-                        } else {
-                            self.notice = Some("No other matching terminal");
-                        }
+                    } else {
+                        self.notice = Some("Unknown shortcut");
                     }
                     dirty = true;
                 }

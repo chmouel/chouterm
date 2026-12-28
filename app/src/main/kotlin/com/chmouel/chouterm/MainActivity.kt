@@ -124,7 +124,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val focused = core?.focus
     LaunchedEffect(current, focused) {
         if (current != null && focused != null) {
-            current.lastPane[focused.tab] = focused.pane
+            current.lastFocus[focused.space] = focused
+            current.lastPane[focused.space to focused.tab] = focused
             model.rememberFocus(current, focused)
         }
     }
@@ -144,8 +145,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
                     if (status != ShellState.Active) return@TabRail
                     if (tab == split) picking = true else {
-                        val pane = tab.panes.find { it.id == session.lastPane[tab.id] } ?: tab.panes.first()
-                        if (tab != selected) session.selectPane(core.target(tab, pane))
+                        if (tab != selected) session.selectPane(session.target(core, tab), core)
                     }
                 }, { tab, to ->
                     if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
@@ -244,7 +244,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                     }
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(it.payload()) }) { snippets = false }
-                    if (jump) TabJump(model, core, tabs, session) { jump = false }
+                    if (jump) TabJump(model, tabs, session) { jump = false }
                 }
             }
         }
@@ -260,7 +260,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         val active = pane.id == focused?.pane
                         Row(Modifier.fillMaxWidth().clickable {
                             picking = false
-                            if (!active) current.selectPane(core.target(split, pane))
+                            if (!active) current.selectPane(core.target(split, pane), core)
                         }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(pane.title, Modifier.weight(1f), color = if (active) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface)

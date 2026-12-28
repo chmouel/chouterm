@@ -163,12 +163,21 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             }
             "prev_tab", "next_tab" -> {
                 val tab = layout.tabs[Math.floorMod(index + step, layout.tabs.size)]
-                val pane = tab.panes.find { it.id == session.lastPane[tab.id] } ?: tab.panes.first()
-                layout.target(tab, pane)
+                session.target(layout, tab)
+            }
+            "prev_workspace", "next_workspace" -> {
+                if (layout.spaces.size < 2) return
+                val at = layout.spaces.indexOfFirst { it.id == layout.space }
+                val space = layout.spaces[Math.floorMod(at + step, layout.spaces.size)]
+                space.resume(session.lastFocus[space.id]).focus
+            }
+            "prev_agent", "next_agent" -> layout.nextAgent(step) ?: run {
+                error.value = "No other live agents"
+                return
             }
             else -> return session.coreAction(action, layout)
         }
-        if (target != focus) session.selectPane(target)
+        if (target != focus) session.selectPane(target, layout)
     }
 
     fun move(session: TerminalSession, to: Int) {

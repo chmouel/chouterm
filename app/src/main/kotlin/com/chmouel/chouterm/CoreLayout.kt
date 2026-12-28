@@ -2,43 +2,83 @@ package com.chmouel.chouterm
 
 import org.json.JSONObject
 
-internal data class CorePane(val id: String, val terminal: String, val title: String, val created: Long)
+internal data class CorePane(val id: String, val terminal: String, val title: String, val created: Long,
+    val agent: String?, val status: String) {
+    val attention get() = status == "blocked" || status == "done"
+}
+
 internal data class CoreTab(val id: String, val title: String, val panes: List<CorePane>)
 
 internal data class CoreFocus(val space: String, val tab: String, val pane: String, val terminal: String, val created: Long) {
-    fun encode(): String = JSONObject().put("space", space).put("tab", tab)
-        .put("pane", pane).put("terminal", terminal).put("created", created).toString()
+    fun json() = JSONObject().put("space", space).put("tab", tab)
+        .put("pane", pane).put("terminal", terminal).put("created", created)
+    fun encode(): String = json().toString()
+}
+
+internal data class Destination(val focus: CoreFocus, val workspace: String, val tab: CoreTab, val pane: CorePane) {
+    fun matches(query: String) = listOf(workspace, tab.title, pane.title, pane.agent.orEmpty())
+        .any { it.contains(query, ignoreCase = true) }
+}
+
+internal data class CoreSpace(val id: String, val title: String, val shared: Boolean, val tabs: List<CoreTab>) {
+    val destinations = tabs.flatMap { tab ->
+        tab.panes.map { pane ->
+            Destination(CoreFocus(id, tab.id, pane.id, pane.terminal, pane.created), title, tab, pane)
+        }
+    }
+
+    fun resume(last: CoreFocus?) = destinations.find { it.focus == last } ?: destinations.first()
 }
 
 internal data class CoreLayout(
     val space: String,
     val version: Long,
-    val shared: Boolean,
-    val tabs: List<CoreTab>,
+    val spaces: List<CoreSpace>,
     val focus: CoreFocus?,
     val channel: Long,
     val notice: String?,
 ) {
+    private val current = spaces.find { it.id == space }
+    val tabs get() = current?.tabs.orEmpty()
+    val shared get() = current?.shared == true
     fun target(tab: CoreTab, pane: CorePane) = CoreFocus(space, tab.id, pane.id, pane.terminal, pane.created)
 
+    fun nextAgent(step: Int): CoreFocus? {
+        val all = spaces.flatMap { it.destinations }
+        val index = all.indexOfFirst { it.focus == focus }
+        if (index < 0) return null
+        for (i in 1 until all.size) {
+            val item = all[Math.floorMod(index + i * step, all.size)]
+            if (item.pane.agent != null) return item.focus
+        }
+        return null
+    }
+
     companion object {
+        private fun JSONObject.items(name: String): List<JSONObject> {
+            val array = getJSONArray(name)
+            return List(array.length()) { array.getJSONObject(it) }
+        }
+
         fun decode(packet: ByteArray): CoreLayout {
             val root = JSONObject(packet.decodeToString(1))
             val layout = root.getJSONObject("layout")
-            val items = layout.getJSONArray("tabs")
-            val tabs = List(items.length()) { index ->
-                val tab = items.getJSONObject(index)
-                val panes = tab.getJSONArray("panes")
-                CoreTab(tab.getString("id"), tab.getString("title"), List(panes.length()) {
-                    val pane = panes.getJSONObject(it)
-                    CorePane(pane.getString("id"), pane.getString("terminal"), pane.getString("title"), pane.getLong("created"))
-                })
+            val spaces = layout.items("spaces").map { space ->
+                val tabs = space.items("tabs").map { tab ->
+                    CoreTab(tab.getString("id"), tab.getString("title"), tab.items("panes").map { pane ->
+                        CorePane(pane.getString("id"), pane.getString("terminal"), pane.getString("title"),
+                            pane.getLong("created"), pane.optString("agent").takeUnless { pane.isNull("agent") },
+                            pane.getString("status"))
+                    })
+                }
+                CoreSpace(space.getString("id"), space.getString("title").ifBlank { "Workspace" },
+                    space.getBoolean("shared"), tabs)
             }
             val focus = root.optJSONObject("focus")?.let {
                 CoreFocus(it.getString("space"), it.getString("tab"), it.getString("pane"), it.getString("terminal"), it.getLong("created"))
             }
-            return CoreLayout(layout.getString("space"), layout.getLong("version"), layout.getBoolean("shared"),
-                tabs, focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") })
+            return CoreLayout(layout.getString("space"), layout.getLong("version"), spaces,
+                focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") })
         }
     }
 }
