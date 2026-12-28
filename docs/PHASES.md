@@ -4,7 +4,8 @@
 
 **Phase 5 is in progress.** The configurable keyboard and snippets are on
 the phone. Next verify Gboard, repeat gestures and navigation on hardware.
-Keep the Phase 4.1 hands-on phone check open.
+Keep the Phase 4.1 hands-on phone check open. After Phase 5, prioritize
+background sessions in Phase 5.1 before starting Phase 6.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -292,6 +293,19 @@ tests, lint and both builds. `make run` installed the optimized phone build.
 Keyboard review by `google/gemini-4-neon` approved in round 2 with no open
 findings after fixes to composition, modified Backspace and repeat cancellation.
 
+## 5.1. Keep sessions running in the background
+
+- [ ] Keep open SSH and Herdr Core connections alive for up to 90 minutes
+  in the background. Use a foreground service with an ongoing notification
+  offering Disconnect.
+- [ ] Stop redraws while hidden and lengthen the SSH keepalive interval.
+  Avoid wake and Wi-Fi locks.
+- [ ] Reset the timer on return. On expiry or Disconnect, close all app
+  connections and stop the service. Leave remote Herdr terminals running.
+- [ ] Verify both transports with the screen locked and under forced Doze.
+  Test return before expiry, timer reset, expiry and Disconnect. Measure
+  idle battery use and check for duplicate connections on resume.
+
 ## 6. Jump, copy and share
 
 - [ ] Search connected hosts, spaces and tabs from the TG jump sheet with
@@ -309,11 +323,6 @@ findings after fixes to composition, modified Backspace and repeat cancellation.
 - [ ] Run native and Android tests, lint, `make check` and device scenarios
   via `make e2e`. Compare frame responsiveness with phase 2 and measure idle
   battery and memory with multiple sessions. Record any unverified checks.
-- [ ] Keep open sessions alive in the background for up to 90 minutes with
-  a foreground service and an ongoing notification offering Disconnect.
-  Skip wake and Wi-Fi locks, lengthen the SSH keepalive and stop redraws
-  while hidden. Returning resets the timer. On expiry, disconnect every
-  session and stop the service. Test under forced Doze and measure battery.
 - [ ] Adapt Liseur's pass-based signing helpers, ignored local properties
   and CI secret references. Verify `make release-apk`, `make bundle`, APK
   identity, version allocation and release notes.
@@ -340,4 +349,5 @@ findings after fixes to composition, modified Backspace and repeat cancellation.
 Start fresh without Whipit data migration. Keep the scope to native Android,
 plain SSH and Herdr Core. Omit legacy Herdr, standalone chat, voice, AI
 services, embedded browsing, Git integrations, billing, telemetry,
-notifications, Tailcat and cloud services.
+Tailcat and cloud services. Limit notifications to the background session
+service.
