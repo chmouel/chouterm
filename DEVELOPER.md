@@ -38,12 +38,6 @@ with its original pane. Use an isolated Herdr session and test files.
 Uploads require SFTP, `id -u` and a user-owned `/tmp/s` without group
 or public write access. ChouTerm creates the directory if needed.
 
-Phone checks still open include hardware keys, biometric cancellation,
-agent status changes, moving tabs, closing the last pane, OSC 133 copy
-and selection fallback, search, links, zoom and sharing files. Measure
-frame times, memory and battery with multiple sessions, including 90
-minutes with the screen off on Wi-Fi.
-
 ## Release files
 
 `make release-apk` and `make bundle` build release artifacts.
