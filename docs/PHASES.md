@@ -2,10 +2,9 @@
 
 ## Current handoff
 
-**Phase 5 is in progress.** The configurable keyboard and snippets are on
-the phone. Next verify Gboard, repeat gestures and navigation on hardware.
-Keep the Phase 4.1 hands-on phone check open. After Phase 5, prioritize
-background sessions in Phase 5.1 before starting Phase 6.
+**Phase 5.1 is implemented.** Next check a full background interval on the
+ARM64 phone, including idle battery use on real Wi-Fi. The Phase 4.1 and
+Phase 5 phone checks remain open. Phase 6 follows these checks.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -295,16 +294,28 @@ findings after fixes to composition, modified Backspace and repeat cancellation.
 
 ## 5.1. Keep sessions running in the background
 
-- [ ] Keep open SSH and Herdr Core connections alive for up to 90 minutes
-  in the background. Use a foreground service with an ongoing notification
-  offering Disconnect.
-- [ ] Stop redraws while hidden and lengthen the SSH keepalive interval.
-  Avoid wake and Wi-Fi locks.
-- [ ] Reset the timer on return. On expiry or Disconnect, close all app
-  connections and stop the service. Leave remote Herdr terminals running.
-- [ ] Verify both transports with the screen locked and under forced Doze.
-  Test return before expiry, timer reset, expiry and Disconnect. Measure
-  idle battery use and check for duplicate connections on resume.
+- [x] Keep SSH and Herdr Core connections in a foreground service while
+  sessions are open. Allow notifications to see Disconnect in the shade.
+  The notification exposes no host names or terminal contents.
+- [x] Stop redraws while hidden, use a 90-second SSH keepalive and take no
+  wake or Wi-Fi locks.
+- [x] Start a 90-minute timer when the last activity stops. Returning before
+  expiry resets the timer. Disconnect and expiry close all local connections
+  and stop the service. Remote Herdr terminals keep running.
+- [ ] Measure idle battery and verify a full 90-minute screen-off interval
+  over real Wi-Fi on the phone. Android can suspend networking or delay
+  inexact alarms in Doze. ChouTerm checks elapsed time again on return.
+
+API 36 debug emulator checks covered first permission grant, notification
+Disconnect, two SSH shells and Herdr Core over ADB reverse. Brief forced
+Doze runs resumed without a second attachment. Output written during idle
+was visible on return. A 12-second test build verified timer reset and
+expiry with live remote Core terminals. The normal build scheduled its
+alarm for 90 minutes. JVM tests exercised that interval, deep sleep,
+overlapping activities and stale notification actions.
+
+`make check` passed with 31 JVM tests, 19 Rust tests, lint and both builds.
+`google/gemini-4-neon` approved round 2 with no outstanding findings.
 
 ## 6. Jump, copy and share
 

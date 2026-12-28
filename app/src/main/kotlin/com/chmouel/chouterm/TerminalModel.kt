@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -20,6 +23,15 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     val loaded = MutableStateFlow(false)
 
     init {
+        viewModelScope.launch {
+            val sessions = (app as ChouTermApp).sessions
+            tabs.collectLatest { open ->
+                if (open.isEmpty()) sessions.connected(false)
+                else combine(open.map { it.state }) { states ->
+                    states.any { it == ShellState.Active || it == ShellState.Connecting }
+                }.distinctUntilChanged().collect { sessions.connected(it) }
+            }
+        }
         viewModelScope.launch {
             val saved = try { store.load() } catch (_: Exception) {
                 error.value = "Could not read hosts. Saved data was left untouched."
@@ -189,6 +201,13 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }))
         close(session)
         open(host.copy(fingerprint = fingerprint))
+    }
+
+    fun disconnectAll() {
+        val open = tabs.value
+        tabs.value = emptyList()
+        select(null)
+        open.forEach { it.close() }
     }
 
     override fun onCleared() = tabs.value.forEach { it.close() }

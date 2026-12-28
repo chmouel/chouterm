@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -48,7 +48,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
 class MainActivity : ComponentActivity() {
-    private val model by viewModels<TerminalModel>()
+    private val app get() = application as ChouTermApp
+    private val model get() = app.model
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) app.sessions.sync()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.sessions.activityStarted()
+    }
+
+    override fun onStop() {
+        app.sessions.activityStopped()
+        super.onStop()
+    }
+
+    private fun requestNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        val preferences = getPreferences(MODE_PRIVATE)
+        if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            preferences.getBoolean("askedNotifications", false)) return
+        preferences.edit().putBoolean("askedNotifications", true).apply()
+        notificationPermission.launch(permission)
+    }
+
     private var resumed by mutableStateOf(false)
 
     override fun onResume() {
@@ -71,7 +96,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             ChouTheme(light) {
-                Workspace(model, resumed)
+                Workspace(model, resumed, ::requestNotifications)
             }
         }
     }
@@ -80,13 +105,14 @@ class MainActivity : ComponentActivity() {
 private val tabHeight = 40.dp
 
 @Composable
-private fun Workspace(model: TerminalModel, resumed: Boolean) {
+private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotifications: () -> Unit) {
     val library by model.library.collectAsState()
     val loaded by model.loaded.collectAsState()
     val tabs by model.tabs.collectAsState()
     val current = model.selected.collectAsState().value
     val status = current?.let { key(it.id) { it.state.collectAsState().value } }
     LaunchedEffect(current, status, resumed) {
+        if (resumed && status == ShellState.Active) requestNotifications()
         if (resumed && status is ShellState.Ended && status.recover) {
             kotlinx.coroutines.delay(1500)
             model.reconnect(current)

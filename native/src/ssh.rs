@@ -89,7 +89,7 @@ impl Connection {
             rejected: rejected.clone(),
         };
         let config = client::Config {
-            keepalive_interval: Some(Duration::from_secs(30)),
+            keepalive_interval: Some(Duration::from_secs(90)),
             ..Default::default()
         };
         let mut handle =
