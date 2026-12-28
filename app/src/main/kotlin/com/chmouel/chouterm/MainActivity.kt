@@ -137,7 +137,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
                     if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
                 }, { tab, active ->
                     val pane = tab.panes.find { it.id == focused?.pane && tab == selected }
-                    TabLabel(tab.title, session.host.color, active, tab.panes.size > 1, pane?.title)
+                    TabLabel(tab.title, session.host.color, active, tab == core.tabs.first(), tab.panes.size > 1, pane?.title)
                 }) { tab, dismiss ->
                     Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
                     DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
@@ -147,7 +147,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
                 }
             } else {
                 TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
-                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active) }) { tab, dismiss ->
+                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active, tab == tabs.first()) }) { tab, dismiss ->
                     if (!tab.host.core) DropdownMenuItem(text = { Text("New shell") }, onClick = {
                         dismiss()
                         model.open(tab.host)
@@ -391,11 +391,11 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
 }
 
 @Composable
-private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: Boolean = false, pane: String? = null) {
+private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, first: Boolean, split: Boolean = false, pane: String? = null) {
     val color = hostColors[colorIndex]
     val detail = pane?.takeIf { split && it != title && LocalDensity.current.fontScale <= 1.15f }
-    val width = if (split) Modifier.width(124.dp) else Modifier.widthIn(64.dp, 160.dp)
-    Box(Modifier.height(48.dp).then(width).padding(horizontal = 10.dp)) {
+    val width = if (split) Modifier.width(96.dp) else Modifier.widthIn(48.dp, 132.dp)
+    Box(Modifier.height(48.dp).then(width).padding(start = if (first) 0.dp else 4.dp, end = 4.dp)) {
         Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f, fill = false)) {
                 Text(title, color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
@@ -403,7 +403,7 @@ private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: B
                 if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 6.dp), color = color)
+            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 3.dp), color = color)
         }
     }
 }
