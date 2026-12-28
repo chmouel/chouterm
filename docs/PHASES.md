@@ -2,8 +2,8 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** Check TG creation on the optimized ARM64
-phone build. Next implement moving tabs between workspaces. Keep the
+**Phase 5 and 6 navigation.** Check TG folder labels and creation on the
+optimized ARM64 phone build. Next implement moving tabs between workspaces. Keep the
 agent status and other hardware checks open, including screen-off
 battery use.
 
@@ -334,6 +334,11 @@ overlapping activities and stale notification actions.
   and agents from full-screen TG. Workspace rows resume the last valid
   mobile pane for this connection, falling back to the first live pane.
   Agent rows show reported status with blocked agents first.
+  Unnamed workspaces use the saved folder’s final component. Verified
+  folder labels, explicit names and live renaming on API 36 debug.
+  `make check` passed (35 JVM and 25 Rust tests).
+  Gemini 4 Neon approved the fix with no remaining findings. The final
+  review parser flagged extra prose before the approval verdict.
 - [x] Persist searchable snippets with a title, command and optional Enter.
 - [x] Create a tab or named workspace from TG in a shared Herdr
   workspace. Start one shell in the source directory and focus it

@@ -76,6 +76,23 @@ fn title(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).take(160).collect()
 }
 
+fn workspace_title(space: &Value) -> String {
+    if let Some(name) = space["name"]
+        .as_str()
+        .map(title)
+        .filter(|name| !name.trim().is_empty())
+    {
+        return name;
+    }
+    space["folder"]
+        .as_str()
+        .and_then(|folder| std::path::Path::new(folder).file_name())
+        .and_then(|name| name.to_str())
+        .map(title)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_default()
+}
+
 impl Layout {
     pub fn read(
         snapshot: &Snapshot,
@@ -99,6 +116,20 @@ impl Layout {
                 .or_insert_with(Vec::new)
                 .push(tab);
         }
+        // The protocol projection omits the folder used for unnamed desktop spaces.
+        let mut desktop_spaces = HashMap::new();
+        if let Some(raw) = docs
+            .get(&document_key())
+            .and_then(|doc| doc.value["spaces"].as_array())
+        {
+            for (index, space) in raw.iter().enumerate() {
+                let id = space["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| format!("@space-{index}"), str::to_owned);
+                desktop_spaces.entry(id).or_insert(space);
+            }
+        }
         let mut spaces = Vec::new();
         for workspace in &model.workspaces {
             let location = &projection.spaces[&workspace.workspace_id];
@@ -107,7 +138,10 @@ impl Layout {
             }
             let mut item = Space {
                 id: location.space.clone(),
-                title: title(&workspace.label),
+                title: match desktop_spaces.get(location.space.as_str()) {
+                    Some(space) if !location.virtual_space => workspace_title(space),
+                    _ => title(&workspace.label),
+                },
                 shared: !location.virtual_space,
                 tabs: vec![],
             };
@@ -322,8 +356,8 @@ mod tests {
                 .unwrap();
         let mut docs = Documents::default();
         let value = json!({"extra":{"unknown":true},"spaces":[
-            {"id":"other","name":"Personal","tabs":[{"id":"other","root":{"id":"a","content":{"terminal":"t1"}}}]},
-            {"id":"work","tabs":[
+            {"id":"other","name":"Personal","folder":"/projects/other","tabs":[{"id":"other","root":{"id":"a","content":{"terminal":"t1"}}}]},
+            {"id":"work","name":"","folder":"/projects/liseur-sync/","tabs":[
                 {"id":"edit","name":"editor","extra":42,"root":{"id":"b","content":{"terminal":"t2"}}},
                 {"id":"test","name":"tests","root":{"children":[{"id":"c","content":{"terminal":"t3"}},{"id":"d","content":{"terminal":"t4"}}]}}
             ]}
@@ -335,6 +369,30 @@ mod tests {
         )
         .unwrap();
         (snapshot, docs, hint)
+    }
+
+    #[test]
+    fn unnamed_workspace_uses_the_saved_folder_without_exposing_parent_paths() {
+        let (snapshot, docs, hint) = fixture();
+        let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        assert_eq!(layout.current().unwrap().title, "liseur-sync");
+        assert_eq!(layout.spaces[0].title, "Personal");
+        assert_eq!(
+            workspace_title(&json!({"folder":"/projects/other"})),
+            "other"
+        );
+        assert_eq!(workspace_title(&json!({"name":" ", "folder":"/"})), "");
+        assert_eq!(
+            workspace_title(&json!({"name":"\x07", "folder":"/projects/other"})),
+            "other"
+        );
+    }
+
+    #[test]
+    fn virtual_workspace_keeps_its_protocol_label() {
+        let (snapshot, _, hint) = fixture();
+        let layout = Layout::read(&snapshot, &Documents::default(), &hint.space, true).unwrap();
+        assert_eq!(layout.current().unwrap().title, "Terminals");
     }
 
     #[test]
