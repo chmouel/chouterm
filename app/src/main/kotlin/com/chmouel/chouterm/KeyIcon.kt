@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-private const val tabFrame = "M3 5H21V19H3Z "
 private const val lockBody = "M5 10H19V21H5Z M12 14V17 "
 
 internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
@@ -39,11 +38,6 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "paste" -> "M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13"
     "copy_output" -> "M8 8H21V21H8Z M4 16H3V3H16V4"
     "snippets" -> "M8 7A3 3 0 1 1 2 7A3 3 0 1 1 8 7 M8 17A3 3 0 1 1 2 17A3 3 0 1 1 8 17 M8 8L21 19 M8 16L21 5"
-    "new_tab" -> tabFrame + "M8 12H16 M12 8V16"
-    "prev_tab" -> tabFrame + "M14 8L10 12L14 16"
-    "next_tab" -> tabFrame + "M10 8L14 12L10 16"
-    "next_pane" -> tabFrame + "M10 5V19 M14 9L17 12L14 15"
-    "goto" -> "M7 3H21V17H7Z M3 7V21H17 M11 8H17 M11 12H17"
     else -> null
 }
 
