@@ -8,6 +8,7 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -15,10 +16,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal class TerminalView(context: Context, private val session: TerminalSession, private val style: Appearance) : View(context) {
+internal class TerminalView(
+    context: Context,
+    private val session: TerminalSession,
+    private val style: Appearance,
+    private val switchTab: (String) -> Unit,
+) : View(context) {
     private val density = resources.displayMetrics.density
     // Ghostty uses the two low style bits for bold and italic.
     private val faces = if (style.systemFont) Array(4) {
@@ -100,6 +108,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     private fun disconnect() {
+        touches.cancel()
         clearModifiers()
         showKeyboardOnFocus = false
         selection?.finish()
@@ -196,6 +205,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     fun bind(channel: Long, blocked: Boolean) {
         if (channel != boundChannel || blocked != picking) {
+            touches.cancel()
             selection?.finish()
             showKeyboardOnFocus = false
             clearModifiers()
@@ -271,12 +281,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             return
         }
         when {
-            id == "keyboard" -> {
-                if (rootWindowInsets?.let { androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(it, this)
-                        .isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) } == true)
-                    keyboard.hideSoftInputFromWindow(windowToken, 0)
-                else performClick()
-            }
+            id == "keyboard" -> toggleKeyboard()
             id == "paste" -> actions.paste()
             id == "copy_output" -> actions.lastOutput(visibleText())
             id == "autocomplete" -> toggleSuggestions()
@@ -290,6 +295,15 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                 } else session.key(keyCodes.getValue(id), takeMods())
             }
         }
+    }
+
+    val keyboardVisible get() = rootWindowInsets?.let {
+        WindowInsetsCompat.toWindowInsetsCompat(it, this).isVisible(WindowInsetsCompat.Type.ime())
+    } == true
+
+    private fun toggleKeyboard() {
+        if (keyboardVisible) keyboard.hideSoftInputFromWindow(windowToken, 0)
+        else performClick()
     }
 
     fun toggleSuggestions() {
@@ -317,7 +331,10 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                 showKeyboardOnFocus = false
                 if (acceptsInput()) keyboard.showSoftInput(this, 0)
             }
-        } else retireEditor()
+        } else {
+            if (!hasWindowFocus) touches.cancel()
+            retireEditor()
+        }
     }
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
@@ -472,13 +489,36 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         const val SPACER = 1 shl 17
     }
 
-    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+    private val touches = object : GestureDetector.SimpleOnGestureListener() {
+        private val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
+        private var pending: Runnable? = null
+        private var lastX = 0f
+        private var lastY = 0f
+        private var secondTap = false
         private var vertical: Boolean? = null
+        private var startX = 0f
+        private var startY = 0f
         private var startChannel = 0L
         private var epoch = 0
         private fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
 
+        fun cancel() {
+            pending?.let { removeCallbacks(it) }
+            pending = null
+            epoch = -1
+        }
+
         override fun onDown(event: MotionEvent): Boolean {
+            val dx = event.x - lastX
+            val dy = event.y - lastY
+            secondTap = pending != null && valid() && dx * dx + dy * dy <= slop * slop
+            pending?.let {
+                removeCallbacks(it)
+                if (!secondTap) it.run()
+                pending = null
+            }
+            startX = event.x
+            startY = event.y
             scrollPixels = 0f
             vertical = null
             epoch = generation
@@ -488,12 +528,26 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             if (!valid()) return true
-            val x = e.x.toInt() - inset
-            val y = e.y.toInt() - inset
-            val token = generation
-            session.pointer(x, y, 0) {
-                if (token == generation && hasWindowFocus() && canInspect()) tap(x, y, false)
+            if (secondTap) {
+                if (acceptsInput()) toggleKeyboard()
+                return true
             }
+            lastX = e.x
+            lastY = e.y
+            val x = lastX.toInt() - inset
+            val y = lastY.toInt() - inset
+            val token = generation
+            val channel = boundChannel
+            // Wait before sending a click to a TUI or opening a link.
+            val click = Runnable {
+                pending = null
+                if (!valid() || !hasWindowFocus()) return@Runnable
+                session.pointer(x, y, 0) {
+                    if (token == generation && channel == boundChannel && hasWindowFocus() && canInspect()) tap(x, y, false)
+                }
+            }
+            pending = click
+            postDelayed(click, ViewConfiguration.getDoubleTapTimeout().toLong())
             return true
         }
 
@@ -501,8 +555,17 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             if (valid()) tap(e.x.toInt() - inset, e.y.toInt() - inset, true)
         }
 
+        fun finishSwipe(event: MotionEvent) {
+            if (vertical != false || !valid()) return
+            val dx = event.x - startX
+            val dy = event.y - startY
+            if (abs(dx) >= 56 * density && abs(dx) > 1.5f * abs(dy)) {
+                switchTab(if (dx < 0) "next_tab" else "prev_tab")
+            }
+        }
+
         override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (vertical == null) vertical = kotlin.math.abs(dy) > kotlin.math.abs(dx)
+            if (vertical == null) vertical = abs(dy) > abs(dx)
             if (vertical != true || !valid()) return true
             scrollPixels += dy
             val lines = (scrollPixels / cellHeight).toInt()
@@ -512,12 +575,21 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             }
             return true
         }
-    })
+    }
+
+    // Let the second contact turn into a scroll or long press until finger-up.
+    private val gestures = GestureDetector(context, touches).apply { setOnDoubleTapListener(null) }
 
     private var selectionTouch = false
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
-        return if (selectionTouch) selection?.touch(event) ?: true else gestures.onTouchEvent(event)
+        if (selectionTouch) return selection?.touch(event) ?: true
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touches.cancel()
+        }
+        val handled = gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) touches.finishSwipe(event)
+        return handled
     }
 
     override fun performClick(): Boolean {

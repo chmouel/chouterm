@@ -188,8 +188,9 @@ Implement and verify each step separately on plain SSH and Herdr Core.
 
 - [x] **Tap and scroll in TUIs.** When the foreground program requests
   mouse reporting, send a left-button press and release for a completed
-  tap and wheel events for vertical swipes. Leave horizontal swipes
-  unassigned. Use Ghostty's current mouse mode and coordinates. A swipe or hold must never also send a click.
+  tap and wheel events for vertical swipes. Reserve horizontal swipes
+  for tab navigation. Use Ghostty's current mouse mode and coordinates.
+  A swipe or hold must never also send a click.
   Keep ordinary shell taps, link previews and scrollback unchanged.
   Provide a keyboard action even when the TUI consumes taps.
 - [x] **Select in place.** Long-press a word to highlight it and show
@@ -252,7 +253,15 @@ resolved. The subsequent Back handler passed the emulator retest.
   on the phone. Test Ctrl, Alt, Shift,
   Escape, Tab, arrows, Home, End, Backspace, autocomplete, hold-to-repeat
   and backtick shortcuts.
-- [ ] Open the keyboard in new tabs. Check double-tap versus scroll, Gboard
+- [x] Double-tap the terminal to toggle the keyboard. Swipe left for the
+  next tab or right for the previous one, following TN and TP. On the API
+  36 debug emulator with three SSH shells, swipes preserved keyboard
+  visibility and typing reached the selected shell. With mouse reporting
+  enabled, a single tap sent one click, double-taps sent none and a tap
+  followed by a vertical drag sent only wheel events.
+  In Herdr Core, switching between tests and logs with Gboard open sent
+  typing only to the selected pane. Double-tap showed and hid Gboard.
+- [ ] Verify gestures on the phone. Check Gboard
   composition and corrections, hardware modifiers, rotation and visible top
   rows above the IME. Switch tabs mid-composition and verify input isolation.
 

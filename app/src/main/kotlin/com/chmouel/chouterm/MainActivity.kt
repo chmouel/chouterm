@@ -193,13 +193,16 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
             key(current.id, library.appearance) {
                 val session = current
                 var terminal by remember { mutableStateOf<TerminalView?>(null) }
-                AndroidView(factory = { TerminalView(it, session, library.appearance).also { view -> terminal = view } },
+                AndroidView(factory = { context ->
+                    TerminalView(context, session, library.appearance) { model.navigate(session, it) }
+                        .also { terminal = it }
+                },
                     update = { it.bind(core?.channel ?: 0L, showing) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 val view = terminal
                 if (view != null && status == ShellState.Active) key(core?.channel) {
                     LaunchedEffect(view) {
-                        if (session.showKeyboard && (!session.host.core || focused != null)) {
+                        if ((session.showKeyboard || view.keyboardVisible) && (!session.host.core || focused != null)) {
                             session.showKeyboard = false
                             view.performClick()
                         }
