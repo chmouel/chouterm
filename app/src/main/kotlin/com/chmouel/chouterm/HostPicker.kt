@@ -36,8 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val logoPink = Color(0xfff57ac8)
 internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xffefb565),
-    Color(0xffe699bc), Color(0xffbcafff))
+    Color(0xffe699bc), Color(0xffbcafff), logoPink)
 
 /** Shows the host list as the start screen when [root], otherwise as a window over the terminal. */
 @Composable
@@ -47,7 +48,7 @@ internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, d
     var saving by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val add = { editing = Profile("", "", 22, "", library.hosts.size % hostColors.size) }
+    val add = { editing = Profile("", "", 22, "", hostColors.indexOf(logoPink)) }
     val list = @Composable {
         HostList(model, library, root, { model.open(it); dismiss() }, { editing = it }, { removing = it },
             add, { keys = true }, settings, dismiss)
@@ -253,7 +254,8 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 trailingContent = { Switch(core, null) },
                 modifier = Modifier.toggleable(core, role = Role.Switch) { core = it })
             ListItem(headlineContent = { Text("Colour") }, supportingContent = {
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     hostColors.forEachIndexed { index, shade ->
                         Box(Modifier.size(40.dp).background(shade, CircleShape)
                             .selectable(index == color, role = Role.RadioButton) { color = index }

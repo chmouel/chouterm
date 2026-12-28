@@ -13,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -25,7 +27,7 @@ internal val modifierBits = mapOf("ctrl" to 2, "shift" to 1, "alt" to 4)
 private val repeating = setOf("backspace", "delete", "pgup", "pgdn", "arrow_left", "arrow_right", "arrow_up", "arrow_down")
 
 @Composable
-internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, action: (String) -> Unit) {
+internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent: Color, action: (String) -> Unit) {
     val size = layout.size
     val columns = remember(layout) { layout.columns() }
     if (columns.isEmpty()) return
@@ -39,7 +41,7 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, action
                     if (key == null) Spacer(Modifier.height(size.height.dp)) else {
                         val bit = modifierBits[key.id] ?: 0
                         val active = view.modifiers and bit != 0 || (key.id == "autocomplete" && !view.suggestions)
-                        KeyButton(key, size, active, view.locked and bit != 0) {
+                        KeyButton(key, size, accent, active, view.locked and bit != 0) {
                             if (key.id in actionLabels || key.id == "snippets") action(key.id)
                             else view.press(key, layout.prefix)
                         }
@@ -51,7 +53,7 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, action
 }
 
 @Composable
-private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: Boolean, onClick: () -> Unit) {
+private fun KeyButton(key: ToolbarKey, size: KeySize, accent: Color, active: Boolean, locked: Boolean, onClick: () -> Unit) {
     val source = remember(key) { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
@@ -72,8 +74,11 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: B
             }
         }
     }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
     val color = when {
-        active || pressed -> MaterialTheme.colorScheme.primary.copy(alpha = if (locked) .45f else .24f)
+        pressed -> accent.copy(alpha = .82f)
+        locked -> accent
+        active -> accent.copy(alpha = if (dark) .22f else .55f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val title = if (key.id.isEmpty()) key.label else key.id.replace('_', ' ')
@@ -84,7 +89,11 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: B
             if (!repeated) click()
             repeated = false
         }.padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
-        val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        val tint = when {
+            locked || pressed -> Color(0xff101318)
+            active && dark -> accent
+            else -> MaterialTheme.colorScheme.onSurface
+        }
         val icon = keyIcon(key.id, active)
         if (icon != null) {
             KeyIcon(icon, null, (size.symbol + 3).dp, tint)

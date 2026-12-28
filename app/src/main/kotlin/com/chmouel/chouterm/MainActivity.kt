@@ -264,7 +264,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     var snippets by remember { mutableStateOf(false) }
                     var jump by remember { mutableStateOf(false) }
-                    TerminalKeyboard(library.keyboard, view) { action ->
+                    TerminalKeyboard(library.keyboard, view, hostColors[session.host.color]) { action ->
                         if (current !== model.selected.value || core?.channel != session.layout.value?.channel) return@TerminalKeyboard
                         when (action) {
                             "snippets" -> snippets = true
