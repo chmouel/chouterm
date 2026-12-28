@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,6 +97,22 @@ private fun Workspace(model: TerminalModel) {
     }
     if (hosts) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
     if (settings) Settings(library.appearance, model::style) { settings = false }
+    if (status == ShellState.Locked && !hosts && !settings) {
+        val session = current
+        val context = LocalContext.current
+        LaunchedEffect(session) {
+            val host = requireNotNull(session.host)
+            try {
+                val key = library.keys.single { it.id == host.keyId }
+                session.unlock(KeyVault.unlock(context, key, host))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                session.state.value = ShellState.Ended((e as? VaultError)?.message
+                    ?: "Cannot unlock the key. Reimport it in SSH keys.")
+            }
+        }
+    }
     val trust = status as? ShellState.Trust
     if (trust != null && current.host != null && !hosts && !settings) {
         val session = current

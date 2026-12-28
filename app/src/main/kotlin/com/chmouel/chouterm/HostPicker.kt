@@ -1,5 +1,6 @@
 package com.chmouel.chouterm
 
+import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +30,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xffefb565),
     Color(0xffe699bc), Color(0xffbcafff))
@@ -39,14 +41,19 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
     var removing by remember { mutableStateOf<Profile?>(null) }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
+    var keys by remember { mutableStateOf(false) }
+    if (keys) {
+        KeyList(model, library) { keys = false }
+        return
+    }
     val edit = editing
     if (edit != null) {
         val existing = library.hosts.contains(edit)
-        HostForm(edit, existing, saving, { if (!saving) editing = null }, { removing = edit }) { host, password, key ->
+        HostForm(edit, library, model::addKey, existing, saving, { if (!saving) editing = null }, { removing = edit }) { host, password ->
             if (saving) return@HostForm
             saving = true
             scope.launch {
-                val saved = model.save(host, password, key)
+                val saved = model.save(host, password)
                 saving = false
                 if (saved == null) return@launch
                 if (existing) model.tabs.value.filter { it.host?.id == host.id }.forEach(model::close)
@@ -55,7 +62,7 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
             }
         }
         removing?.let { host ->
-            Confirm("Remove ${host.name}?", "This closes its shells and removes the saved credentials.",
+            Confirm("Remove ${host.name}?", "This closes its shells. Shared SSH keys stay in the vault.",
                 "Remove", { removing = null }) {
                 model.delete(host)
                 removing = null
@@ -66,6 +73,7 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
     }
     AlertDialog(onDismissRequest = dismiss, title = { Text("SSH hosts") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            TextButton(onClick = { keys = true }) { Text("SSH keys") }
             if (library.hosts.isEmpty()) Text("Save a host to open your first SSH shell.")
             library.hosts.forEach { host ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -86,43 +94,29 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
 }
 
 @Composable
-private fun HostForm(host: Profile, existing: Boolean, saving: Boolean, cancel: () -> Unit, remove: () -> Unit,
-    save: (Profile, String, String) -> Unit) {
+private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit, existing: Boolean, saving: Boolean, cancel: () -> Unit, remove: () -> Unit,
+    save: (Profile, String) -> Unit) {
     var name by remember { mutableStateOf(host.name) }
     var address by remember { mutableStateOf(host.address) }
     var port by remember { mutableStateOf(host.port.toString()) }
     var user by remember { mutableStateOf(host.user) }
     var color by remember { mutableIntStateOf(host.color) }
-    var useKey by remember { mutableStateOf(false) }
-    var password by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var keyError by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            key = try {
-                withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
-                        val text = StringBuilder()
-                        val buffer = CharArray(4096)
-                        while (true) {
-                            val count = reader.read(buffer)
-                            if (count < 0) break
-                            require(text.length + count <= 65536)
-                            text.append(buffer, 0, count)
-                        }
-                        text.toString().also { require(it.contains("PRIVATE KEY-----")) }
-                    }
-                }
-            } catch (_: Exception) { "" }
-            keyError = key.isEmpty()
+    var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
+    var keyId by remember { mutableStateOf(host.keyId) }
+    var password by remember(useKey) { mutableStateOf("") }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) {
+        ImportKey(library, { importing = false }) {
+            addKey(it)
+            keyId = it.id
+            importing = false
         }
     }
     val same = existing && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
     val valid = address.isNotBlank() && address.trim().none { it.isWhitespace() || it.isISOControl() ||
         it.category == CharCategory.FORMAT || it in "/@" } && user.isNotBlank() &&
-        (port.toIntOrNull() ?: 0) in 1..65535 && if (useKey) key.isNotBlank() else same || password.isNotEmpty()
+        (port.toIntOrNull() ?: 0) in 1..65535 && if (useKey) library.keys.any { it.id == keyId }
+        else (same && host.keyId.isEmpty()) || password.isNotEmpty()
     Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false,
         securePolicy = SecureFlagPolicy.SecureOn)) {
         Surface(Modifier.padding(12.dp).widthIn(max = 480.dp), shape = MaterialTheme.shapes.extraLarge) {
@@ -145,24 +139,28 @@ private fun HostForm(host: Profile, existing: Boolean, saving: Boolean, cancel: 
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!useKey, { useKey = false; password = "" }, { Text("Password") })
-                    FilterChip(useKey, { useKey = true; password = "" }, { Text("Private key") })
+                    FilterChip(!useKey, { useKey = false }, { Text("Password") })
+                    FilterChip(useKey, { useKey = true }, { Text("Private key") })
                 }
                 if (useKey) {
-                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Choose key file") }
-                    if (keyError) Text("Could not read the private key", color = MaterialTheme.colorScheme.error)
-                    Field("Paste OpenSSH key", key, type = KeyboardType.Password, lines = 3) {
-                        key = it
-                        keyError = false
+                    library.keys.forEach { key ->
+                        Row(Modifier.fillMaxWidth().clickable { keyId = key.id },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = key.id == keyId, onClick = { keyId = key.id })
+                            Text(key.name)
+                        }
                     }
+                    TextButton(onClick = { importing = true }) { Text("Import SSH key") }
+                } else {
+                    Field("Password", password, type = KeyboardType.Password, reveal = true) { password = it }
+                    if (same && host.keyId.isEmpty()) Text("Leave blank to keep saved credentials.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
-                Field(if (useKey) "Passphrase (optional)" else "Password", password,
-                    type = KeyboardType.Password) { password = it }
-                if (existing) Text(if (same) "Leave credentials blank to keep them. Saving closes this host’s open shells." else "Enter new credentials. Saving closes this host’s open shells.",
-                    style = MaterialTheme.typography.bodySmall)
+                if (existing) Text("Saving closes this host’s open shells.", style = MaterialTheme.typography.bodySmall)
                 Button(enabled = valid && !saving, modifier = Modifier.fillMaxWidth(), onClick = {
                     save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
-                        port = port.toInt(), user = user.trim(), color = color), password, if (useKey) key.trim() + "\n" else "")
+                        port = port.toInt(), user = user.trim(), color = color,
+                        keyId = if (useKey) keyId else ""), password)
                 }) { Text("Save and connect") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = cancel) { Text("Cancel") }
@@ -174,11 +172,123 @@ private fun HostForm(host: Profile, existing: Boolean, saving: Boolean, cancel: 
 }
 
 @Composable
+private fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
+    var importing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<VaultKey?>(null) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("SSH keys") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Use one key across hosts. New connections require biometrics.")
+            library.keys.forEach { key ->
+                val count = library.hosts.count { it.keyId == key.id }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(key.name, Modifier.weight(1f))
+                    if (count == 0) TextButton(onClick = { removing = key }) { Text("Remove") }
+                    else Text(if (count == 1) "1 host" else "$count hosts")
+                }
+            }
+        }
+    }, confirmButton = { Button(onClick = { importing = true }) { Text("Import SSH key") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Done") } })
+    if (importing) ImportKey(library, { importing = false }) {
+        model.addKey(it)
+        importing = false
+    }
+    removing?.let { key ->
+        Confirm("Remove ${key.name}?", "This permanently deletes the saved key and passphrase.",
+            "Remove", { removing = null }) {
+            model.deleteKey(key)
+            removing = null
+        }
+    }
+}
+
+@Composable
+private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var key by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun acceptKey(text: String?) {
+        val normalized = text?.let(::normalizePrivateKey)
+        if (normalized == null) {
+            error = "Expected a complete private key with BEGIN and END lines (up to 64 KiB)."
+            return
+        }
+        key = normalized
+        error = null
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val content = try {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
+                        val text = StringBuilder()
+                        val buffer = CharArray(4096)
+                        while (true) {
+                            val count = reader.read(buffer)
+                            if (count < 0) break
+                            require(text.length + count <= 65536)
+                            text.append(buffer, 0, count)
+                        }
+                        text.toString()
+                    }
+                }
+            } catch (_: Exception) { null }
+            acceptKey(content)
+        }
+    }
+    val duplicate = library.keys.any { it.name.equals(name.trim(), ignoreCase = true) }
+    AlertDialog(onDismissRequest = dismiss, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text("Import SSH key") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Key name", name) { name = it }
+                if (duplicate) Text("Choose a different name.", color = MaterialTheme.colorScheme.error)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = {
+                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                        acceptKey(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+                    }) { Text("Paste key") }
+                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Choose file") }
+                }
+                Field("Private key", key, type = KeyboardType.Password, lines = 3) {
+                    key = it
+                    error = null
+                }
+                Field("Passphrase (optional)", passphrase, type = KeyboardType.Password, reveal = true) { passphrase = it }
+                Text("Keep a backup. Changing enrolled biometrics can invalidate saved keys.",
+                    style = MaterialTheme.typography.bodySmall)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }, confirmButton = {
+            val normalized = remember(key) { normalizePrivateKey(key) }
+            Button(enabled = !saving && !duplicate && name.isNotBlank() && normalized != null, onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = (e as? VaultError)?.message ?: "Could not protect this SSH key."
+                    } finally { saving = false }
+                }
+            }) { Text("Save key") }
+        }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable
 private fun Field(label: String, value: String, modifier: Modifier = Modifier,
-    type: KeyboardType = KeyboardType.Ascii, lines: Int = 1, change: (String) -> Unit) {
+    type: KeyboardType = KeyboardType.Ascii, lines: Int = 1, reveal: Boolean = false, change: (String) -> Unit) {
+    var visible by remember(label) { mutableStateOf(false) }
     OutlinedTextField(value, change, modifier.fillMaxWidth(), label = { Text(label) },
         singleLine = lines == 1, maxLines = lines,
-        visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+        trailingIcon = if (reveal) {
+            { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") } }
+        } else null,
+        visualTransformation = if (type == KeyboardType.Password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false))
 }
 

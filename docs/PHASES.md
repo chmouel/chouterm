@@ -4,11 +4,12 @@
 
 **Phase 3 is complete.** Use Hosts to add an SSH profile or change terminal
 settings. The plus button opens another shell on the active connection.
-A cold start opens a fresh shell on the last trusted host. Local remains
+A cold start opens a fresh shell on the last trusted host. Key-based
+connections prompt for biometrics. Local remains
 available for `report`, `alt`, `copy`, `clear` and `stress`.
 
-**Next step** — Start Phase 4 with the Herdr Core design review. Keep the remaining physical keyboard and alternate-screen
-checks open. No personal SSH credentials were used for device tests.
+**Next step** — Start Phase 4 with the Herdr Core design review. Keep the
+remaining physical keyboard and alternate-screen checks open. No personal SSH credentials were used for device tests.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -120,6 +121,22 @@ cover stalled connections and changing appearance mid-escape sequence.
 optimized build installed and launched on the API 37 ARM64 phone. SSH
 device tests used the API 36 emulator, including removal of the test host
 and its encrypted credentials.
+
+### SSH key vault
+
+Hosts → SSH keys stores named private keys and optional passphrases for
+reuse. Import from a file or paste a complete PEM block. Old inline keys
+require manual reimport. Login passwords remain per host. On Android 11+
+each import and fresh key authentication requires a strong biometric and
+hardware-backed Keystore protection. Additional channels on a live
+connection reuse its authentication. Keep an independent key backup.
+
+- [x] `make check` passed with 13 Rust and 19 JVM tests. The API 36 debug
+  emulator confirmed password login, visibility controls, invalid paste
+  handling and refusal to import without hardware biometric enforcement.
+  The optimized build installed and launched on the API 37 ARM64 phone.
+- [ ] Verify biometric import, cancellation and fresh SSH authentication
+  with a passphrase-protected key on the phone.
 
 ## 4. Attach to Herdr Core
 

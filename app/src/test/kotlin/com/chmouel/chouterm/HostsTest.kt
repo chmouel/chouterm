@@ -1,6 +1,7 @@
 package com.chmouel.chouterm
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +20,46 @@ class HostsTest {
                 host.copy(port = 22), host.copy(user = "different"))) {
             assertFalse(host.identity.contentEquals(different.identity))
         }
+    }
+
+    @Test fun pastedKeysPreserveLineBreaksAndRejectIncompleteInput() {
+        val header = "-----BEGIN OPENSSH PRIVATE KEY-----"
+        val footer = header.replace("BEGIN", "END")
+        assertEquals("$header\nsample\n$footer\n",
+            normalizePrivateKey("  $header\r\nsample\r\n$footer  "))
+        assertNull(normalizePrivateKey("unrelated"))
+        assertNull(normalizePrivateKey("$header\nsample"))
+        assertNull(normalizePrivateKey("$header\n$footer"))
+        assertNull(normalizePrivateKey("$header\nsample\n" + footer.replace("OPENSSH", "RSA")))
+        assertNull(normalizePrivateKey("$header\n" + "x".repeat(65536) + "\n$footer"))
+    }
+
+    @Test fun hostBindingsCannotSubstituteKeysOrUseInlineKeys() {
+        val keyed = host.copy(keyId = "work")
+        val binding = JSONArray(listOf("", "", "work"))
+        assertEquals("", Credentials.readPassword(keyed, binding))
+        assertThrows(IllegalArgumentException::class.java) {
+            Credentials.readPassword(keyed.copy(keyId = "other"), binding)
+        }
+        assertThrows(ReimportRequired::class.java) {
+            Credentials.readPassword(host, JSONArray(listOf("", "inline")))
+        }
+        assertEquals("sample", Credentials.readPassword(host, JSONArray(listOf("sample", ""))))
+    }
+
+    @Test fun sharedKeysRemainUntilLastReferenceIsRemoved() = runBlocking {
+        val key = VaultKey("work", "Work", "sealed")
+        val first = host.copy(keyId = key.id)
+        val second = first.copy(id = "other")
+        val library = Library(hosts = listOf(first, second), keys = listOf(key))
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        store.save(library)
+        assertEquals(library, store.load())
+        assertThrows(IllegalArgumentException::class.java) {
+            library.copy(hosts = listOf(second)).withoutKey(key)
+        }
+        assertEquals(Library(), library.copy(hosts = emptyList()).withoutKey(key))
+        store.save(Library())
     }
 
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {

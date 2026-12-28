@@ -13,6 +13,7 @@ internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val c
 internal data class TerminalFrame(val data: IntArray, val clipboard: String?)
 
 internal sealed interface ShellState {
+    data object Locked : ShellState
     data object Connecting : ShellState
     data object Active : ShellState
     data class Trust(val fingerprint: String) : ShellState
@@ -38,10 +39,28 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
     private var dirty = false
     private val loop = LocalTerminal(worker, ::output)
 
-    private fun connect(remote: Profile, size: Grid) {
+    fun unlock(credentials: Pair<String, String>) {
+        worker.post {
+            if (closed || state.value != ShellState.Locked) return@post
+            state.value = ShellState.Connecting
+            connect(requireNotNull(host), requireNotNull(grid), credentials)
+        }
+    }
+
+    private fun connect(remote: Profile, size: Grid, unlocked: Pair<String, String>? = null) {
         try {
-            val (password, key) = if (share == 0L && remote.fingerprint.isNotEmpty())
-                Credentials.open(remote) else "" to ""
+            val (password, key) = when {
+                share != 0L || remote.fingerprint.isEmpty() -> "" to ""
+                unlocked != null -> unlocked
+                else -> {
+                    val login = Credentials.open(remote)
+                    if (remote.keyId.isNotEmpty()) {
+                        state.value = ShellState.Locked
+                        return
+                    }
+                    login to ""
+                }
+            }
             SshNative.reserve(id)
             if (closed) return SshNative.close(id)
             val error = SshNative.open(id, share, remote.address, remote.port, remote.user,
@@ -71,6 +90,8 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
                 }
                 worker.post { end() }
             }
+        } catch (_: ReimportRequired) {
+            state.value = ShellState.Ended("Edit this host and reimport its private key.")
         } catch (_: Exception) {
             SshNative.close(id)
             state.value = ShellState.Ended("Could not open saved credentials")

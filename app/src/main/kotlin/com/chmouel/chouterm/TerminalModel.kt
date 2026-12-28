@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 
 internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val store = Hosts(app)
+    private val retiredKeys = mutableSetOf<String>()
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
     val tabs = MutableStateFlow(listOf(TerminalSession()))
@@ -28,7 +29,15 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             loaded.value = true
             saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it) }
             for (value in saves) {
-                try { store.save(value) } catch (_: Exception) {
+                try {
+                    store.save(value)
+                    for (id in retiredKeys.toList()) {
+                        if (value.keys.none { it.id == id }) {
+                            withContext(Dispatchers.IO) { KeyVault.delete(id) }
+                            retiredKeys.remove(id)
+                        }
+                    }
+                } catch (_: Exception) {
                     error.value = "Changes could not be saved to this device."
                 }
             }
@@ -42,12 +51,23 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
 
-    suspend fun save(profile: Profile, password: String, key: String): Profile? {
+    fun addKey(key: VaultKey) {
+        val current = library.value
+        update(current.copy(keys = current.keys + key))
+    }
+
+    fun deleteKey(key: VaultKey) {
+        val next = library.value.withoutKey(key)
+        retiredKeys.add(key.id)
+        update(next)
+    }
+
+    suspend fun save(profile: Profile, password: String): Profile? {
         val existing = library.value.hosts.find { it.id == profile.id }
         val host = try {
             if (existing != null && existing.identity.contentEquals(profile.identity) &&
-                password.isEmpty() && key.isEmpty()) profile.copy(encrypted = existing.encrypted)
-            else withContext(Dispatchers.IO) { Credentials.seal(profile, password, key) }
+                password.isEmpty() && existing.keyId == profile.keyId) profile.copy(encrypted = existing.encrypted)
+            else withContext(Dispatchers.IO) { Credentials.seal(profile, password) }
         } catch (_: Exception) {
             error.value = "Could not encrypt credentials"
             return null
