@@ -3,54 +3,59 @@ package com.chmouel.chouterm
 import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xffefb565),
     Color(0xffe699bc), Color(0xffbcafff))
 
+/** Shows the host list as the start screen when [root], otherwise as a window over the terminal. */
 @Composable
-internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> Unit, settings: () -> Unit) {
+internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, dismiss: () -> Unit, settings: () -> Unit) {
     var editing by remember { mutableStateOf<Profile?>(null) }
     var removing by remember { mutableStateOf<Profile?>(null) }
-    val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
-    if (keys) {
-        KeyList(model, library) { keys = false }
-        return
+    val scope = rememberCoroutineScope()
+    val add = { editing = Profile("", "", 22, "", library.hosts.size % hostColors.size) }
+    val list = @Composable {
+        HostList(model, library, root, { model.open(it); dismiss() }, { editing = it }, { removing = it },
+            add, { keys = true }, settings, dismiss)
     }
-    val edit = editing
-    if (edit != null) {
-        val existing = library.hosts.contains(edit)
+    if (root) list() else FullScreen(dismiss) { list() }
+    if (keys) KeyList(model, library) { keys = false }
+    editing?.let { edit ->
+        val existing = library.hosts.any { it.id == edit.id }
         HostForm(edit, library, model::addKey, existing, saving, { if (!saving) editing = null }, { removing = edit }) { host, password ->
             if (saving) return@HostForm
             saving = true
@@ -59,49 +64,106 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
                 saving = false
                 if (saved == null) return@launch
                 if (existing) model.tabs.value.filter { it.host.id == host.id }.forEach(model::close)
+                editing = null
                 model.open(saved)
                 dismiss()
             }
         }
-        removing?.let { host ->
-            Confirm("Remove ${host.name}?", "This closes its shells. Shared SSH keys stay in the vault.",
-                "Remove", { removing = null }) {
-                model.delete(host)
-                removing = null
-                editing = null
-            }
-        }
-        return
     }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("SSH hosts") }, text = {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            val sessions by model.tabs.collectAsState()
-            val selected by model.selected.collectAsState()
-            if (selected?.host?.core == true) {
-                sessions.lastOrNull { !it.host.core }?.let { shell ->
-                    TextButton(onClick = { model.select(shell); dismiss() }) { Text("Back to SSH shells") }
-                }
-            }
-            TextButton(onClick = { keys = true }) { Text("SSH keys") }
-            if (library.hosts.isEmpty()) Text("Save a host to open your first SSH shell.")
-            library.hosts.forEach { host ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(hostColors[host.color], CircleShape))
-                    Column(Modifier.weight(1f).clickable { model.open(host); dismiss() }.padding(12.dp)) {
-                        Text(if (host.core) "${host.name} · Herdr" else host.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${host.user}@${host.endpoint}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { editing = host }) { Text("Edit") }
-                }
-            }
+    removing?.let { host ->
+        Confirm("Remove ${host.name}?", "This closes its shells. Shared SSH keys stay in the vault.",
+            "Remove", { removing = null }) {
+            model.delete(host)
+            removing = null
+            editing = null
         }
-    }, confirmButton = {
-        Button(onClick = { editing = Profile("", "", 22, "", library.hosts.size % hostColors.size) }) {
-            Text("Add host")
-        }
-    }, dismissButton = { TextButton(onClick = settings) { Text("Settings") } })
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HostList(model: TerminalModel, library: Library, root: Boolean, open: (Profile) -> Unit,
+    edit: (Profile) -> Unit, remove: (Profile) -> Unit, add: () -> Unit, keys: () -> Unit, settings: () -> Unit,
+    dismiss: () -> Unit) {
+    val sessions by model.tabs.collectAsState()
+    val selected by model.selected.collectAsState()
+    Page("Hosts", if (root) null else dismiss, actions = {
+        IconButton(onClick = keys) { Glyph(R.drawable.ic_key, "SSH keys") }
+        IconButton(onClick = settings) { Glyph(R.drawable.ic_settings, "Settings") }
+    }, fab = {
+        if (library.hosts.isNotEmpty()) ExtendedFloatingActionButton(onClick = add,
+            icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Add host") })
+    }) {
+        if (sessions.isNotEmpty()) {
+            Section("Open sessions")
+            sessions.forEach { session ->
+                val same = sessions.filter { it.host.id == session.host.id }
+                val name = if (same.size > 1) "${session.host.name} · ${same.indexOf(session) + 1}" else session.host.name
+                ListItem(headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(session.host.endpoint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { HostAvatar(session.host) },
+                    trailingContent = { if (session === selected) Glyph(R.drawable.ic_check, "Current") },
+                    modifier = Modifier.clickable { model.select(session); dismiss() })
+            }
+            Section("Saved hosts")
+        }
+        if (library.hosts.isEmpty()) EmptyHosts(add)
+        library.hosts.forEach { host ->
+            var menu by remember { mutableStateOf(false) }
+            ListItem(headlineContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(host.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (host.core) Surface(Modifier.padding(start = 8.dp), shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Text("Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }, supportingContent = {
+                Text("${host.user}@${host.endpoint}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, leadingContent = { HostAvatar(host) }, trailingContent = {
+                Box {
+                    IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options for ${host.name}") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Glyph(R.drawable.ic_edit, null) },
+                            onClick = { menu = false; edit(host) })
+                        DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Glyph(R.drawable.ic_delete, null) }, onClick = { menu = false; remove(host) })
+                    }
+                }
+            }, modifier = Modifier.combinedClickable(onLongClickLabel = "Host actions", onLongClick = { menu = true }) {
+                open(host)
+            })
+        }
+        Spacer(Modifier.height(88.dp))
+    }
+}
+
+@Composable
+private fun HostAvatar(host: Profile) {
+    Box(Modifier.size(40.dp).background(hostColors[host.color], CircleShape), contentAlignment = Alignment.Center) {
+        Text(host.name.firstOrNull()?.uppercase() ?: "?", color = Color(0xff101318),
+            style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun EmptyHosts(add: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Glyph(R.drawable.ic_terminal, null, Modifier.size(56.dp))
+        Text("No hosts yet", style = MaterialTheme.typography.titleLarge)
+        Text("Save an SSH host to open your first shell.", textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = add, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+            Glyph(R.drawable.ic_add, null, Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text("Add host")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit, existing: Boolean, saving: Boolean, cancel: () -> Unit, remove: () -> Unit,
     save: (Profile, String) -> Unit) {
@@ -115,103 +177,134 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     var keyId by remember { mutableStateOf(host.keyId) }
     var password by remember(useKey) { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
-    if (importing) {
-        ImportKey(library, { importing = false }) {
-            addKey(it)
-            keyId = it.id
-            importing = false
-        }
-        return
-    }
+    var menu by remember { mutableStateOf(false) }
     val same = existing && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
-    val valid = address.isNotBlank() && address.trim().none { it.isWhitespace() || it.isISOControl() ||
-        it.category == CharCategory.FORMAT || it in "/@" } && user.isNotBlank() &&
-        (port.toIntOrNull() ?: 0) in 1..65535 && if (useKey) library.keys.any { it.id == keyId }
-        else (same && host.keyId.isEmpty()) || password.isNotEmpty()
-    Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false,
-        securePolicy = SecureFlagPolicy.SecureOn)) {
-        Surface(Modifier.padding(12.dp).widthIn(max = 480.dp), shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (existing) "Edit host" else "New SSH host", style = MaterialTheme.typography.titleLarge)
-                Field("Name (optional)", name) { name = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("Hostname or IP", address, Modifier.weight(1f)) { address = it }
-                    Field("Port", port, Modifier.width(88.dp), KeyboardType.Number) { port = it.take(5) }
-                }
-                Field("Username", user) { user = it }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Herdr Core", Modifier.weight(1f))
-                    Switch(core, { core = it })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    hostColors.forEachIndexed { index, shade ->
-                        Box(Modifier.size(42.dp).clickable { color = index }
-                            .semantics { contentDescription = "Host color ${index + 1}" }
-                            .padding(4.dp).border(if (index == color) 2.dp else 0.dp,
-                                if (index == color) Color.White else Color.Transparent, CircleShape)
-                            .padding(5.dp).background(shade, CircleShape))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!useKey, { useKey = false }, { Text("Password") })
-                    FilterChip(useKey, { useKey = true }, { Text("Private key") })
-                }
-                if (useKey) {
-                    library.keys.forEach { key ->
-                        Row(Modifier.fillMaxWidth().clickable { keyId = key.id },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = key.id == keyId, onClick = { keyId = key.id })
-                            Text(key.name)
-                        }
-                    }
-                    TextButton(onClick = { importing = true }) { Text("Import SSH key") }
-                } else {
-                    Field("Password", password, type = KeyboardType.Password, reveal = true) { password = it }
-                    if (same && host.keyId.isEmpty()) Text("Leave blank to keep saved credentials.",
-                        style = MaterialTheme.typography.bodySmall)
-                }
-                if (existing) Text("Saving closes this host’s open shells.", style = MaterialTheme.typography.bodySmall)
-                Button(enabled = valid && !saving, modifier = Modifier.fillMaxWidth(), onClick = {
-                    save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
-                        port = port.toInt(), user = user.trim(), color = color,
-                        core = core, focus = if (same && core) host.focus else "",
-                        keyId = if (useKey) keyId else ""), password)
-                }) { Text("Save and connect") }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = cancel) { Text("Cancel") }
-                    if (existing) TextButton(enabled = !saving, onClick = remove) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+    val addressValid = address.trim().none { it.isWhitespace() || it.isISOControl() ||
+        it.category == CharCategory.FORMAT || it in "/@" }
+    val portValid = (port.toIntOrNull() ?: 0) in 1..65535
+    val valid = address.isNotBlank() && addressValid && user.isNotBlank() && portValid &&
+        if (useKey) library.keys.any { it.id == keyId } else (same && host.keyId.isEmpty()) || password.isNotEmpty()
+    FullScreen(cancel, secure = true) {
+        Page(if (existing) "Edit host" else "New host", cancel, R.drawable.ic_close, large = false, actions = {
+            if (existing) Box {
+                IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Remove host", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Glyph(R.drawable.ic_delete, null) }, enabled = !saving,
+                        onClick = { menu = false; remove() })
                 }
             }
+        }, bottomBar = {
+            BottomAction(if (saving) "Connecting…" else "Save and connect", valid && !saving) {
+                save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
+                    port = port.toInt(), user = user.trim(), color = color,
+                    core = core, focus = if (same && core) host.focus else "",
+                    keyId = if (useKey) keyId else ""), password)
+            }
+        }) {
+            Section("Connection")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Hostname or IP", address, error = if (address.isNotEmpty() && !addressValid)
+                    "No spaces, slashes or @" else null) { address = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field("Username", user, Modifier.weight(1f)) { user = it }
+                    Field("Port", port, Modifier.width(96.dp), KeyboardType.Number,
+                        error = if (port.isNotEmpty() && !portValid) "1–65535" else null) { port = it.take(5) }
+                }
+                Field("Name", name, supporting = "Optional. Defaults to the hostname.") { name = it }
+            }
+            Section("Authentication")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(!useKey, { useKey = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Password") }
+                    SegmentedButton(useKey, { useKey = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("SSH key") }
+                }
+                if (useKey) {
+                    if (library.keys.isEmpty()) OutlinedButton(onClick = { importing = true }, Modifier.fillMaxWidth()) {
+                        Glyph(R.drawable.ic_add, null, Modifier.size(ButtonDefaults.IconSize))
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text("Import SSH key")
+                    } else {
+                        var expanded by remember { mutableStateOf(false) }
+                        ExposedDropdownMenuBox(expanded, { expanded = it }) {
+                            OutlinedTextField(library.keys.find { it.id == keyId }?.name.orEmpty(), {}, readOnly = true,
+                                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                                label = { Text("Key") }, singleLine = true,
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) })
+                            ExposedDropdownMenu(expanded, { expanded = false }) {
+                                library.keys.forEach { key ->
+                                    DropdownMenuItem(text = { Text(key.name) }, leadingIcon = { Glyph(R.drawable.ic_key, null) },
+                                        onClick = { keyId = key.id; expanded = false })
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Import SSH key…") }, leadingIcon = { Glyph(R.drawable.ic_add, null) },
+                                    onClick = { expanded = false; importing = true })
+                            }
+                        }
+                    }
+                } else {
+                    Field("Password", password, type = KeyboardType.Password, reveal = true,
+                        supporting = if (same && host.keyId.isEmpty()) "Leave blank to keep the saved password." else null) { password = it }
+                }
+            }
+            Section("Options")
+            ListItem(headlineContent = { Text("Herdr Core") },
+                supportingContent = { Text("Attach to Herdr workspaces instead of a plain shell") },
+                trailingContent = { Switch(core, null) },
+                modifier = Modifier.toggleable(core, role = Role.Switch) { core = it })
+            ListItem(headlineContent = { Text("Colour") }, supportingContent = {
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    hostColors.forEachIndexed { index, shade ->
+                        Box(Modifier.size(40.dp).background(shade, CircleShape)
+                            .selectable(index == color, role = Role.RadioButton) { color = index }
+                            .semantics { contentDescription = "Host colour ${index + 1}" },
+                            contentAlignment = Alignment.Center) {
+                            if (index == color) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(20.dp), tint = Color(0xff101318))
+                        }
+                    }
+                }
+            })
+            if (existing) Text("Saving closes this host’s open shells.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
         }
+    }
+    if (importing) ImportKey(library, { importing = false }) {
+        addKey(it)
+        keyId = it.id
+        importing = false
     }
 }
 
 @Composable
-private fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
+internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<VaultKey?>(null) }
-    if (importing) {
-        ImportKey(library, { importing = false }) {
-            model.addKey(it)
-            importing = false
-        }
-        return
-    }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("SSH keys") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Use one key across hosts. New connections require biometrics.")
+    FullScreen(dismiss) {
+        Page("SSH keys", dismiss, fab = {
+            ExtendedFloatingActionButton(onClick = { importing = true },
+                icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Import key") })
+        }) {
+            Text("Share one key across hosts. New connections ask for biometrics.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (library.keys.isEmpty()) Text("No keys yet.", Modifier.padding(16.dp))
             library.keys.forEach { key ->
                 val count = library.hosts.count { it.keyId == key.id }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(key.name, Modifier.weight(1f))
-                    if (count == 0) TextButton(onClick = { removing = key }) { Text("Remove") }
-                    else Text(if (count == 1) "1 host" else "$count hosts")
-                }
+                ListItem(headlineContent = { Text(key.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(when (count) { 0 -> "Not used"; 1 -> "Used by 1 host"; else -> "Used by $count hosts" }) },
+                    leadingContent = { Glyph(R.drawable.ic_key, null) },
+                    trailingContent = {
+                        if (count == 0) IconButton(onClick = { removing = key }) { Glyph(R.drawable.ic_delete, "Remove ${key.name}") }
+                    })
             }
+            Spacer(Modifier.height(88.dp))
         }
-    }, confirmButton = { Button(onClick = { importing = true }) { Text("Import SSH key") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Done") } })
+    }
+    if (importing) ImportKey(library, { importing = false }) {
+        model.addKey(it)
+        importing = false
+    }
     removing?.let { key ->
         Confirm("Remove ${key.name}?", "This permanently deletes the saved key and passphrase.",
             "Remove", { removing = null }) {
@@ -262,61 +355,55 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
     val duplicate = library.keys.any { it.name.equals(name.trim(), ignoreCase = true) }
     val normalized = remember(key) { normalizePrivateKey(key) }
     var visible by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn,
-    )) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 600.dp).fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Import SSH key", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = dismiss) { Text("Cancel") }
+    FullScreen(dismiss, secure = true) {
+        Page("Import SSH key", dismiss, R.drawable.ic_close, large = false, bottomBar = {
+            BottomAction(if (saving) "Saving…" else "Save key",
+                !saving && !duplicate && name.isNotBlank() && normalized != null) {
+                visible = false
+                saving = true
+                scope.launch {
+                    try {
+                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = (e as? VaultError)?.message ?: "Could not protect this SSH key (${e.javaClass.simpleName})."
+                    } finally { saving = false }
                 }
-                HorizontalDivider()
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Field("Key name", name) { name = it }
-                    if (duplicate) Text("Choose a different name.", color = MaterialTheme.colorScheme.error)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(onClick = {
-                            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                            acceptKey(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
-                            visible = false
-                        }) { Text("Paste key") }
-                        TextButton(onClick = {
-                            visible = false
-                            picker.launch(arrayOf("*/*"))
-                        }) { Text("Choose file") }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide key" else "Show key") }
-                    }
-                    OutlinedTextField(key, { key = it; error = null }, Modifier.fillMaxWidth(),
-                        label = { Text("Private key") },
-                        placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }),
-                        minLines = 10, maxLines = 12,
-                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-                    Field("Passphrase (optional)", passphrase, type = KeyboardType.Password, reveal = true) { passphrase = it }
-                    Text("Keep a backup. Changing enrolled biometrics can invalidate saved keys.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                error?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
-                Button(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(48.dp),
-                    enabled = !saving && !duplicate && name.isNotBlank() && normalized != null, onClick = {
+            }
+        }) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Field("Key name", name, error = if (duplicate) "Choose a different name." else null) { name = it }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = {
+                        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+                        acceptKey(clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
                         visible = false
-                        saving = true
-                        scope.launch {
-                            try {
-                                save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = (e as? VaultError)?.message ?: "Could not protect this SSH key (${e.javaClass.simpleName})."
-                            } finally { saving = false }
-                        }
-                    }) { Text("Save key") }
+                    }) { Text("Paste") }
+                    OutlinedButton(onClick = {
+                        visible = false
+                        picker.launch(arrayOf("*/*"))
+                    }) { Text("Choose file") }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { visible = !visible }) {
+                        Glyph(if (visible) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
+                            if (visible) "Hide key" else "Show key")
+                    }
+                }
+                OutlinedTextField(key, { key = it; error = null }, Modifier.fillMaxWidth(),
+                    label = { Text("Private key") },
+                    placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }),
+                    minLines = 8, maxLines = 12, isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+                Field("Passphrase", passphrase, type = KeyboardType.Password, reveal = true,
+                    supporting = "Optional") { passphrase = it }
+                Text("Keep a backup. Changing enrolled biometrics can invalidate saved keys.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -324,57 +411,20 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
 
 @Composable
 private fun Field(label: String, value: String, modifier: Modifier = Modifier,
-    type: KeyboardType = KeyboardType.Ascii, reveal: Boolean = false, change: (String) -> Unit) {
+    type: KeyboardType = KeyboardType.Ascii, reveal: Boolean = false, error: String? = null,
+    supporting: String? = null, change: (String) -> Unit) {
     var visible by remember(label) { mutableStateOf(false) }
     OutlinedTextField(value, change, modifier.fillMaxWidth(), label = { Text(label) },
-        singleLine = true,
+        singleLine = true, isError = error != null,
+        supportingText = (error ?: supporting)?.let { { Text(it) } },
         trailingIcon = if (reveal) {
-            { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Hide" else "Show") } }
+            {
+                IconButton(onClick = { visible = !visible }) {
+                    Glyph(if (visible) R.drawable.ic_visibility_off else R.drawable.ic_visibility,
+                        if (visible) "Hide $label" else "Show $label")
+                }
+            }
         } else null,
         visualTransformation = if (type == KeyboardType.Password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false))
-}
-
-@Composable
-internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: TerminalModel, library: Library, dismiss: () -> Unit) {
-    var style by remember { mutableStateOf(initial) }
-    var page by remember { mutableStateOf("") }
-    if (page == "keyboard") {
-        KeyboardEditor(library.keyboard, model::keyboard) { page = "" }
-        return
-    }
-    if (page == "snippets") {
-        Snippets(library.snippets, model::snippets, null) { page = "" }
-        return
-    }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Terminal settings") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Row {
-                TextButton(onClick = { page = "keyboard" }) { Text("Keyboard") }
-                TextButton(onClick = { page = "snippets" }) { Text("Snippets") }
-            }
-            Text("Font")
-            FilterChip(!style.systemFont, { style = style.copy(systemFont = false) }, { Text("JetBrains Mono Nerd Font") })
-            FilterChip(style.systemFont, { style = style.copy(systemFont = true) }, { Text("System monospace") })
-            Text("Size  ${style.size}")
-            Slider(style.size.toFloat(), { style = style.copy(size = it.toInt()) }, valueRange = 9f..22f, steps = 12)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Light theme", Modifier.weight(1f))
-                Switch(style.light, { style = style.copy(light = it) })
-            }
-            Text("Cursor")
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Bar", "Block", "Line").forEachIndexed { index, label ->
-                    FilterChip(index == style.cursor, { style = style.copy(cursor = index) }, { Text(label) })
-                }
-            }
-            Text("Scrollback lines")
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(1000, 10000, 50000).forEach { lines ->
-                    FilterChip(lines == style.history, { style = style.copy(history = lines) }, { Text("${lines / 1000}k") })
-                }
-            }
-        }
-    }, confirmButton = { Button(onClick = { save(style); dismiss() }) { Text("Apply") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+        keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false, imeAction = ImeAction.Next))
 }

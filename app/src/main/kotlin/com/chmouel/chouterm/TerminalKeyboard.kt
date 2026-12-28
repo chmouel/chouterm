@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,13 +104,12 @@ internal fun Snippets(items: List<Snippet>, save: (List<Snippet>) -> Unit, send:
     if (draft != null) {
         val existing = items.any { it.id == draft.id }
         KeyboardPage(if (existing) "Edit snippet" else "New snippet", { editing = null }, {
-            TextButton(onClick = { editing = null }) { Text("Cancel") }
-            Button(enabled = draft.title.isNotBlank() && draft.command.isNotEmpty(), onClick = {
+            TextButton(enabled = draft.title.isNotBlank() && draft.command.isNotEmpty(), onClick = {
                 val value = draft.copy(title = draft.title.trim())
                 save(if (existing) items.map { if (it.id == value.id) value else it } else listOf(value) + items)
                 editing = null
             }) { Text("Save") }
-        }) {
+        }, close = true) {
             OutlinedTextField(draft.title, { editing = draft.copy(title = it) }, Modifier.fillMaxWidth(),
                 label = { Text("Title") }, singleLine = true)
             OutlinedTextField(draft.command, { editing = draft.copy(command = it) }, Modifier.fillMaxWidth(),
@@ -129,25 +129,30 @@ internal fun Snippets(items: List<Snippet>, save: (List<Snippet>) -> Unit, send:
         }
         return
     }
-    KeyboardPage("Snippets", dismiss, {
-        TextButton(onClick = dismiss) { Text("Close") }
-        Button(onClick = { editing = Snippet() }) { Text("New") }
+    KeyboardPage("Snippets", dismiss, {}, fab = {
+        ExtendedFloatingActionButton(onClick = { editing = Snippet() },
+            icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("New snippet") })
     }) {
         OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search snippets") })
         val results = items.filter { it.title.contains(search, true) || it.command.contains(search, true) }
-        if (results.isEmpty()) Text(if (items.isEmpty()) "Save a command to use it in any terminal." else "No matches")
+        if (results.isEmpty()) Text(if (items.isEmpty()) "Save a command to use it in any terminal." else "No matches",
+            Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (item in results) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable {
-                    if (send == null) editing = item else { dismiss(); send(item) }
-                }.padding(vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth().clickable {
+                if (send == null) editing = item else { dismiss(); send(item) }
+            }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
                     Text(item.title, style = MaterialTheme.typography.titleMedium)
-                    Text(item.command, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    Text(if (item.sendEnter) "Run ↵" else "Insert", color = MaterialTheme.colorScheme.primary)
+                    Text(item.command, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (item.sendEnter) "Runs with Enter" else "Inserts only",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                TextButton(onClick = { editing = item }) { Text("Edit") }
+                IconButton(onClick = { editing = item }) { Glyph(R.drawable.ic_edit, "Edit ${item.title}") }
             }
         }
+        Spacer(Modifier.height(72.dp))
     }
 }
 

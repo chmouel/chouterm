@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,25 +23,18 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun KeyboardPage(title: String, dismiss: () -> Unit, buttons: @Composable RowScope.() -> Unit,
-    content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 14.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    buttons()
-                }
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-            }
+    close: Boolean = false, fab: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+    FullScreen(dismiss) {
+        Page(title, dismiss, if (close) R.drawable.ic_close else R.drawable.ic_arrow_back, large = false,
+            actions = buttons, fab = fab) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }
 }
@@ -111,9 +103,8 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
         }
     }
     KeyboardPage("Keyboard", dismiss, {
-        TextButton(onClick = dismiss) { Text("Cancel") }
-        Button(onClick = { validated()?.let { save(it); dismiss() } }) { Text("Save") }
-    }) {
+        TextButton(onClick = { validated()?.let { save(it); dismiss() } }) { Text("Save") }
+    }, close = true) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(json == null, { validated()?.let {
                 layout = it

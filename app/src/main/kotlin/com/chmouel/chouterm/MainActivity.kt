@@ -63,10 +63,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xff70debd),
-                surface = Color(0xff151a21), background = Color(0xff101318))) {
+            val light = model.library.collectAsState().value.appearance.light
+            LaunchedEffect(light) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (light) SystemBarStyle.light(transparent, transparent) else SystemBarStyle.dark(transparent)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            ChouTheme(light) {
                 Workspace(model, resumed)
             }
         }
@@ -101,10 +105,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
     var pending by remember(current, core?.version, status) { mutableStateOf<Pair<CoreTab, CoreTab>?>(null) }
-    var hosts by remember(current == null) { mutableStateOf(current == null) }
+    var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
+    else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
             if (current != null && core != null && core.tabs.isNotEmpty()) {
@@ -164,8 +169,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
         }
         if (current == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (loaded) Button(onClick = { hosts = true }) { Text("Open SSH hosts") }
-                else if (error == null) CircularProgressIndicator()
+                if (error == null) CircularProgressIndicator()
             }
         } else {
             when (val state = status) {
@@ -244,7 +248,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
             if (core != null) current.reorder(core.version, from.id, to.id)
         }
     }
-    if (hosts && loaded) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
+    if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
     if (settings) Settings(library.appearance, model::style, model, library) { settings = false }
     if (current != null && status == ShellState.Locked && !hosts && !settings) {
         val session = current
