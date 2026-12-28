@@ -80,6 +80,8 @@ internal class TerminalView(
         textSize = this@TerminalView.style.size * density
     }
     private val fill = Paint()
+    private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var images: TerminalImages? = null
     private val cellWidth = ink.measureText("M").roundToInt()
     private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
     private var cellHeight = minCellHeight
@@ -148,6 +150,7 @@ internal class TerminalView(
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
                 if (selection == null) {
+                    frame.images?.let { images = it }
                     applyFrame(frame.data)
                     frame.clipboard?.let(actions::offerCopy)
                 }
@@ -165,6 +168,7 @@ internal class TerminalView(
         retireEditor()
         actions.dismiss()
         generation++
+        images = null
         drawFrame?.let(session::detach)
         drawFrame = null
     }
@@ -205,6 +209,10 @@ internal class TerminalView(
         val scale = previewSize / style.size
         if (scale != 1f) canvas.scale(scale, scale, focusX, focusY)
         canvas.translate(inset.toFloat(), topInset.toFloat())
+        val gridHeight = rows.size * cellHeight
+        canvas.save()
+        canvas.clipRect(0, 0, (grid?.cols ?: 0) * cellWidth, gridHeight)
+        images?.draw(canvas, TerminalImages.BELOW_BACKGROUND, cellWidth, cellHeight, imagePaint, 0, gridHeight)
         for ((y, row) in rows.withIndex()) {
             if (row == null) continue
             val top = (y * cellHeight).toFloat()
@@ -228,6 +236,13 @@ internal class TerminalView(
                     else -> canvas.drawRect(left, top, left + cellWidth, bottom, fill)
                 }
             }
+            // Per row, so later rows' backgrounds still cover overflowing glyphs as before.
+            images?.let {
+                canvas.save()
+                canvas.clipRect(0f, top, (row.size * cellWidth).toFloat(), bottom)
+                it.draw(canvas, TerminalImages.BELOW_TEXT, cellWidth, cellHeight, imagePaint, top.toInt(), bottom.toInt())
+                canvas.restore()
+            }
             for ((x, cell) in row.withIndex()) {
                 if (cell.flags and 32 != 0 || cell.text.isEmpty()) continue
                 ink.color = when {
@@ -242,6 +257,8 @@ internal class TerminalView(
                 canvas.drawText(cell.text, (x * cellWidth).toFloat(), top + baseline, ink)
             }
         }
+        images?.draw(canvas, TerminalImages.ABOVE_TEXT, cellWidth, cellHeight, imagePaint, 0, gridHeight)
+        canvas.restore()
         selection?.draw(canvas)
         canvas.restore()
     }

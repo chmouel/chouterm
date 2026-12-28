@@ -1,7 +1,8 @@
 mod actions;
+mod images;
 mod mouse;
 use crate::vt::*;
-use std::ptr::{from_mut, null};
+use std::ptr::{from_mut, null, null_mut};
 use std::{cell::RefCell, ffi::c_void, rc::Rc};
 
 type Result<T> = std::result::Result<T, GhosttyResult>;
@@ -20,6 +21,9 @@ pub struct Terminal {
     state: GhosttyRenderState,
     rows: GhosttyRenderStateRowIterator,
     cells: GhosttyRenderStateRowCells,
+    images: GhosttyRenderStateImageIterator,
+    placements: u64,
+    pending_images: Option<Vec<i32>>,
     encoder: GhosttyKeyEncoder,
     event: GhosttyKeyEvent,
     mouse: GhosttyMouseEncoder,
@@ -55,6 +59,7 @@ impl Drop for Terminal {
             ghostty_mouse_encoder_free(self.mouse);
             ghostty_key_event_free(self.event);
             ghostty_key_encoder_free(self.encoder);
+            ghostty_render_state_image_iterator_free(self.images);
             ghostty_render_state_row_cells_free(self.cells);
             ghostty_render_state_row_iterator_free(self.rows);
             ghostty_render_state_free(self.state);
@@ -65,6 +70,7 @@ impl Drop for Terminal {
 
 impl Terminal {
     pub fn new(cols: u16, lines: u16) -> Result<Self> {
+        images::install_decoder();
         let mut t = Self::default();
         unsafe {
             check(ghostty_terminal_new(null(), &mut t.term, cols, lines))?;
@@ -105,6 +111,12 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
                 actions::prompt as *const c_void,
             ))?;
+            let images = images::STORAGE_LIMIT;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                (&raw const images).cast(),
+            ))?;
         }
         t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
         Ok(t)
@@ -118,6 +130,10 @@ impl Terminal {
                 &mut self.rows,
             ))?;
             check(ghostty_render_state_row_cells_new(null(), &mut self.cells))?;
+            check(ghostty_render_state_image_iterator_new(
+                null(),
+                &mut self.images,
+            ))?;
         }
         Ok(())
     }
@@ -369,6 +385,7 @@ impl Terminal {
                 y += 1;
             }
         }
+        self.collect_images(full)?;
         unsafe {
             check(ghostty_render_state_clean(self.state))?;
         }
@@ -425,6 +442,14 @@ impl Terminal {
             );
             let flags =
                 i32::from(style.flags) | (i32::from(link) << 16) | (i32::from(spacer) << 17);
+            // Kitty draws virtual placements over these placeholder cells.
+            if matches!(status, GHOSTTY_SUCCESS | GHOSTTY_OUT_OF_SPACE)
+                && buf.len > 0
+                && points[0] == 0x10EEEE
+            {
+                frame.extend([rgb(fg), rgb(bg), flags, 0]);
+                return Ok(());
+            }
             frame.extend([rgb(fg), rgb(bg), flags, buf.len as i32]);
             if status == GHOSTTY_OUT_OF_SPACE {
                 let mut extra = vec![0; buf.len];

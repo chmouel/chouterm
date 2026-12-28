@@ -232,6 +232,28 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_frame(
     int_array(&env, &data)
 }
 
+// Placements found by the last frame, or null when they did not change.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_images(
+    mut env: JNIEnv,
+    _: JObject,
+) -> jintArray {
+    with_terminal(&mut env, |t| Ok(t.take_images()))
+        .flatten()
+        .map_or(null_mut(), |data| int_array(&env, &data))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_imagePixels(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jint,
+) -> jintArray {
+    with_terminal(&mut env, |t| t.image_pixels(id as u32))
+        .flatten()
+        .map_or(null_mut(), |data| int_array(&env, &data))
+}
+
 fn int_array(env: &JNIEnv, data: &[i32]) -> jintArray {
     let Ok(array) = env.new_int_array(data.len() as i32) else {
         return null_mut();

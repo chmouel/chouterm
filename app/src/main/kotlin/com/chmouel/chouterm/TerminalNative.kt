@@ -26,5 +26,7 @@ internal object TerminalNative {
     external fun metadata(title: Boolean): String?
     external fun replies(): ByteArray
     external fun frame(full: Boolean): IntArray
+    external fun images(): IntArray?
+    external fun imagePixels(id: Int): IntArray?
     external fun close()
 }

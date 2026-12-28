@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val cellHeight: Int)
 
-internal data class TerminalFrame(val data: IntArray, val clipboard: String?)
+internal data class TerminalFrame(val data: IntArray, val clipboard: String?, val images: TerminalImages?)
 
 internal sealed interface ShellState {
     data object Locked : ShellState
@@ -42,6 +42,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     private val main = Handler(Looper.getMainLooper())
     private var grid: Grid? = null
     private var screen: ((TerminalFrame) -> Unit)? = null
+    private val imageCache = TerminalImageCache()
     private var full = false
     private var scheduled = false
     private var dirty = false
@@ -369,7 +370,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
                 return@postDelayed
             }
             val channel = layout.value?.channel
-            val frame = TerminalFrame(TerminalNative.frame(full), TerminalNative.clipboard())
+            val data = TerminalNative.frame(full)
+            val images = TerminalNative.images()?.let(imageCache::load)
+            val frame = TerminalFrame(data, TerminalNative.clipboard(), images)
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.
