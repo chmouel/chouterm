@@ -20,6 +20,10 @@ android {
         versionName = "0.1.0"
     }
 
+    testOptions.unitTests.all {
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    }
+
     buildTypes {
         debug {
             ndk.abiFilters += listOf("arm64-v8a", "x86_64")
@@ -93,6 +97,7 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.ui)

@@ -9,6 +9,7 @@ internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val c
 internal data class TerminalFrame(val data: IntArray, val clipboard: String?)
 
 internal class TerminalSession : AutoCloseable {
+    var suggestions = true
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -42,6 +43,25 @@ internal class TerminalSession : AutoCloseable {
             if (grid == null) return@post
             TerminalNative.scroll(0)
             loop.input(TerminalNative.key(key, mods, text.toByteArray(), base))
+            invalidate()
+        }
+    }
+
+    fun edit(change: Edit) {
+        worker.post {
+            if (grid == null) return@post
+            TerminalNative.scroll(0)
+            fun repeatKey(count: Int, code: Int) {
+                if (count == 0) return
+                val bytes = TerminalNative.key(code, 0, byteArrayOf(), 0)
+                repeat(count) { loop.input(bytes) }
+            }
+            fun move(distance: Int) = repeatKey(kotlin.math.abs(distance), if (distance < 0) 76 else 77)
+            move(change.move)
+            repeatKey(change.erase, 53)
+            repeatKey(change.delete, 68)
+            if (change.insert.isNotEmpty()) loop.input(TerminalNative.key(0, 0, change.insert.toByteArray(), 0))
+            move(change.restore)
             invalidate()
         }
     }

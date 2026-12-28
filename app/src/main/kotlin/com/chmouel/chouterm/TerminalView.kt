@@ -3,12 +3,11 @@ package com.chmouel.chouterm
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.text.InputType
+import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -50,6 +49,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
 
     init {
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         isFocusableInTouchMode = true
         isFocusable = true
         isClickable = true
@@ -88,6 +88,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     private fun disconnect() {
+        retireEditor()
         actions.dismiss()
         generation++
         drawFrame?.let(session::detach)
@@ -169,61 +170,55 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     override fun onCheckIsTextEditor() = true
 
-    private var connection = 0
-    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
-        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        val id = ++connection
-        return object : BaseInputConnection(this, true) {
-            private fun active() = id == connection && isAttachedToWindow && isFocused && drawFrame != null
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                if (!active()) return false
-                editable?.clear()
-                text?.let { sendText(it.toString()) }
-                return true
-            }
+    private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
+    private var editor: TerminalEditor? = null
 
-            override fun finishComposingText(): Boolean {
-                if (!active()) return false
-                val composing = editable?.toString().orEmpty()
-                editable?.clear()
-                sendText(composing)
-                return super.finishComposingText()
-            }
-
-            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (!active()) return false
-                if (!editable.isNullOrEmpty()) return super.deleteSurroundingText(beforeLength, afterLength)
-                repeat(beforeLength.coerceIn(0, 256)) { session.key(53, 0) }
-                repeat(afterLength.coerceIn(0, 256)) { session.key(68, 0) }
-                return true
-            }
-
-            override fun performContextMenuAction(id: Int): Boolean {
-                if (!active() || id != android.R.id.paste) return false
-                actions.paste()
-                return true
-            }
-
-            override fun sendKeyEvent(event: KeyEvent): Boolean =
-                active() && (event.action != KeyEvent.ACTION_DOWN || onKeyDown(event.keyCode, event))
-
-            override fun closeConnection() {
-                if (connection == id) connection++
-                super.closeConnection()
-            }
-        }
+    private fun retireEditor() {
+        editor?.closeConnection()
+        editor = null
     }
 
-    private fun sendText(text: String) {
-        if (text.isEmpty()) return
-        if (text == "\n" || text == "\r") session.key(58, 0)
-        else session.key(0, 0, text)
+    private fun restartEditor() {
+        retireEditor()
+        if (isFocused && hasWindowFocus()) keyboard.restartInput(this)
+    }
+
+    fun toggleSuggestions() {
+        session.suggestions = !session.suggestions
+        restartEditor()
+    }
+
+    fun paste(text: String) {
+        restartEditor()
+        session.paste(text)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previous: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previous)
+        if (!gainFocus) retireEditor()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && isFocused) restartEditor() else retireEditor()
+    }
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection {
+        retireEditor()
+        info.configureTerminal(session.suggestions)
+        val input = TerminalEditor(
+            this, { isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
+            { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
+            actions::paste, ::restartEditor,
+        )
+        editor = input
+        return input.connection()
     }
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (code == KeyEvent.KEYCODE_DEL && event.hasNoModifiers()) {
+            if (editor?.deleteSurroundingText(1, 0) == true) return true
+        }
         if (event.isCtrlPressed && event.isShiftPressed) {
             when (code) {
                 KeyEvent.KEYCODE_V -> { actions.paste(); return true }
@@ -254,6 +249,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             String(Character.toChars(point))
         } else ""
         if (key == 0 && text.isEmpty()) return super.onKeyDown(code, event)
+        if (editor?.hasContext == true) restartEditor()
         val mods = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or
             (if (event.isAltPressed) 4 else 0)
         session.key(key, mods, text, event.getUnicodeChar(0).takeIf { it >= 32 } ?: 0)

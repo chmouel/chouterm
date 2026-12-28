@@ -5,6 +5,7 @@ import android.os.Handler
 // A deterministic local peer for exercising input and output without an SSH host.
 internal class LocalTerminal(private val worker: Handler, private val output: (ByteArray) -> Unit) {
     private val line = StringBuilder()
+    private var cursor = 0
     private var alternate = false
     private var remaining = 0
     private val prompt = "\u001b]133;A\u0007" + "\u001b[38;2;97;221;177m❯\u001b[0m \u001b]133;B\u0007"
@@ -40,13 +41,13 @@ internal class LocalTerminal(private val worker: Handler, private val output: (B
         if (text.startsWith("\u001b[200~") && text.endsWith("\u001b[201~")) {
             val value = text.substring(6, text.length - 6).replace("\r\n", "\n")
                 .replace("\r", "\n").replace("\n", "\r\n")
-            line.append(value)
-            output(value.toByteArray())
+            insert(value)
             return
         }
         when (text) {
             "\r", "\n" -> {
                 val command = line.toString()
+                cursor = 0
                 line.clear()
                 output("\r\n\u001b]133;C\u0007".toByteArray())
                 when (command) {
@@ -69,21 +70,43 @@ internal class LocalTerminal(private val worker: Handler, private val output: (B
                 }
                 output((if (command == "report") "\r\n$done" else done).toByteArray())
             }
-            "\u007f", "\b" -> if (line.isNotEmpty()) {
-                line.delete(line.offsetByCodePoints(line.length, -1), line.length)
-                output("\b \b".toByteArray())
+            "\u001b[D" -> if (cursor > 0) {
+                cursor = line.offsetByCodePoints(cursor, -1)
+                output(bytes)
+            }
+            "\u001b[C" -> if (cursor < line.length) {
+                cursor = line.offsetByCodePoints(cursor, 1)
+                output(bytes)
+            }
+            "\u001b[3~" -> if (cursor < line.length) {
+                line.delete(cursor, line.offsetByCodePoints(cursor, 1))
+                output("\u001b[P".toByteArray())
+            }
+            "\u007f", "\b" -> if (cursor > 0) {
+                val previous = line.offsetByCodePoints(cursor, -1)
+                line.delete(previous, cursor)
+                cursor = previous
+                output("\b\u001b[P".toByteArray())
             }
             "\u0003" -> {
                 remaining = 0
+                cursor = 0
                 line.clear()
                 output("^C\r\n$prompt".toByteArray())
             }
             else -> {
                 val visible = text.replace("\u001b", "^[").filter { !it.isISOControl() }
-                line.append(visible)
-                output(visible.toByteArray())
+                insert(visible)
             }
         }
+    }
+
+    private fun insert(value: String) {
+        val atEnd = cursor == line.length
+        line.insert(cursor, value)
+        cursor += value.length
+        val echo = if (atEnd) value else "$value\u001b7${line.substring(cursor)}\u001b8"
+        output(echo.toByteArray())
     }
 
     private fun burst() {

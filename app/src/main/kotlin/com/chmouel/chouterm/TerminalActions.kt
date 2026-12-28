@@ -72,15 +72,15 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
             .setMessage(preview(text)).setPositiveButton("Copy") { _, _ -> copy(text) })
     }
 
-    fun paste() {
-        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+    fun paste(value: String? = null) {
+        val text = value ?: clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
         if (text.isNullOrEmpty()) return notify("No text on clipboard")
         if (text.length > MAX_BYTES || text.toByteArray().size > MAX_BYTES) return notify("Paste too large")
         if (text.any { it.isISOControl() }) {
             show(AlertDialog.Builder(context).setTitle("Paste may run commands")
-                .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> session.paste(text) })
+                .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> view.paste(text) })
         } else {
-            session.paste(text)
+            view.paste(text)
         }
     }
 
@@ -100,11 +100,12 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
     }
 
     fun menu(line: String, screen: String) {
-        val items = linkedMapOf<String, () -> Unit>("Paste" to ::paste)
+        val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() })
         if (line.isNotBlank()) items["Copy line"] = { copy(line) }
         items["Copy last output"] = { lastOutput(screen) }
         items["Select text"] = { select(screen) }
         val epoch = view.generation
+        items[if (session.suggestions) "Disable suggestions" else "Enable suggestions"] = view::toggleSuggestions
         session.query({ listOfNotNull(metadata(true), metadata(false)) }) { info ->
             if (epoch != view.generation || !view.hasWindowFocus()) return@query
             val title = info.joinToString("\n") { preview(it, 80) }

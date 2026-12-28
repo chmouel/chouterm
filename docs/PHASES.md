@@ -6,7 +6,8 @@
 `report` for a cursor position reply, `alt` for the alternate screen and
 `stress` for a 20,000-line replay. There is no remote shell yet.
 
-**Next step** — Verify live keyboard corrections and completion before SSH.
+**Next step** — Start the plain SSH transport and host verification tests.
+Keep the remaining physical input and rotation checks open.
 Try `copy` for an OSC 52 offer. Tap a link to inspect its destination or
 long press for paste, selection and copy actions.
 
@@ -71,6 +72,15 @@ graphemes, colours, resize, keyboard modes and per-terminal replies.
   and alternate screens. Without output markers, select visible text.
   The follow-up review by `google/gemini-4-neon` approved in two rounds.
   Dialog previews escape control and formatting characters.
+
+- [x] Support live composing text, word corrections, completion and a
+  suggestion toggle. Gboard corrected `teh` on the optimized API 37 phone.
+  On the API 36 debug emulator it also completed `rea`, toggled suggestions
+  and exposed a clickable voice typing button. Private keyboard mode applies
+  only with suggestions disabled. Speech recognition itself remains untested.
+  Ctrl+Shift+C and Ctrl+Shift+V copied and pasted the last report.
+  The editor review by `google/gemini-4-neon` approved in one round.
+  Tests cover API 26, 31 and 35, stale edits, selection and Unicode.
 
 Phase 2 code review approved in two rounds by `google/gemini-4-neon`.
 JNI now returns immediately on errors and Ghostty uses a stable callback
