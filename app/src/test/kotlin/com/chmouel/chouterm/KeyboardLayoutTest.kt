@@ -33,6 +33,10 @@ class KeyboardLayoutTest {
 
     @Test fun escapeSequencesAndPrefixes() {
         assertEquals("\u001b[A\r\n\t\\", decodeKeys("""\x1b[A\r\n\t\\"""))
+        assertEquals("\u0002k", prefixSequence("prefix+k", KeyboardLayout.default.prefix))
+        val config = KeyboardLayout.parse("""{"prefix":"ctrl+a","rows":[["prefix+k"],[]]}""")
+        assertEquals("\u0001k", prefixSequence("prefix+k", config.prefix))
+        assertEquals(config, KeyboardLayout.parse(config.configJson()))
         assertEquals("\u0002k", prefixSequence("prefix+k", "\u0002"))
         assertEquals("\u0060\r", prefixSequence("prefix+enter", "\u0060"))
         assertEquals("echo prefix+k", prefixSequence("echo prefix+k", "\u0060"))

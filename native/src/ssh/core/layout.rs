@@ -179,6 +179,104 @@ impl Layout {
             .or_else(|| self.resolve(desktop, true))
     }
 
+    pub fn neighbor(
+        &self,
+        snapshot: &Snapshot,
+        docs: &Documents,
+        focus: &Focus,
+        action: &str,
+    ) -> Result<Option<(Self, Focus)>, herdr_protocol::hc::Error> {
+        let p = projection::project("", snapshot, docs, &View::default())?;
+        let mut spaces: Vec<_> = p
+            .snapshot
+            .workspaces
+            .iter()
+            .filter(|s| s.pane_count > 0.0)
+            .filter_map(|s| p.spaces.get(&s.workspace_id))
+            .filter(|s| s.key.machine.is_none())
+            .collect();
+        let backward = action.starts_with("prev_");
+        if backward {
+            spaces.reverse();
+        }
+        let Some(at) = spaces.iter().position(|s| s.space == self.space) else {
+            return Ok(None);
+        };
+        let target = match action {
+            "next_workspace" | "prev_workspace" if spaces.len() > 1 => {
+                let next = Self::read(
+                    snapshot,
+                    docs,
+                    &spaces[(at + 1) % spaces.len()].space,
+                    false,
+                )?;
+                next.resolve(&Focus::default(), true)
+                    .map(|target| (next, target))
+            }
+            "next_agent" | "prev_agent" => {
+                let mut panes: Vec<_> = self
+                    .tabs
+                    .iter()
+                    .flat_map(|tab| tab.panes.iter().map(move |pane| (tab, pane)))
+                    .collect();
+                if backward {
+                    panes.reverse();
+                }
+                let Some(i) = panes.iter().position(|(_, p)| p.terminal == focus.terminal) else {
+                    return Ok(None);
+                };
+                let len = panes.len();
+                let target =
+                    panes
+                        .into_iter()
+                        .cycle()
+                        .skip(i + 1)
+                        .take(len - 1)
+                        .find(|(_, pane)| {
+                            p.snapshot
+                                .agents
+                                .iter()
+                                .any(|a| a.terminal_id == pane.terminal)
+                        });
+                let Some((tab, pane)) = target else {
+                    return Ok(None);
+                };
+                Some((
+                    Self::read(snapshot, docs, &self.space, false)?,
+                    Focus {
+                        space: self.space.clone(),
+                        tab: tab.id.clone(),
+                        pane: pane.id.clone(),
+                        terminal: pane.terminal.clone(),
+                        created: pane.created,
+                    },
+                ))
+            }
+            _ => None,
+        };
+        Ok(target)
+    }
+
+    pub fn insert_tab(
+        &self,
+        doc: &Document,
+        after: &str,
+        tab: serde_json::Value,
+    ) -> Option<DocSetParams> {
+        if !self.shared || self.version != doc.version {
+            return None;
+        }
+        let mut value = doc.value.clone();
+        let tabs = value["spaces"]
+            .as_array_mut()?
+            .iter_mut()
+            .find(|s| s["id"] == self.space)?["tabs"]
+            .as_array_mut()?;
+        let index = tabs.iter().position(|t| t["id"] == after)?;
+        tabs.insert(index + 1, tab);
+        doc.write(&document_key(), value).ok()
+    }
+
     pub fn reorder(
         &self,
         doc: &Document,
@@ -231,6 +329,23 @@ mod tests {
         )
         .unwrap();
         (snapshot, docs, hint)
+    }
+
+    #[test]
+    fn new_tab_preserves_unknown_fields_and_workspace_navigation_is_local() {
+        let (snapshot, docs, hint) = fixture();
+        let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let focus = layout.resolve(&hint, false).unwrap();
+        let (_, neighbor) = layout
+            .neighbor(&snapshot, &docs, &focus, "prev_workspace")
+            .unwrap()
+            .unwrap();
+        assert_eq!(neighbor.terminal, "t1");
+        let doc = docs.get(&document_key()).unwrap();
+        let new = layout.insert_tab(doc, "edit", json!({"id":"new"})).unwrap();
+        assert_eq!(new.value["spaces"][1]["tabs"][0]["extra"], 42);
+        assert_eq!(new.value["spaces"][1]["tabs"][1]["id"], "new");
+        assert!(layout.insert_tab(doc, "missing", json!({})).is_none());
     }
 
     #[test]

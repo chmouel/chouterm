@@ -336,10 +336,23 @@ private fun Field(label: String, value: String, modifier: Modifier = Modifier,
 }
 
 @Composable
-internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, dismiss: () -> Unit) {
+internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: TerminalModel, library: Library, dismiss: () -> Unit) {
     var style by remember { mutableStateOf(initial) }
+    var page by remember { mutableStateOf("") }
+    if (page == "keyboard") {
+        KeyboardEditor(library.keyboard, model::keyboard) { page = "" }
+        return
+    }
+    if (page == "snippets") {
+        Snippets(library.snippets, model::snippets, null) { page = "" }
+        return
+    }
     AlertDialog(onDismissRequest = dismiss, title = { Text("Terminal settings") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            Row {
+                TextButton(onClick = { page = "keyboard" }) { Text("Keyboard") }
+                TextButton(onClick = { page = "snippets" }) { Text("Snippets") }
+            }
             Text("Font")
             FilterChip(!style.systemFont, { style = style.copy(systemFont = false) }, { Text("JetBrains Mono Nerd Font") })
             FilterChip(style.systemFont, { style = style.copy(systemFont = true) }, { Text("System monospace") })

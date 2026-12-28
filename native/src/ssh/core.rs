@@ -93,6 +93,12 @@ pub enum Input {
 #[serde(untagged)]
 pub enum Selection {
     Focus(Focus),
+    Action {
+        action: String,
+        channel: u32,
+        version: u64,
+        nonce: String,
+    },
     Move {
         from: String,
         to: String,
@@ -335,6 +341,80 @@ impl Viewer {
         Ok(())
     }
 
+    async fn new_tab<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        nonce: &str,
+    ) -> Result<()> {
+        self.notice = Some("Cannot create a tab in this workspace");
+        let Some(focus) = &self.focus else {
+            return Ok(());
+        };
+        if !self.layout.shared {
+            return Ok(());
+        }
+        let Some(source) = self.snapshot.terminal(&focus.terminal) else {
+            return Ok(());
+        };
+        let after = focus.tab.clone();
+        let request = Request::terminal_run(herdr_protocol::hc::generated::TerminalRunParams {
+            cwd: Some(source.cwd.clone()),
+            keep: Some(true),
+            wait: Some(false),
+            env: Some(
+                [
+                    ("TERM".into(), "xterm-256color".into()),
+                    ("COLORTERM".into(), "truecolor".into()),
+                    ("TERM_PROGRAM".into(), "ChouTerm".into()),
+                ]
+                .into(),
+            ),
+            ..Default::default()
+        });
+        let Some(Response::TerminalRun(created)) = link.call(request).await? else {
+            return Ok(());
+        };
+        self.notice = Some("Shell created but layout changed. Check Herdr before retrying.");
+        let address = created.address.clone();
+        self.snapshot.insert_created(
+            serde_json::from_value(serde_json::to_value(created).map_err(|_| Failure::Core)?)
+                .map_err(|_| Failure::Core)?,
+        )?;
+        let tab_id = format!("chouterm-tab-{nonce}");
+        let node = format!("chouterm-pane-{nonce}");
+        let tab = herdr_protocol::hc::edits::terminal_tab(&tab_id, "", &node, &address);
+        let Some(params) = self
+            .docs
+            .get(&document_key())
+            .and_then(|d| self.layout.insert_tab(d, &after, tab))
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            link.call(Request::doc_set(params)).await?,
+            Some(Response::DocSet(_))
+        ) {
+            return Ok(());
+        }
+        self.fetch(link).await?;
+        self.layout = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+        let hint = Focus {
+            space: self.layout.space.clone(),
+            tab: tab_id,
+            pane: node,
+            ..Default::default()
+        };
+        if let Some(target) = self
+            .layout
+            .resolve(&hint, false)
+            .filter(|f| f.terminal == address)
+        {
+            self.notice = None;
+            self.attach(link, target).await?;
+        }
+        Ok(())
+    }
+
     async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>) -> Result<()> {
         let mut packet = vec![0];
         let metadata = json!({
@@ -461,6 +541,29 @@ impl Viewer {
                         self.attach(link, next).await?;
                     } else {
                         self.notice = Some("Pane unavailable");
+                    }
+                    dirty = true;
+                }
+                Some(Input::Select(Selection::Action {
+                    action,
+                    channel,
+                    version,
+                    nonce,
+                })) => {
+                    if channel != self.channel || channel == 0 || version != self.layout.version {
+                        self.notice = Some("Layout changed. Shortcut cancelled.");
+                    } else if action == "new_tab" {
+                        self.new_tab(link, &nonce).await?;
+                    } else if let Some(focus) = &self.focus {
+                        if let Some((layout, next)) =
+                            self.layout
+                                .neighbor(&self.snapshot, &self.docs, focus, &action)?
+                        {
+                            self.layout = layout;
+                            self.attach(link, next).await?;
+                        } else {
+                            self.notice = Some("No other matching terminal");
+                        }
                     }
                     dirty = true;
                 }

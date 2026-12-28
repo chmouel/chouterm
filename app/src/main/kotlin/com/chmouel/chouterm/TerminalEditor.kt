@@ -47,6 +47,7 @@ internal class TerminalEditor(
     private val key: (KeyEvent) -> Boolean,
     private val paste: (String?) -> Unit,
     private val restart: () -> Unit,
+    private val shortcut: (String) -> Boolean = { false },
 ) : BaseInputConnection(view, true) {
     private val buffer = checkNotNull(super.getEditable())
     private var closed = false
@@ -163,6 +164,7 @@ internal class TerminalEditor(
         if (!active) return false
         val value = text?.toString().orEmpty()
         if (value == "\n" || value == "\r" || value == "\r\n") return performEditorAction(EditorInfo.IME_ACTION_DONE)
+        if (value.length == 1 && shortcut(value)) return true
         if (value.any(Char::isISOControl) || value.length > 1024) {
             paste(value)
             return true

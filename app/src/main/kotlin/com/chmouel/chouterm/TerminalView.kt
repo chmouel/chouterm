@@ -11,6 +11,10 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -96,6 +100,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     private fun disconnect() {
+        clearModifiers()
         showKeyboardOnFocus = false
         selection?.finish()
         retireEditor()
@@ -193,6 +198,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         if (channel != boundChannel || blocked != picking) {
             selection?.finish()
             showKeyboardOnFocus = false
+            clearModifiers()
             boundChannel = channel
             picking = blocked
             actions.dismiss()
@@ -216,8 +222,79 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         if (isFocused && hasWindowFocus()) keyboard.restartInput(this)
     }
 
+    var modifiers by mutableIntStateOf(0)
+        private set
+    var locked by mutableIntStateOf(0)
+        private set
+    var suggestions by mutableStateOf(session.suggestions)
+        private set
+
+    private fun clearModifiers() {
+        locked = 0
+        modifiers = 0
+    }
+
+    private fun takeMods(): Int = modifiers.also { modifiers = locked }
+
+    private fun modifiedText(value: String): Boolean {
+        if (modifiers == 0 || !acceptsInput()) return false
+        val mods = takeMods()
+        val c = value.single().lowercaseChar()
+        val code = when (c) {
+            in 'a'..'z' -> 20 + (c - 'a')
+            in '0'..'9' -> 6 + (c - '0')
+            ' ' -> 63
+            else -> 0
+        }
+        session.key(code, mods, if (mods and 1 != 0) value.uppercase() else value, c.code)
+        return true
+    }
+
+    fun sendMacro(text: String) {
+        if (!acceptsInput()) return
+        restartEditor()
+        clearModifiers()
+        session.raw(text)
+    }
+
+    fun press(key: ToolbarKey, prefix: String) {
+        if (!acceptsInput()) return
+        val id = key.id
+        val bit = modifierBits[id]
+        if (bit != null) {
+            restartEditor()
+            when {
+                locked and bit != 0 -> { locked = locked xor bit; modifiers = modifiers xor bit }
+                modifiers and bit != 0 -> locked = locked or bit
+                else -> modifiers = modifiers or bit
+            }
+            return
+        }
+        when {
+            id == "keyboard" -> {
+                if (rootWindowInsets?.let { androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(it, this)
+                        .isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) } == true)
+                    keyboard.hideSoftInputFromWindow(windowToken, 0)
+                else performClick()
+            }
+            id == "paste" -> actions.paste()
+            id == "copy_output" -> actions.lastOutput(visibleText())
+            id == "autocomplete" -> toggleSuggestions()
+            id == "prefix" -> sendMacro(prefixBytes(prefix))
+            key.send != null || id.startsWith("prefix+") -> sendMacro(prefixSequence(key.send ?: id, prefix))
+            else -> {
+                restartEditor()
+                val text = symbols[id]
+                if (text != null) {
+                    if (!modifiedText(text)) session.key(0, 0, text)
+                } else session.key(keyCodes.getValue(id), takeMods())
+            }
+        }
+    }
+
     fun toggleSuggestions() {
         session.suggestions = !session.suggestions
+        suggestions = session.suggestions
         restartEditor()
     }
 
@@ -249,7 +326,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         val input = TerminalEditor(
             this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
-            actions::paste, ::restartEditor,
+            actions::paste, ::restartEditor, ::modifiedText,
         )
         editor = input
         return input.connection()
@@ -293,7 +370,8 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         if (editor?.hasContext == true) restartEditor()
         val mods = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or
             (if (event.isAltPressed) 4 else 0)
-        session.key(key, mods, text, event.getUnicodeChar(0).takeIf { it >= 32 } ?: 0)
+        val combined = mods or takeMods()
+        session.key(key, combined, if (combined and 1 != 0) text.uppercase() else text, event.getUnicodeChar(0).takeIf { it >= 32 } ?: 0)
         return true
     }
 

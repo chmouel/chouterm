@@ -137,11 +137,22 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         worker.post { if (screen === draw) screen = null }
     }
 
-    fun selectPane(target: CoreFocus) {
+    val lastPane = mutableMapOf<String, String>()
+
+    fun coreAction(action: String, current: CoreLayout) {
+        if (!canInput || layout.value != current) return
+        val command = org.json.JSONObject().put("action", action).put("channel", current.channel)
+            .put("version", current.version).put("nonce", java.util.UUID.randomUUID().toString()).toString()
+        switchTarget(command)
+    }
+
+    fun selectPane(target: CoreFocus) = switchTarget(target.encode())
+
+    private fun switchTarget(command: String) {
         if (!active || switching) return
         switching = true
         worker.post {
-            if (!SshNative.select(id, target.encode())) end()
+            if (!SshNative.select(id, command)) end()
         }
     }
 
@@ -169,14 +180,19 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         } else if (next.notice != null || next.focus == null) switching = false
     }
 
-    fun key(key: Int, mods: Int, text: String = "", base: Int = 0) {
+    fun key(key: Int, mods: Int, text: String = "", base: Int = 0) =
+        input { TerminalNative.key(key, mods, text.toByteArray(), base) }
+
+    fun raw(text: String) = input { text.toByteArray() }
+
+    private fun input(encode: () -> ByteArray) {
         if (!canInput) return
         val channel = layout.value?.channel
         worker.post {
             if (grid == null) return@post
             if (!canInput || channel != layout.value?.channel) return@post
             TerminalNative.scroll(0)
-            send(TerminalNative.key(key, mods, text.toByteArray(), base))
+            send(encode())
             invalidate()
         }
     }

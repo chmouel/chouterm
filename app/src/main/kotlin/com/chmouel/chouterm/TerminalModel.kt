@@ -126,6 +126,38 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         select(session)
     }
 
+    fun navigate(session: TerminalSession, action: String) {
+        if (selected.value !== session || !session.canInput) return
+        val layout = session.layout.value
+        val step = if (action.startsWith("prev_")) -1 else 1
+        if (layout == null) {
+            val shells = tabs.value.filterNot { it.host.core }
+            when (action) {
+                "new_tab" -> open(session.host)
+                "prev_tab", "next_tab" -> select(shells[Math.floorMod(shells.indexOf(session) + step, shells.size)])
+                else -> error.value = "This shortcut requires Herdr Core"
+            }
+            return
+        }
+        val focus = layout.focus ?: return
+        val index = layout.tabs.indexOfFirst { it.id == focus.tab }
+        if (index < 0) return
+        val target = when (action) {
+            "next_pane" -> {
+                val tab = layout.tabs[index]
+                val next = (tab.panes.indexOfFirst { it.id == focus.pane } + 1) % tab.panes.size
+                layout.target(tab, tab.panes[next])
+            }
+            "prev_tab", "next_tab" -> {
+                val tab = layout.tabs[Math.floorMod(index + step, layout.tabs.size)]
+                val pane = tab.panes.find { it.id == session.lastPane[tab.id] } ?: tab.panes.first()
+                layout.target(tab, pane)
+            }
+            else -> return session.coreAction(action, layout)
+        }
+        if (target != focus) session.selectPane(target)
+    }
+
     fun move(session: TerminalSession, to: Int) {
         val current = tabs.value
         val from = current.indexOf(session)

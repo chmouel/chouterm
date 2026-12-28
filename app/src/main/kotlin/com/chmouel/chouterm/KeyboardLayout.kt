@@ -47,9 +47,11 @@ private val navigation = navTop + navBottom
 internal data class KeyboardLayout(
     val rows: List<List<ToolbarKey>>,
     val size: KeySize = KeySize.Normal,
-    val prefix: String = "\u0060",
+    val prefix: String = "ctrl+b",
 ) {
     fun json() = rows.joinToString(",\n  ", "[\n  ", "\n]") { row -> JSONArray(row.map { it.json() }).toString() }
+
+    fun configJson() = "{\n  \"prefix\": " + JSONObject.quote(prefix) + ",\n  \"rows\": " + json() + "\n}"
 
     fun columns(): List<Pair<ToolbarKey?, ToolbarKey?>> {
         val present = rows.flatten().associateBy { it.id }
@@ -70,48 +72,75 @@ internal data class KeyboardLayout(
                 listOf(ToolbarKey("", "^C", "\u0003"), ToolbarKey("snippets"), ToolbarKey("paste")),
         ))
 
-        fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "\u0060"): KeyboardLayout {
+        fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "ctrl+b"): KeyboardLayout {
             require(json.length <= 65536) { "Layout exceeds 64 KiB" }
-            require(prefix.isNotEmpty() && prefix.length <= 32) { "Enter a prefix of 1–32 characters" }
+            var resolved = prefix
             val rows = JsonReader(StringReader(json)).use { reader ->
-                reader.beginArray()
-                val parsed = List(2) { row ->
-                    require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected two rows of keys" }
-                    reader.beginArray()
-                    val keys = mutableListOf<ToolbarKey>()
+                val result = if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    reader.beginObject()
+                    var keys: List<List<ToolbarKey>>? = null
+                    val seen = mutableSetOf<String>()
                     while (reader.hasNext()) {
-                        val where = "Row ${row + 1}, key ${keys.size + 1}"
-                        require(keys.size < 100) { "Up to 100 keys per row" }
-                        if (reader.peek() == JsonToken.STRING) {
-                            val id = reader.nextString()
-                            require(id in keyLabels || (id.startsWith("prefix+") && id.length > 7)) { "$where — unknown key $id" }
-                            keys.add(ToolbarKey(id))
-                        } else {
-                            require(reader.peek() == JsonToken.BEGIN_OBJECT) { "$where — expected a key or macro" }
-                            reader.beginObject()
-                            val fields = mutableMapOf<String, String>()
-                            while (reader.hasNext()) {
-                                val name = reader.nextName()
-                                require(reader.peek() == JsonToken.STRING && name in listOf("label", "send") && name !in fields)
-                                    { "$where — expected label and send" }
-                                fields[name] = reader.nextString()
+                        val name = reader.nextName()
+                        require(seen.add(name)) { "Duplicate field $name" }
+                        when (name) {
+                            "prefix" -> {
+                                require(reader.peek() == JsonToken.STRING) { "Prefix must be a string" }
+                                resolved = reader.nextString()
                             }
-                            reader.endObject()
-                            val label = fields["label"].orEmpty()
-                            val send = fields["send"].orEmpty()
-                            require(label.isNotBlank() && send.isNotEmpty() && send != "prefix+") { "$where — missing label or sequence" }
-                            keys.add(ToolbarKey("", label, send))
+                            "rows" -> keys = readRows(reader)
+                            else -> error("Unknown field $name")
                         }
                     }
-                    reader.endArray()
-                    keys.toList()
-                }
-                require(!reader.hasNext()) { "Expected exactly two rows" }
-                reader.endArray()
+                    reader.endObject()
+                    requireNotNull(keys) { "Missing rows" }
+                } else readRows(reader)
                 require(reader.peek() == JsonToken.END_DOCUMENT) { "Unexpected text after layout" }
-                parsed
+                result
             }
-            return KeyboardLayout(rows, size, prefix)
+            require(resolved.isNotEmpty() && resolved.length <= 32) { "Enter a prefix of 1–32 characters" }
+            prefixBytes(resolved)
+            val layout = KeyboardLayout(rows, size, resolved)
+            require(layout.json().length <= 65536) { "Encoded layout exceeds 64 KiB" }
+            return layout
+        }
+
+        private fun readRows(reader: JsonReader): List<List<ToolbarKey>> {
+            reader.beginArray()
+            val parsed = List(2) { row ->
+                require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Expected two rows of keys" }
+                reader.beginArray()
+                val keys = mutableListOf<ToolbarKey>()
+                while (reader.hasNext()) {
+                    val where = "Row ${row + 1}, key ${keys.size + 1}"
+                    require(keys.size < 100) { "Up to 100 keys per row" }
+                    if (reader.peek() == JsonToken.STRING) {
+                        val id = reader.nextString()
+                        require(id in keyLabels || (id.startsWith("prefix+") && id.length > 7)) { "$where — unknown key $id" }
+                        keys.add(ToolbarKey(id))
+                    } else {
+                        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "$where — expected a key or macro" }
+                        reader.beginObject()
+                        val fields = mutableMapOf<String, String>()
+                        while (reader.hasNext()) {
+                            val name = reader.nextName()
+                            require(reader.peek() == JsonToken.STRING && name in listOf("label", "send") && name !in fields)
+                                { "$where — expected label and send" }
+                            fields[name] = reader.nextString()
+                        }
+                        reader.endObject()
+                        val label = fields["label"].orEmpty()
+                        val send = fields["send"].orEmpty()
+                        require(label.isNotBlank() && send.isNotEmpty() && send != "prefix+") { "$where — missing label or sequence" }
+                        keys.add(ToolbarKey("", label, send))
+                    }
+                }
+                reader.endArray()
+                keys.toList()
+            }
+            require(!reader.hasNext()) { "Expected exactly two rows" }
+            reader.endArray()
+            return parsed
         }
     }
 }
@@ -147,11 +176,20 @@ internal data class Snippet(val id: String = UUID.randomUUID().toString(), val t
 internal fun prefixSequence(value: String, prefix: String): String {
     if (!value.startsWith("prefix+")) return value
     val suffix = value.removePrefix("prefix+")
-    return prefix + when (suffix) {
+    return prefixBytes(prefix) + when (suffix) {
         "enter" -> "\r"
         "space" -> " "
         "tab" -> "\t"
         "esc" -> "\u001b"
         else -> suffix
     }
+}
+
+internal fun prefixBytes(prefix: String): String {
+    if (prefix.startsWith("ctrl+", ignoreCase = true)) {
+        val key = prefix.drop(5).uppercase()
+        require(key.length == 1 && key[0] in '@'..'_') { "Use ctrl+a through ctrl+z or a literal sequence" }
+        return (key[0].code and 31).toChar().toString()
+    }
+    return prefix
 }

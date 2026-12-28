@@ -91,11 +91,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     val core = current?.let { key(it.id) { it.layout.collectAsState().value } }
     val error by model.error.collectAsState()
     var picking by remember(current, core?.channel) { mutableStateOf(false) }
-    val previous = remember(current) { mutableMapOf<String, String>() }
     val focused = core?.focus
     LaunchedEffect(current, focused) {
         if (current != null && focused != null) {
-            previous[focused.tab] = focused.pane
+            current.lastPane[focused.tab] = focused.pane
             model.rememberFocus(current, focused)
         }
     }
@@ -114,7 +113,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
                 TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
                     if (status != ShellState.Active) return@TabRail
                     if (tab == split) picking = true else {
-                        val pane = tab.panes.find { it.id == previous[tab.id] } ?: tab.panes.first()
+                        val pane = tab.panes.find { it.id == session.lastPane[tab.id] } ?: tab.panes.first()
                         if (tab != selected) session.selectPane(core.target(tab, pane))
                     }
                 }, { tab, to ->
@@ -189,9 +188,25 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
             }
             key(current.id, library.appearance) {
                 val session = current
-                AndroidView(factory = { TerminalView(it, session, library.appearance) },
+                var terminal by remember { mutableStateOf<TerminalView?>(null) }
+                AndroidView(factory = { TerminalView(it, session, library.appearance).also { view -> terminal = view } },
                     update = { it.bind(core?.channel ?: 0L, showing) },
-                    modifier = Modifier.fillMaxSize().clipToBounds())
+                    modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
+                val view = terminal
+                if (view != null && status == ShellState.Active) key(core?.channel) {
+                    var snippets by remember { mutableStateOf(false) }
+                    var jump by remember { mutableStateOf(false) }
+                    TerminalKeyboard(library.keyboard, view) { action ->
+                        if (current !== model.selected.value || core?.channel != session.layout.value?.channel) return@TerminalKeyboard
+                        when (action) {
+                            "snippets" -> snippets = true
+                            "goto" -> jump = true
+                            else -> model.navigate(session, action)
+                        }
+                    }
+                    if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(it.payload()) }) { snippets = false }
+                    if (jump) TabJump(model, core, tabs, session) { jump = false }
+                }
             }
         }
     }
@@ -224,7 +239,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
         }
     }
     if (hosts && loaded) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
-    if (settings) Settings(library.appearance, model::style) { settings = false }
+    if (settings) Settings(library.appearance, model::style, model, library) { settings = false }
     if (current != null && status == ShellState.Locked && !hosts && !settings) {
         val session = current
         val context = LocalContext.current
