@@ -339,15 +339,23 @@ impl Layout {
             .or_else(|| self.resolve(desktop, true))
     }
 
+    // A missing projection can also mean a layout we don't understand.
+    pub fn can_start_first(&self, doc: &Document) -> bool {
+        self.version == doc.version
+            && self.spaces.is_empty()
+            && (doc.value.is_null() || doc.value["spaces"].as_array().is_some_and(Vec::is_empty))
+    }
+
     pub fn add_workspace(
         &self,
         doc: &Document,
         id: &str,
         name: &str,
         tab: Value,
+        folder: Option<String>,
     ) -> Option<DocSetParams> {
         use herdr_protocol::hc::edits::{Change, Edit};
-        if !self.shared() || self.version != doc.version {
+        if self.version != doc.version || !(self.shared() || self.can_start_first(doc)) {
             return None;
         }
         let edit = Edit {
@@ -358,7 +366,11 @@ impl Layout {
                 tab,
             },
         };
-        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
+        let mut value = edit.apply(&doc.value).ok()?;
+        if let Some(folder) = folder {
+            value["spaces"].as_array_mut()?.last_mut()?["folder"] = Value::String(folder);
+        }
+        doc.write(edit.key(), value).ok()
     }
 
     pub fn insert_tab(
@@ -511,13 +523,52 @@ mod tests {
     }
 
     #[test]
+    fn first_workspace_requires_an_empty_desktop_and_no_live_shells() {
+        let empty = Snapshot::new(serde_json::from_value(json!({"seq":1,"terminals":[]})).unwrap())
+            .unwrap();
+        let (live, _, _) = fixture();
+        for value in [Value::Null, json!({"spaces":[], "extra":true})] {
+            let mut docs = Documents::default();
+            let doc = Document { value, version: 3 };
+            docs.apply(document_key(), doc.clone()).unwrap();
+            let layout = Layout::read(&empty, &docs, "deleted", true).unwrap();
+            assert!(layout.can_start_first(&doc));
+            let tab = herdr_protocol::hc::edits::terminal_tab("t", "", "p", "t1");
+            let write = layout
+                .add_workspace(&doc, "s", "Home", tab, Some("/home/test".into()))
+                .unwrap();
+            assert_eq!(write.version, 3);
+            assert_eq!(write.value["spaces"][0]["folder"], "/home/test");
+            assert_eq!(
+                write.value["spaces"][0]["tabs"][0]["root"]["content"]["terminal"],
+                "t1"
+            );
+            assert_eq!(write.value["extra"], doc.value["extra"]);
+            assert!(
+                !Layout::read(&live, &docs, "", true)
+                    .unwrap()
+                    .can_start_first(&doc)
+            );
+            assert!(!layout.can_start_first(&Document { version: 4, ..doc }));
+        }
+        let layout = Layout::default();
+        for value in [
+            json!({}),
+            json!({"spaces":null}),
+            json!({"spaces":[{"id":"s","tabs":[]}]}),
+        ] {
+            assert!(!layout.can_start_first(&Document { value, version: 0 }));
+        }
+    }
+
+    #[test]
     fn new_workspace_preserves_the_document_and_requires_a_fresh_revision() {
         let (snapshot, docs, hint) = fixture();
         let mut layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
         let doc = docs.get(&document_key()).unwrap();
         let tab = herdr_protocol::hc::edits::terminal_tab("new", "", "p", "t5");
         let write = layout
-            .add_workspace(doc, "dev", "Dev tools", tab.clone())
+            .add_workspace(doc, "dev", "Dev tools", tab.clone(), None)
             .unwrap();
         assert_eq!(
             write.value["spaces"][2],
@@ -528,11 +579,15 @@ mod tests {
         assert_eq!(layout.space, "work");
         assert!(
             layout
-                .add_workspace(doc, "work", "Duplicate", tab.clone())
+                .add_workspace(doc, "work", "Duplicate", tab.clone(), None)
                 .is_none()
         );
         layout.version += 1;
-        assert!(layout.add_workspace(doc, "dev", "Dev tools", tab).is_none());
+        assert!(
+            layout
+                .add_workspace(doc, "dev", "Dev tools", tab, None)
+                .is_none()
+        );
     }
 
     #[test]

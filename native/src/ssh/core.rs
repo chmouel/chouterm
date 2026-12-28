@@ -164,6 +164,18 @@ impl Core {
         let mut viewer = timeout(DEADLINE, Viewer::new(&mut link, size, saved, hint))
             .await
             .map_err(|_| Failure::Timeout)??;
+        if initial && viewer.can_start_first() {
+            let command = endpoint::posix_command(r#"printf '%s' "$HOME""#);
+            let home = timeout(Duration::from_secs(3), probe(connection, command, 4096))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .filter(|s| s.starts_with('/') && !s.chars().any(char::is_control));
+            timeout(DEADLINE, viewer.start_first(&mut link, home))
+                .await
+                .map_err(|_| Failure::Timeout)??;
+        }
         let (commands, rx) = mpsc::channel(64);
         let (tx, output) = mpsc::channel(8);
         let task = tokio::spawn(async move {
@@ -426,29 +438,66 @@ impl Viewer {
         Ok(())
     }
 
+    fn can_start_first(&self) -> bool {
+        self.docs
+            .get(&document_key())
+            .is_some_and(|doc| self.layout.can_start_first(doc))
+    }
+
+    async fn start_first<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        home: Option<String>,
+    ) -> Result<()> {
+        // A round trip reads events queued on the socket during the SSH home lookup.
+        self.fetch(link).await?;
+        self.refresh(link).await?;
+        if self.can_start_first() {
+            self.create_shell(link, "", Some("Home"), home).await?;
+            if self.focus.is_some() {
+                return Ok(());
+            }
+            // A concurrent client may have won the versioned write. Never replay it.
+            self.fetch(link).await?;
+            self.refresh(link).await?;
+        }
+        self.layout = Layout::read(&self.snapshot, &self.docs, "", true)?;
+        if let Some(target) = self.layout.resolve(&Focus::default(), true) {
+            self.attach(link, target).await?;
+        }
+        if self.focus.is_none() && self.layout.spaces.is_empty() {
+            self.notice.get_or_insert("Cannot create workspace");
+        }
+        Ok(())
+    }
+
     async fn create_shell<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
         nonce: &str,
         workspace: Option<&str>,
+        home: Option<String>,
     ) -> Result<()> {
         self.notice = Some(if workspace.is_some() {
             "Cannot create workspace"
         } else {
             "Cannot create a tab in this workspace"
         });
-        let Some(focus) = &self.focus else {
-            return Ok(());
+        let first = self.focus.is_none();
+        let (after, cwd) = match &self.focus {
+            Some(focus) if self.layout.shared() => {
+                let Some(source) = self.snapshot.terminal(&focus.terminal) else {
+                    return Ok(());
+                };
+                (focus.tab.clone(), Some(source.cwd.clone()))
+            }
+            None if workspace.is_some() && self.can_start_first() => (String::new(), home),
+            _ => return Ok(()),
         };
-        if !self.layout.shared() {
-            return Ok(());
-        }
-        let Some(source) = self.snapshot.terminal(&focus.terminal) else {
-            return Ok(());
-        };
-        let after = focus.tab.clone();
         let request = Request::terminal_run(herdr_protocol::hc::generated::TerminalRunParams {
-            cwd: Some(source.cwd.clone()),
+            cwd,
+            // Core enforces unique live names even if two phones connect together.
+            name: first.then(|| "home".into()),
             keep: Some(true),
             wait: Some(false),
             env: Some(
@@ -462,15 +511,24 @@ impl Viewer {
             ..Default::default()
         });
         let Some(Response::TerminalRun(created)) = link.call(request).await? else {
+            if first {
+                self.notice = None;
+            }
             return Ok(());
         };
         self.notice = Some("Shell created but layout changed. Check Herdr before retrying.");
         let address = created.address.clone();
         let created_ms = created.created_ms;
+        let folder = created.cwd.clone();
         self.snapshot.insert_created(
             serde_json::from_value(serde_json::to_value(created).map_err(|_| Failure::Core)?)
                 .map_err(|_| Failure::Core)?,
         )?;
+        let nonce = if first {
+            format!("first-{address}-{created_ms}")
+        } else {
+            nonce.to_owned()
+        };
         let tab_id = format!("chouterm-tab-{nonce}");
         let node = format!("chouterm-pane-{nonce}");
         let tab = herdr_protocol::hc::edits::terminal_tab(&tab_id, "", &node, &address);
@@ -483,7 +541,10 @@ impl Viewer {
             .docs
             .get(&document_key())
             .and_then(|doc| match workspace {
-                Some(name) => self.layout.add_workspace(doc, &space, name, tab),
+                Some(name) => {
+                    self.layout
+                        .add_workspace(doc, &space, name, tab, first.then_some(folder))
+                }
                 None => self.layout.insert_tab(doc, &after, tab),
             })
         else {
@@ -762,14 +823,14 @@ impl Viewer {
                     if channel != self.channel || channel == 0 || version != self.layout.version {
                         self.notice = Some("Layout changed. Shortcut cancelled.");
                     } else if action == "new_tab" {
-                        self.create_shell(link, &nonce, None).await?;
+                        self.create_shell(link, &nonce, None, None).await?;
                     } else if action == "new_workspace" {
                         if let Some(name) = name.as_deref().map(str::trim).filter(|n| {
                             !n.is_empty()
                                 && n.chars().count() <= 160
                                 && !n.chars().any(char::is_control)
                         }) {
-                            self.create_shell(link, &nonce, Some(name)).await?;
+                            self.create_shell(link, &nonce, Some(name), None).await?;
                         } else {
                             self.notice = Some("Invalid workspace name");
                         }
@@ -841,6 +902,90 @@ impl Viewer {
 mod tests {
     use super::*;
     use herdr_protocol::hc::{generated::METHODS, wire::Frame};
+
+    #[tokio::test]
+    async fn first_connection_adopts_a_shell_started_during_home_lookup() {
+        let (stream, mut peer) = tokio::io::duplex(8192);
+        let mut link = Link {
+            stream,
+            session: Session::default(),
+        };
+        let server = async {
+            let hello = json!({"jsonrpc":"2.0","id":0,"result":{
+                "generation":1,"version":"0.1.22","framed":true,
+                "core":{"id":"a","name":"test"},"methods":METHODS,"features":[]
+            }});
+            let mut line = vec![0; Session::hello_request().len()];
+            peer.read_exact(&mut line).await.unwrap();
+            peer.write_all(format!("{hello}\n").as_bytes())
+                .await
+                .unwrap();
+            let shell = json!({"address":"t1","labels":{},"argv":["sh"],"cwd":"/tmp",
+                "state":"live","created_ms":1,"screen":"exact","cols":80,"rows":24});
+            let doc = json!({"version":0,"value":null});
+            let frame = |channel, payload| {
+                Frame {
+                    channel,
+                    kind: Kind::Data,
+                    payload,
+                }
+                .encode()
+                .unwrap()
+            };
+            for (step, (method, result)) in [
+                (
+                    "events.subscribe",
+                    json!({"channel":1,"seq":0,"terminals":[]}),
+                ),
+                ("doc.get", doc.clone()),
+                ("doc.get", doc),
+                ("terminal.attach", json!({"channel":2,"terminal":shell})),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let request = loop {
+                    let channel = peer.read_u32_le().await.unwrap();
+                    let _kind = peer.read_u8().await.unwrap();
+                    let mut payload = vec![0; peer.read_u32_le().await.unwrap() as usize];
+                    peer.read_exact(&mut payload).await.unwrap();
+                    if channel == 0 {
+                        break serde_json::from_slice::<serde_json::Value>(&payload).unwrap();
+                    }
+                };
+                assert_eq!(request["method"], method);
+                if step == 2 {
+                    let event = json!({"jsonrpc":"2.0","method":"event","params":{
+                        "seq":1,"type":"created","terminal":"t1","data":shell}});
+                    peer.write_all(&frame(1, format!("{event}\n").into_bytes()))
+                        .await
+                        .unwrap();
+                }
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                peer.write_all(&frame(0, reply.to_string().into_bytes()))
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = async {
+            let size = PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            };
+            let mut viewer = Viewer::new(&mut link, size, None, Some(Focus::default()))
+                .await
+                .unwrap();
+            assert!(viewer.can_start_first());
+            viewer
+                .start_first(&mut link, Some("/home/test".into()))
+                .await
+                .unwrap();
+            assert_eq!(viewer.focus.unwrap().terminal, "t1");
+        };
+        tokio::join!(client, server);
+    }
 
     #[tokio::test]
     async fn close_with_attach_reply_only_retires_that_channel() {
