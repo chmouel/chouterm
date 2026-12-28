@@ -106,11 +106,23 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { hosts = true }, enabled = loaded, modifier = Modifier.padding(start = 4.dp)) {
-                val mint = MaterialTheme.colorScheme.primary
-                Icon(painterResource(R.drawable.ic_hosts), contentDescription = "Hosts",
-                    modifier = Modifier.size(36.dp).background(mint.copy(alpha = .12f), RoundedCornerShape(11.dp))
-                        .padding(7.dp), tint = mint.copy(alpha = if (loaded) 1f else .4f))
+            Box {
+                var expanded by remember { mutableStateOf(false) }
+                val iconSize = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() }
+                IconButton(onClick = { expanded = true }, enabled = loaded, modifier = Modifier.size(48.dp)) {
+                    Icon(painterResource(R.drawable.ic_more), contentDescription = "Menu",
+                        modifier = Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    DropdownMenuItem(text = { Text("Hosts") }, onClick = {
+                        expanded = false
+                        hosts = true
+                    })
+                    DropdownMenuItem(text = { Text("Settings") }, onClick = {
+                        expanded = false
+                        settings = true
+                    })
+                }
             }
             if (current != null && core != null && core.tabs.isNotEmpty()) {
                 val session = current
@@ -393,6 +405,5 @@ private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: B
             }
             if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 6.dp), color = color)
         }
-        if (selected) Box(Modifier.align(Alignment.BottomStart).size(28.dp, 2.dp).background(color))
     }
 }
