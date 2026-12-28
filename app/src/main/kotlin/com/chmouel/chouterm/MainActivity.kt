@@ -12,9 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -278,12 +281,20 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
     val haptics = LocalHapticFeedback.current
     var menu by remember(tabs) { mutableStateOf<T?>(null) }
     var drag by remember(tabs) { mutableStateOf<TabDrag?>(null) }
-    LaunchedEffect(current?.let(id)) {
-        if (current != null) rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0))
+    val rightEdge by remember { derivedStateOf { rail.layoutInfo.viewportEndOffset } }
+    LaunchedEffect(current?.let(id), rightEdge) {
+        if (current == null || rightEdge <= 0) return@LaunchedEffect
+        val index = tabs.indexOf(current)
+        if (index < 0) return@LaunchedEffect
+        fun selectedItem() = rail.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+        val visible = selectedItem()
+        if (visible == null) rail.scrollToItem(index)
+        val item = visible ?: selectedItem() ?: return@LaunchedEffect
+        val distance = item.offset + (item.size - rightEdge) / 2f
+        if (visible == null) rail.scrollBy(distance) else rail.animateScrollBy(distance)
     }
     val held = drag
     val target = remember(tabs) { derivedStateOf { drag?.destination(rail.layoutInfo) } }.value
-    val rightEdge by remember { derivedStateOf { rail.layoutInfo.viewportEndOffset } }
     val scroll = if (held?.moved == true) {
         val edge = held.width / 4f
         when {
@@ -303,8 +314,6 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
             x >= it.offset && x < it.offset + it.size
         }
         LazyRow(Modifier.fillMaxWidth().pointerInput(tabs) {
-            detectTapGestures { point -> tabAt(point.x)?.let { onSelect(tabs[it.index]) } }
-        }.pointerInput(tabs) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { point ->
                     tabAt(point.x)?.let {
@@ -343,6 +352,12 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
                 Box(Modifier.graphicsLayer {
                     translationX = shift.toFloat()
                     alpha = if (index == held?.index) 0f else 1f
+                }.pointerInput(tab) {
+                    awaitEachGesture {
+                        awaitFirstDown()
+                        // The rail needs the release event to finish a hold or drag.
+                        if (waitForUpOrCancellation() != null && drag == null) onSelect(tab)
+                    }
                 }.semantics {
                     onClick { onSelect(tab); true }
                     onLongClick("Tab actions") { menu = tab; true }

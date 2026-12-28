@@ -189,6 +189,11 @@ with all five findings resolved.
 
 ## 5. Finish keyboard and navigation
 
+- [x] Center the selected tab within scroll limits. Tap anywhere on a tab
+  to focus it, then tap a focused split tab to choose a pane. Verified on
+  the API 36 debug emulator with eight Herdr tabs, including title, pane
+  and padding taps, long press and drag confirmation.
+
 - [ ] Add scrollable tab and pane rails with live titles and automatic
   scrolling to the selection. Test focus retention, new tabs inheriting
   the working directory without a naming prompt, moves between spaces,
