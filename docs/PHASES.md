@@ -57,6 +57,8 @@ independently of SSH.
 - [x] Verify rotation on the API 37 phone with the optimized APK.
 - [ ] Recheck phone scrollback with the keyboard hidden. On the API 36
   emulator, dragging after `stress` moved through history in both IME states.
+  The local demo seeds scrollback above the welcome screen. A downward
+  drag showed earlier lines on launch and after dismissing Gboard.
 - [ ] Check alternate screen, hardware input, cursor reports and grid and cell
   dimensions during IME resize on the phone.
 - [x] Replay heavy output and record frame responsiveness. On the API 36

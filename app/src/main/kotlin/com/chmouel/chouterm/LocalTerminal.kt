@@ -13,6 +13,8 @@ internal class LocalTerminal(private val worker: Handler, private val output: (B
 
     fun start() {
         val recording = buildString {
+            // Leave history above the welcome screen, even on a full-height phone.
+            repeat(120) { append("\u001b[90mScrollback  ${it + 1}\u001b[0m\r\n") }
             append("\u001b]2;Local terminal\u0007\u001b]7;file://localhost/tmp\u0007\u001b[?2004h")
             append("\u001b[2J\u001b[H\u001b[1mChouTerm\u001b[0m  \u001b[90mlocal terminal\u001b[0m\r\n")
             append("libghostty-vt ${TerminalNative.version()}\r\n\r\n")
