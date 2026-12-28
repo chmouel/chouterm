@@ -173,7 +173,7 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                         items(visibleShells, key = { it.id }) { shell ->
                             val status by shell.state.collectAsState()
                             JumpRow(shell.host.name, if (status is ShellState.Ended) "Disconnected" else shell.host.endpoint,
-                                terminal, shell === session, null, hostColors[shell.host.color]) { open(shell) }
+                                terminal, shell === session, null, hostColors[shell.host.color], { open(shell) })
                         }
                     }
                 }
@@ -284,6 +284,10 @@ private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean,
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val marks = remember(space) {
+                space.destinations.mapNotNull { agentMark(it.pane.agent) }.distinct().take(3)
+            }
+            marks.forEach { AgentIcon(it, Modifier.padding(start = 6.dp).size(18.dp)) }
             if (attention > 0) Text(attention.toString(), Modifier.background(colors.errorContainer, CircleShape)
                 .padding(horizontal = 8.dp, vertical = 3.dp).semantics { contentDescription = "$attention need attention" },
                 style = MaterialTheme.typography.labelMedium, color = colors.onErrorContainer)
@@ -305,18 +309,20 @@ private fun DestinationRow(item: Destination, active: Boolean, context: Boolean,
     val subtitle = listOfNotNull(item.workspace.takeIf { context }, item.tab.title.takeIf { context && it != title },
         pane.agent ?: pane.title.takeIf { it != title },
         pane.terminal.takeIf { item.tab.panes.count { it.title == pane.title } > 1 }).distinct().joinToString("  ·  ")
-    JumpRow(title, subtitle, if (pane.agent == null) terminal else robot, active, pane.status, null, open)
+    JumpRow(title, subtitle, if (pane.agent == null) terminal else robot, active, pane.status, null, open,
+        agentMark(pane.agent))
 }
 
 @Composable
 private fun JumpRow(title: String, subtitle: String, icon: String, active: Boolean, status: String?,
-    hostColor: Color?, open: () -> Unit) {
+    hostColor: Color?, open: () -> Unit, mark: AgentMark? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if (active) colors.secondaryContainer else colors.surfaceContainerLow)
         .semantics { selected = active }.clickable(onClick = open).heightIn(min = 56.dp)
         .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (hostColor != null) Box(Modifier.size(10.dp).background(hostColor, CircleShape))
+        else if (mark != null) AgentIcon(mark, Modifier.size(20.dp), describe = false)
         else KeyIcon(icon, null, 20.dp, colors.primary)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

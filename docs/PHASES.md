@@ -2,10 +2,10 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** Check TG folder labels and creation on the
-optimized ARM64 phone build. Next implement moving tabs between workspaces. Keep the
-agent status and other hardware checks open, including screen-off
-battery use.
+**Phase 5 and 6 navigation.** Check TG agent icons, labels and creation on
+the optimized ARM64 phone build. Next implement moving tabs between
+workspaces. Keep agent status and other hardware checks open, including
+screen-off battery use.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -339,6 +339,12 @@ overlapping activities and stale notification actions.
   `make check` passed (35 JVM and 25 Rust tests).
   Gemini 4 Neon approved the fix with no remaining findings. The final
   review parser flagged extra prose before the approval verdict.
+- [x] Identify Codex, Claude Code, OpenCode, Pi and Antigravity in the
+  tab rail, pane picker and TG. Workspace summaries show up to three
+  distinct agent types. Verified light and dark themes and switching
+  between Codex and Claude in a split tab on the API 36 debug emulator.
+  `make check` passed (36 JVM and 25 Rust tests).
+  Gemini 4 Neon approved. The compiled agent lookup uses Locale.ROOT.
 - [x] Persist searchable snippets with a title, command and optional Enter.
 - [x] Create a tab or named workspace from TG in a shared Herdr
   workspace. Start one shell in the source directory and focus it

@@ -21,6 +21,19 @@ class CoreLayoutTest {
     """.trimIndent()
     private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
 
+    @Test fun agentMarksFollowCoreIdentifiersAndIgnoreUnknownPrograms() {
+        assertEquals(AgentMark.Codex, agentMark(layout.nextAgent(1)?.let { focus ->
+            layout.spaces.first().destinations.first { it.focus == focus }.pane.agent
+        }))
+        assertEquals(AgentMark.Claude, agentMark(" Claude Code "))
+        assertEquals(AgentMark.Claude, agentMark("claude-code"))
+        assertEquals(AgentMark.Antigravity, agentMark("agy"))
+        assertEquals(AgentMark.OpenCode, agentMark("OpenCode"))
+        assertEquals(AgentMark.Pi, agentMark("pi"))
+        assertNull(agentMark("shell"))
+        assertNull(agentMark(null))
+    }
+
     @Test fun creationIgnoresPresentationChangesButRejectsStaleSources() {
         val renamed = layout.spaces.first().copy(title = "Updated")
         assertTrue(layout.sameActionSource(layout.copy(spaces = listOf(renamed))))

@@ -150,8 +150,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 }, { tab, to ->
                     if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
                 }, { tab, active ->
-                    val pane = tab.panes.find { it.id == focused?.pane && tab == selected }
-                    TabLabel(tab.title, session.host.color, active, tab.panes.size > 1, pane?.title)
+                    val target = if (tab == selected) focused else session.target(core, tab)
+                    val pane = tab.panes.find { it.id == target?.pane }
+                    TabLabel(tab.title, session.host.color, active, tab.panes.size > 1,
+                        pane?.title.takeIf { active }, agentMark(pane?.agent))
                 }) { tab, dismiss ->
                     Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
                     DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
@@ -262,6 +264,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             picking = false
                             if (!active) current.selectPane(core.target(split, pane), core)
                         }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            agentMark(pane.agent)?.let { AgentIcon(it, Modifier.padding(end = 8.dp).size(20.dp)) }
                             Text(pane.title, Modifier.weight(1f), color = if (active) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface)
                             if (active) Text("✓", color = MaterialTheme.colorScheme.primary)
@@ -447,7 +450,8 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
 }
 
 @Composable
-private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: Boolean = false, pane: String? = null) {
+private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: Boolean = false,
+    pane: String? = null, mark: AgentMark? = null) {
     val color = hostColors[colorIndex]
     val detail = pane?.takeIf { split && it != title && LocalDensity.current.fontScale <= 1.15f }
     val width = if (split) Modifier.width(144.dp) else Modifier.widthIn(64.dp, 180.dp)
@@ -457,6 +461,7 @@ private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: B
         .background(pill, RoundedCornerShape(50))
         .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (mark != null) AgentIcon(mark, Modifier.padding(end = 5.dp).size(16.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(title, color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)

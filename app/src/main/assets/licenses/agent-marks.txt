@@ -1,0 +1,8 @@
+Agent marks are used for identification. Product names and marks belong
+to their respective owners. Android vectors use theme-dependent colors.
+
+Codex — OpenAI, https://github.com/agentsmd/agents.md/blob/main/public/logos/codex.svg
+Claude Code — mascot from Whipit's agent-claude.svg
+OpenCode — https://opencode.ai/brand
+Pi — https://pi.dev/favicon.svg
+Antigravity — simplified monochrome drawing
