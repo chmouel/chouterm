@@ -1,7 +1,10 @@
 package com.chmouel.chouterm
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -182,21 +185,22 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         session.reorder(core, tab.id, core.tabs[to].id)
                     }
                 }, { tab, active ->
-                    val target = if (tab == selected) focused else session.target(core, tab)
-                    val pane = tab.panes.find { it.id == target?.pane }
+                    val pane = session.tabPane(core, tab)
                     TabLabel(tab.title, session.host.color, active, tab.panes.size > 1,
-                        pane?.title.takeIf { active }, agentMark(pane?.agent))
+                        pane.title.takeIf { active }, agentMark(pane.agent))
                 }) { tab, dismiss ->
                     Text(tab.title, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                     HorizontalDivider()
+                    val pane = session.tabPane(core, tab)
+                    CopyPathItem(pane.cwd, dismiss)
                     if (status == ShellState.Active && focused != null && core.shared) {
                         if (core.moveTargets.isNotEmpty()) DropdownMenuItem(
                             text = { Text("Move to workspace…") },
                             leadingIcon = { Glyph(R.drawable.ic_move_tab, null) },
                             onClick = {
                                 dismiss()
-                                moving = if (tab == selected) focused else session.target(core, tab)
+                                moving = core.target(tab, pane)
                             })
                         DropdownMenuItem(text = { Text("Close tab") },
                             leadingIcon = { Glyph(R.drawable.ic_close, null) },
@@ -214,10 +218,15 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             } else {
                 TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
                     { tab, active -> TabLabel(tab.host.name, tab.host.color, active) }) { tab, dismiss ->
-                    if (!tab.host.core) DropdownMenuItem(text = { Text("New shell") }, onClick = {
-                        dismiss()
-                        model.open(tab.host)
-                    })
+                    if (!tab.host.core) {
+                        var path by remember(tab) { mutableStateOf<String?>(null) }
+                        LaunchedEffect(tab) { tab.shellDirectory { path = it } }
+                        CopyPathItem(path, dismiss)
+                        DropdownMenuItem(text = { Text("New shell") }, onClick = {
+                            dismiss()
+                            model.open(tab.host)
+                        })
+                    }
                     DropdownMenuItem(text = {
                         Text(if (tab.host.core) "Disconnect from host" else "Close tab", color = MaterialTheme.colorScheme.error)
                     }, onClick = {
@@ -519,6 +528,19 @@ private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, accent: Color,
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
     )
+}
+
+@Composable
+private fun CopyPathItem(path: String?, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    DropdownMenuItem(text = { Text("Copy path") }, enabled = path != null,
+        leadingIcon = { Glyph(R.drawable.ic_copy, null) },
+        onClick = {
+            if (path == null) return@DropdownMenuItem
+            dismiss()
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", path))
+            Toast.makeText(context, "Path copied", Toast.LENGTH_SHORT).show()
+        })
 }
 
 @Composable

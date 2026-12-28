@@ -3,7 +3,7 @@ package com.chmouel.chouterm
 import org.json.JSONObject
 
 internal data class CorePane(val id: String, val terminal: String, val title: String, val created: Long,
-    val agent: String?, val status: String) {
+    val agent: String?, val status: String, val cwd: String?) {
     val attention get() = status == "blocked" || status == "done"
 }
 
@@ -50,6 +50,11 @@ internal data class CoreLayout(
         version == other.version && space == other.space && focus == other.focus && shared == other.shared
     fun target(tab: CoreTab, pane: CorePane) = CoreFocus(space, tab.id, pane.id, pane.terminal, pane.created)
 
+    fun tabPane(tab: CoreTab, last: CoreFocus?): CorePane {
+        val selected = focus?.takeIf { it.tab == tab.id } ?: last
+        return tab.panes.find { target(tab, it) == selected } ?: tab.panes.first()
+    }
+
     fun confirmedTab(requested: CoreTab): CoreTab? {
         if (!shared || focus == null) return null
         val tab = tabs.singleOrNull { it.id == requested.id } ?: return null
@@ -83,7 +88,7 @@ internal data class CoreLayout(
                     CoreTab(tab.getString("id"), tab.getString("title"), tab.items("panes").map { pane ->
                         CorePane(pane.getString("id"), pane.getString("terminal"), pane.getString("title"),
                             pane.getLong("created"), pane.optString("agent").takeUnless { pane.isNull("agent") },
-                            pane.getString("status"))
+                            pane.getString("status"), pane.optString("cwd").takeUnless { pane.isNull("cwd") }?.let(::directoryPath))
                     })
                 }
                 CoreSpace(space.getString("id"), space.getString("title").ifBlank { "Workspace" },

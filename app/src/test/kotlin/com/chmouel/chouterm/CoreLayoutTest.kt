@@ -14,13 +14,23 @@ class CoreLayoutTest {
         "layout":{"space":"a","version":4,"spaces":[
           {"id":"empty","title":"Empty","shared":true,"tabs":[]},
           {"id":"a","title":"Work","shared":true,"tabs":[{"id":"tests","title":"Tests","panes":[
-            {"id":"one","title":"pytest","terminal":"t1","created":3,"agent":null,"status":"unknown"},
-            {"id":"two","title":"Review","terminal":"t2","created":1,"agent":"codex","status":"working"}]}]},
+            {"id":"one","title":"pytest","terminal":"t1","created":3,"agent":null,"status":"unknown","cwd":"/code"},
+            {"id":"two","title":"Review","terminal":"t2","created":1,"agent":"codex","status":"working","cwd":"/my repo"}]}]},
           {"id":"b","title":"Personal","shared":false,"tabs":[{"id":"docs","title":"Notes","panes":[
-            {"id":"three","title":"Draft","terminal":"t3","created":8,"agent":"claude","status":"blocked"}]}]}
+            {"id":"three","title":"Draft","terminal":"t3","created":8,"agent":"claude","status":"blocked","cwd":null}]}]}
         ]}}
     """.trimIndent()
     private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+
+    @Test fun tabPathUsesFocusThenTheLastSurvivingPane() {
+        val tab = layout.tabs.single()
+        val remembered = layout.target(tab, tab.panes.last())
+        assertEquals("/code", layout.tabPane(tab, remembered).cwd)
+        val inactive = layout.copy(focus = layout.focus!!.copy(tab = "other"))
+        assertEquals("/my repo", inactive.tabPane(tab, remembered).cwd)
+        assertEquals("/code", inactive.tabPane(tab, remembered.copy(created = 7)).cwd)
+        assertNull(layout.spaces.last().tabs.single().panes.single().cwd)
+    }
 
     @Test fun moveTargetsIncludeEmptySharedSpacesButSkipCurrentAndVirtualSpaces() {
         assertEquals(listOf("empty"), layout.moveTargets.map { it.id })

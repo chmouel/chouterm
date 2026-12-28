@@ -12,6 +12,19 @@ import java.net.URISyntaxException
 
 private val webAddress = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
 
+private fun Char.isHiddenControl() = isISOControl() || category == CharCategory.FORMAT || this == '\u2028' || this == '\u2029'
+
+internal fun directoryPath(value: String): String? {
+    val path = if (value.startsWith("file://", ignoreCase = true)) {
+        try {
+            URI(value).path ?: return null
+        } catch (_: URISyntaxException) {
+            return null
+        }
+    } else value
+    return path.takeIf { it.startsWith('/') && it.none(Char::isHiddenControl) }
+}
+
 internal fun webLink(text: String): String? {
     if (text.length > 8192 || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return null
     val uri = try {
@@ -34,7 +47,7 @@ internal fun addressAt(line: String, offset: Int): String? {
 
 internal fun preview(text: String, limit: Int = 512) = buildString {
     for (c in text.take(limit)) {
-        if (c.isISOControl() || c.category == CharCategory.FORMAT || c == '\u2028' || c == '\u2029') {
+        if (c.isHiddenControl()) {
             append("\\u").append(c.code.toString(16).padStart(4, '0'))
         } else append(c)
     }

@@ -145,11 +145,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     val lastFocus = mutableMapOf<String, CoreFocus>()
     val lastPane = mutableMapOf<Pair<String, String>, CoreFocus>()
 
-    fun target(layout: CoreLayout, tab: CoreTab): CoreFocus {
-        val last = lastPane[layout.space to tab.id]
-        val pane = tab.panes.find { layout.target(tab, it) == last } ?: tab.panes.first()
-        return layout.target(tab, pane)
-    }
+    fun tabPane(layout: CoreLayout, tab: CoreTab) = layout.tabPane(tab, lastPane[layout.space to tab.id])
+
+    fun target(layout: CoreLayout, tab: CoreTab) = layout.target(tab, tabPane(layout, tab))
 
     fun coreAction(action: String, current: CoreLayout, name: String? = null): Boolean {
         if (!canInput || !current.sameActionSource(layout.value)) return false
@@ -302,6 +300,15 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             TerminalNative.endSelection()
             full = true
             invalidate()
+        }
+    }
+
+    // An inactive SSH tab still owns its terminal even when its view is detached.
+    fun shellDirectory(result: (String?) -> Unit) {
+        worker.post {
+            if (host.core || !active || grid == null) return@post
+            val path = TerminalNative.metadata(false)?.let(::directoryPath)
+            main.post { if (active) result(path) }
         }
     }
 

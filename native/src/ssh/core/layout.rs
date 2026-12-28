@@ -46,6 +46,7 @@ pub struct Pane {
     pub status: herdr_protocol::control::HerdrAgentStatus,
     pub id: String,
     pub title: String,
+    pub cwd: Option<String>,
     pub terminal: String,
     pub created: u64,
 }
@@ -177,6 +178,13 @@ impl Layout {
                         status: pane.agent_status,
                         id: node.node.clone(),
                         title: title(name),
+                        cwd: t
+                            .foreground
+                            .iter()
+                            .map(|f| &f.cwd)
+                            .chain([&t.cwd])
+                            .find(|path| path.starts_with('/') && path.len() <= 4096)
+                            .cloned(),
                         terminal: t.address.clone(),
                         created: t.created_ms,
                     });
@@ -540,7 +548,8 @@ mod tests {
     fn fixture() -> (Snapshot, Documents, Focus) {
         let terms:Vec<_>=(1..=4).map(|id|json!({
             "address":format!("t{id}"),"argv":["sh"],"cols":80,"rows":24,"created_ms":1,
-            "labels":{},"cwd":"/","screen":"normal","state":"live","title":format!("shell{id}")
+            "labels":{},"cwd":format!("/work/{id}"),"screen":"normal","state":"live","title":format!("shell{id}"),
+            "foreground": (id == 4).then(|| json!({"pid":42,"argv":["sh"],"name":"sh","cwd":"/work/my repo"}))
         })).collect();
         let snapshot =
             Snapshot::new(serde_json::from_value(json!({"seq":1,"terminals":terms})).unwrap())
@@ -560,6 +569,15 @@ mod tests {
         )
         .unwrap();
         (snapshot, docs, hint)
+    }
+
+    #[test]
+    fn split_panes_have_independent_directories_and_prefer_the_foreground() {
+        let (snapshot, docs, hint) = fixture();
+        let layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let panes = &layout.current().unwrap().tabs[1].panes;
+        assert_eq!(panes[0].cwd.as_deref(), Some("/work/3"));
+        assert_eq!(panes[1].cwd.as_deref(), Some("/work/my repo"));
     }
 
     #[test]

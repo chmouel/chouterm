@@ -5,6 +5,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalActionsTest {
+    @Test fun directoryPathsDecodeOnlyFileUrisAndRejectHiddenControls() {
+        assertEquals("/my repo/a+b", directoryPath("file://remote/my%20repo/a+b"))
+        assertEquals("/my%20repo", directoryPath("/my%20repo"))
+        for (invalid in listOf("", "relative", "https://example.org/tmp", "file:///tmp/%", "file:///tmp/%0A",
+            "/tmp/\u202e", "/tmp/\u2028", "/tmp/\u2029")) {
+            assertNull(directoryPath(invalid))
+        }
+    }
+
     @Test fun dialogPreviewsExposeHiddenControls() {
         assertEquals("a\\u202eb\\u000a", preview("a\u202eb\n"))
         assertEquals("one… (truncated)", preview("onetwo", 3))
