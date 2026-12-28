@@ -25,6 +25,19 @@ internal class TerminalImages(private val placements: IntArray, private val bitm
         }
     }
 
+    // The topmost image drawn at a point, in grid pixels.
+    fun at(x: Int, y: Int, cellWidth: Int, cellHeight: Int): Bitmap? {
+        val p = placements
+        for (i in p.size - FIELDS downTo 0 step FIELDS) {
+            val left = p[i + 4] * cellWidth + p[i + 6]
+            val top = p[i + 5] * cellHeight + p[i + 7]
+            if (x in left until left + p[i + 8] && y in top until top + p[i + 9]) {
+                bitmaps[generation(p, i)]?.let { return it }
+            }
+        }
+        return null
+    }
+
     companion object {
         // Matches PLACEMENT_LEN in native/src/terminal/images.rs.
         const val FIELDS = 14

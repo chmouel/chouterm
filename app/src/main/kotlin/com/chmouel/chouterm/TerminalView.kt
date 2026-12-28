@@ -672,7 +672,14 @@ internal class TerminalView(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (valid()) tap(e.x.toInt() - inset, e.y.toInt() - topInset, true)
+            if (!valid()) return
+            val x = e.x.toInt() - inset
+            val y = e.y.toInt() - topInset
+            val image = if (y in 0 until rows.size * cellHeight) images?.at(x, y, cellWidth, cellHeight) else null
+            if (image != null) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                showImageZoom(context, image)
+            } else tap(x, y, true)
         }
 
         fun finishSwipe(event: MotionEvent) {
