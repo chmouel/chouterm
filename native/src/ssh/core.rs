@@ -4,7 +4,7 @@ use herdr_protocol::hc::{
     documents::{APP_DOCUMENT, Document, Documents},
     endpoint,
     events::{Decoder, Snapshot},
-    generated::{DocGetParams, Request, Response},
+    generated::{DocGetParams, Request, Response, TerminalGetParams, TerminalKillParams},
     session::{Action, Session, StreamItem},
     terminal::Geometry,
     wire::Kind,
@@ -109,6 +109,11 @@ pub enum Selection {
         nonce: String,
         name: Option<String>,
     },
+    Close {
+        close: Vec<Focus>,
+        version: u64,
+        channel: u32,
+    },
     Transfer {
         source: Focus,
         destination: String,
@@ -116,6 +121,7 @@ pub enum Selection {
         channel: u32,
     },
     Move {
+        channel: u32,
         from: String,
         to: String,
         version: u64,
@@ -726,6 +732,73 @@ impl Viewer {
         Ok(dirty || detached)
     }
 
+    async fn close_tab<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        mut panes: Vec<Focus>,
+        version: u64,
+        channel: u32,
+    ) -> Result<()> {
+        self.fetch(link).await?;
+        self.refresh(link).await?;
+        self.notice = Some("Layout changed. Close cancelled.");
+        let Some(write) = self
+            .docs
+            .get(&document_key())
+            .filter(|_| channel != 0 && self.channel == channel)
+            .and_then(|doc| self.layout.close_tab(doc, version, &panes))
+        else {
+            self.reload_layout(link).await?;
+            return Ok(());
+        };
+        // Finish the active pane last so intermediate exits don't steal focus.
+        panes.sort_by_key(|p| Some(p) == self.focus.as_ref());
+        for (i, pane) in panes.iter().enumerate() {
+            let terminal = link
+                .call(Request::terminal_get(TerminalGetParams {
+                    terminal: pane.terminal.clone(),
+                    ..Default::default()
+                }))
+                .await?;
+            self.refresh(link).await?;
+            if self.layout.version != version
+                || !self.layout.contains(pane)
+                || !matches!(terminal, Some(Response::TerminalGet(t)) if t.address == pane.terminal
+                    && t.created_ms == pane.created && t.state == "live")
+                || !matches!(
+                    link.call(Request::terminal_kill(TerminalKillParams {
+                        terminal: pane.terminal.clone(),
+                        ..Default::default()
+                    }))
+                    .await?,
+                    Some(Response::TerminalKill(t)) if t.address == pane.terminal
+                        && t.created_ms == pane.created && t.state == "finished"
+                )
+            {
+                self.refresh(link).await?;
+                self.fetch(link).await?;
+                self.reload_layout(link).await?;
+                self.notice = Some(if i == 0 {
+                    "Could not close tab."
+                } else {
+                    "Only some panes closed."
+                });
+                return Ok(());
+            }
+        }
+        self.notice = None;
+        if !matches!(
+            link.call(Request::doc_set(write)).await?,
+            Some(Response::DocSet(_))
+        ) {
+            self.notice = Some("Shells closed. The desktop layout changed.");
+        }
+        self.refresh(link).await?;
+        self.fetch(link).await?;
+        self.reload_layout(link).await?;
+        Ok(())
+    }
+
     async fn run<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
@@ -839,6 +912,14 @@ impl Viewer {
                     }
                     dirty = true;
                 }
+                Some(Input::Select(Selection::Close {
+                    close,
+                    channel,
+                    version,
+                })) => {
+                    self.close_tab(link, close, version, channel).await?;
+                    dirty = true;
+                }
                 Some(Input::Select(Selection::Transfer {
                     source,
                     destination,
@@ -874,10 +955,16 @@ impl Viewer {
                     }
                     dirty = true;
                 }
-                Some(Input::Select(Selection::Move { from, to, version })) => {
+                Some(Input::Select(Selection::Move {
+                    from,
+                    to,
+                    version,
+                    channel,
+                })) => {
                     let params = self
                         .docs
                         .get(&document_key())
+                        .filter(|_| channel != 0 && channel == self.channel)
                         .and_then(|d| self.layout.reorder(d, version, &from, &to));
                     if let Some(params) = params {
                         if !matches!(
@@ -903,6 +990,123 @@ mod tests {
     use super::*;
     use herdr_protocol::hc::{generated::METHODS, wire::Frame};
 
+    async fn handshake(peer: &mut tokio::io::DuplexStream) {
+        let hello = json!({"jsonrpc":"2.0","id":0,"result":{
+            "generation":1,"version":"0.1.22","framed":true,
+            "core":{"id":"a","name":"test"},"methods":METHODS,"features":[]
+        }});
+        let mut line = vec![0; Session::hello_request().len()];
+        peer.read_exact(&mut line).await.unwrap();
+        peer.write_all(format!("{hello}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    async fn next_request(peer: &mut tokio::io::DuplexStream) -> serde_json::Value {
+        loop {
+            let channel = peer.read_u32_le().await.unwrap();
+            let _kind = peer.read_u8().await.unwrap();
+            let mut payload = vec![0; peer.read_u32_le().await.unwrap() as usize];
+            peer.read_exact(&mut payload).await.unwrap();
+            if channel == 0 {
+                return serde_json::from_slice::<serde_json::Value>(&payload).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn close_checks_channel_and_stops_before_killing_a_restarted_pane() {
+        let (stream, mut peer) = tokio::io::duplex(8192);
+        let mut link = Link {
+            stream,
+            session: Session::default(),
+        };
+        let server = async {
+            handshake(&mut peer).await;
+            let shell = |id, created, state| {
+                json!({"address":id,"labels":{},"argv":["sh"],"cwd":"/tmp",
+                "state":state,"created_ms":created,"screen":"exact","cols":80,"rows":24})
+            };
+            let a = shell("a", 1, "live");
+            let b = shell("b", 1, "live");
+            let doc = json!({"version":4,"value":{"spaces":[{"id":"work","tabs":[{"id":"split",
+                "root":{"children":[{"id":"one","content":{"terminal":"a"}},{"id":"two","content":{"terminal":"b"}}]}}]}]}});
+            for (method, terminal, result) in [
+                (
+                    "events.subscribe",
+                    None,
+                    json!({"channel":1,"seq":0,"terminals":[a,b]}),
+                ),
+                ("doc.get", None, doc.clone()),
+                (
+                    "terminal.attach",
+                    Some("a"),
+                    json!({"channel":2,"terminal":a}),
+                ),
+                ("doc.get", None, doc.clone()),
+                ("doc.get", None, doc.clone()),
+                ("terminal.get", Some("b"), b),
+                ("terminal.kill", Some("b"), shell("b", 1, "finished")),
+                ("terminal.get", Some("a"), shell("a", 2, "live")),
+                ("doc.get", None, doc),
+            ] {
+                let request = next_request(&mut peer).await;
+                assert_eq!(request["method"], method);
+                if let Some(expected) = terminal {
+                    assert_eq!(request["params"]["terminal"], expected);
+                }
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                peer.write_all(
+                    &Frame {
+                        channel: 0,
+                        kind: Kind::Data,
+                        payload: reply.to_string().into_bytes(),
+                    }
+                    .encode()
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+        };
+        let client = async {
+            let size = PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            };
+            let mut viewer = Viewer::new(&mut link, size, None, Some(Focus::default()))
+                .await
+                .unwrap();
+            let panes = ["one", "two"].map(|id| {
+                viewer
+                    .layout
+                    .resolve(
+                        &Focus {
+                            space: "work".into(),
+                            tab: "split".into(),
+                            pane: id.into(),
+                            ..Default::default()
+                        },
+                        false,
+                    )
+                    .unwrap()
+            });
+            viewer
+                .close_tab(&mut link, panes.to_vec(), 4, 99)
+                .await
+                .unwrap();
+            assert_eq!(viewer.notice, Some("Layout changed. Close cancelled."));
+            viewer
+                .close_tab(&mut link, panes.to_vec(), 4, 2)
+                .await
+                .unwrap();
+            assert_eq!(viewer.notice, Some("Only some panes closed."));
+        };
+        tokio::join!(client, server);
+    }
+
     #[tokio::test]
     async fn first_connection_adopts_a_shell_started_during_home_lookup() {
         let (stream, mut peer) = tokio::io::duplex(8192);
@@ -911,15 +1115,7 @@ mod tests {
             session: Session::default(),
         };
         let server = async {
-            let hello = json!({"jsonrpc":"2.0","id":0,"result":{
-                "generation":1,"version":"0.1.22","framed":true,
-                "core":{"id":"a","name":"test"},"methods":METHODS,"features":[]
-            }});
-            let mut line = vec![0; Session::hello_request().len()];
-            peer.read_exact(&mut line).await.unwrap();
-            peer.write_all(format!("{hello}\n").as_bytes())
-                .await
-                .unwrap();
+            handshake(&mut peer).await;
             let shell = json!({"address":"t1","labels":{},"argv":["sh"],"cwd":"/tmp",
                 "state":"live","created_ms":1,"screen":"exact","cols":80,"rows":24});
             let doc = json!({"version":0,"value":null});
@@ -944,15 +1140,7 @@ mod tests {
             .into_iter()
             .enumerate()
             {
-                let request = loop {
-                    let channel = peer.read_u32_le().await.unwrap();
-                    let _kind = peer.read_u8().await.unwrap();
-                    let mut payload = vec![0; peer.read_u32_le().await.unwrap() as usize];
-                    peer.read_exact(&mut payload).await.unwrap();
-                    if channel == 0 {
-                        break serde_json::from_slice::<serde_json::Value>(&payload).unwrap();
-                    }
-                };
+                let request = next_request(&mut peer).await;
                 assert_eq!(request["method"], method);
                 if step == 2 {
                     let event = json!({"jsonrpc":"2.0","method":"event","params":{

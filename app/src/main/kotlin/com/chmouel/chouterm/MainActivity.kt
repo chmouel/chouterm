@@ -4,6 +4,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -17,7 +20,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -45,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -149,7 +160,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     }
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
-    var pending by remember(current, core?.version, status) { mutableStateOf<Pair<CoreTab, CoreTab>?>(null) }
+    var closingTab by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreTab?>(null) }
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -161,27 +172,41 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             if (current != null && core != null && core.tabs.isNotEmpty()) {
                 val session = current
                 val selected = core.tabs.find { it.id == focused?.tab }
-                TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
+                TabRail(Modifier.weight(1f), core.tabs, selected, { "${session.id}/${core.space}/${it.id}" }, { tab ->
                     if (status != ShellState.Active) return@TabRail
                     if (tab == split) picking = true else {
                         if (tab != selected) session.selectPane(session.target(core, tab), core)
                     }
                 }, { tab, to ->
-                    if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
+                    if (status == ShellState.Active && core.shared && tab.id != core.tabs[to].id) {
+                        session.reorder(core, tab.id, core.tabs[to].id)
+                    }
                 }, { tab, active ->
                     val target = if (tab == selected) focused else session.target(core, tab)
                     val pane = tab.panes.find { it.id == target?.pane }
                     TabLabel(tab.title, session.host.color, active, tab.panes.size > 1,
                         pane?.title.takeIf { active }, agentMark(pane?.agent))
                 }) { tab, dismiss ->
-                    Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
-                    if (status == ShellState.Active && focused != null && core.moveTargets.isNotEmpty()) {
-                        DropdownMenuItem(text = { Text("Move to workspace…") }, onClick = {
-                            dismiss()
-                            moving = if (tab == selected) focused else session.target(core, tab)
-                        })
-                    }
-                    DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
+                    Text(tab.title, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    HorizontalDivider()
+                    if (status == ShellState.Active && focused != null && core.shared) {
+                        if (core.moveTargets.isNotEmpty()) DropdownMenuItem(
+                            text = { Text("Move to workspace…") },
+                            leadingIcon = { Glyph(R.drawable.ic_move_tab, null) },
+                            onClick = {
+                                dismiss()
+                                moving = if (tab == selected) focused else session.target(core, tab)
+                            })
+                        DropdownMenuItem(text = { Text("Close tab") },
+                            leadingIcon = { Glyph(R.drawable.ic_close, null) },
+                            colors = MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error,
+                                leadingIconColor = MaterialTheme.colorScheme.error),
+                            onClick = {
+                                dismiss()
+                                closingTab = tab
+                            })
+                    } else DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
                         dismiss()
                         model.close(session)
                     })
@@ -219,6 +244,13 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             expanded = false
                             pickFile()
                         })
+                    }
+                    if (current != null && core != null) {
+                        DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
+                            expanded = false
+                            model.close(current)
+                        })
+                        HorizontalDivider()
                     }
                     DropdownMenuItem(text = { Text("Hosts") }, onClick = {
                         expanded = false
@@ -315,16 +347,24 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     if (core != null) moving?.let { source ->
         val tab = core.tabs.find { t -> t.id == source.tab && t.panes.any { core.target(t, it) == source } }
         if (tab != null && core.moveTargets.isNotEmpty()) {
-            MoveTabDialog(tab, core.moveTargets, { moving = null }) { destination ->
+            MoveTabDialog(tab, core.moveTargets, hostColors[current.host.color], { moving = null }) { destination ->
                 moving = null
                 current.moveTab(core, source, destination)
             }
         }
     }
-    pending?.let { (from, to) ->
-        Confirm("Move ${from.title}?", "This also reorders tabs on the desktop.", "Move", { pending = null }) {
-            pending = null
-            if (core != null) current.reorder(core.version, from.id, to.id)
+    if (core != null && status == ShellState.Active) closingTab?.let { requested ->
+        val tab = core.confirmedTab(requested)
+        if (tab == null) {
+            LaunchedEffect(requested) { closingTab = null }
+            return@let
+        }
+        val count = tab.panes.size
+        val detail = if (count == 1) "This ends the shell on the desktop too."
+            else "This ends all $count panes in this tab on the desktop too."
+        Confirm("Close ${tab.title}?", detail, "Close tab", { closingTab = null }) {
+            closingTab = null
+            current.closeTab(core, tab)
         }
     }
     if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
@@ -407,7 +447,13 @@ private data class TabDrag(val index: Int, val left: Float, val width: Int, val 
 }
 
 @Composable
-private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, dismiss: () -> Unit, move: (String) -> Unit) {
+private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, accent: Color,
+    dismiss: () -> Unit, move: (String) -> Unit) {
+    val ids = targets.map { it.id }
+    val zones = remember(ids) { mutableMapOf<String, Rect>() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var drag by remember(ids) { mutableStateOf<Offset?>(null) }
+    var hovered by remember(ids) { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<String?>(null) }
     val destination = targets.find { it.id == selected }
     AlertDialog(
@@ -415,16 +461,47 @@ private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, dismiss: () ->
         title = { Text("Move to workspace") },
         text = {
             Column {
-                Text("Moving “${tab.title}” also moves it on the desktop.",
-                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text("Drag the tab onto a workspace or tap a destination. This also moves it on the desktop.")
                 Spacer(Modifier.height(12.dp))
-                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
+                Box(Modifier.fillMaxWidth().zIndex(1f).onGloballyPositioned { origin = it.positionInRoot() }
+                    .pointerInput(ids) {
+                        detectDragGestures(
+                            onDragStart = { drag = Offset.Zero },
+                            onDragCancel = { hovered = null; drag = null },
+                            onDragEnd = {
+                                hovered?.let { selected = it }
+                                hovered = null
+                                drag = null
+                            },
+                        ) { change, delta ->
+                            change.consume()
+                            drag = (drag ?: Offset.Zero) + delta
+                            hovered = zones.entries.firstOrNull { origin + change.position in it.value }?.key
+                        }
+                    }) {
+                    val shape = RoundedCornerShape(14.dp)
+                    Row(Modifier.offset { IntOffset(0, (drag?.y ?: 0f).roundToInt()) }
+                        .shadow(if (drag == null) 0.dp else 8.dp, shape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+                        .background(accent.copy(alpha = .14f), shape)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Glyph(R.drawable.ic_drag_tab, null, Modifier.size(20.dp))
+                        Text(tab.title, Modifier.padding(start = 8.dp).weight(1f), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
                     targets.forEach { space ->
-                        val checked = destination == space
-                        Row(Modifier.fillMaxWidth().selectable(checked, role = Role.RadioButton,
-                            onClick = { selected = space.id }).heightIn(min = 52.dp),
+                        val checked = (if (drag == null) selected else hovered) == space.id
+                        Row(Modifier.fillMaxWidth().onGloballyPositioned { zones[space.id] = it.boundsInRoot() }
+                            .background(if (checked) accent.copy(alpha = .14f) else Color.Transparent, RoundedCornerShape(12.dp))
+                            .selectable(checked, role = Role.RadioButton, onClick = { selected = space.id })
+                            .heightIn(min = 60.dp).padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = checked, onClick = null)
+                            RadioButton(selected = checked, onClick = null,
+                                colors = RadioButtonDefaults.colors(selectedColor = accent))
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(space.title, style = MaterialTheme.typography.titleSmall,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -438,7 +515,7 @@ private fun MoveTabDialog(tab: CoreTab, targets: List<CoreSpace>, dismiss: () ->
             }
         },
         confirmButton = {
-            Button(enabled = destination != null, onClick = { destination?.let { move(it.id) } }) { Text("Move") }
+            Button(enabled = destination != null && drag == null, onClick = { destination?.let { move(it.id) } }) { Text("Move") }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
     )
@@ -450,10 +527,13 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
     actions: @Composable (T, () -> Unit) -> Unit) {
     val onSelect by rememberUpdatedState(select)
     val onMove by rememberUpdatedState(move)
+    val latestTabs by rememberUpdatedState(tabs)
     val rail = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
-    var menu by remember(tabs) { mutableStateOf<T?>(null) }
-    var drag by remember(tabs) { mutableStateOf<TabDrag?>(null) }
+    // Terminal titles and agent status can change while a finger is down.
+    val ids = tabs.map(id)
+    var menu by remember(ids) { mutableStateOf<Any?>(null) }
+    var drag by remember(ids) { mutableStateOf<TabDrag?>(null) }
     val rightEdge by remember { derivedStateOf { rail.layoutInfo.viewportEndOffset } }
     LaunchedEffect(current?.let(id), rightEdge) {
         if (current == null || rightEdge <= 0) return@LaunchedEffect
@@ -467,7 +547,10 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
         if (visible == null) rail.scrollBy(distance) else rail.animateScrollBy(distance)
     }
     val held = drag
-    val target = remember(tabs) { derivedStateOf { drag?.destination(rail.layoutInfo) } }.value
+    val target = remember(ids) { derivedStateOf { drag?.destination(rail.layoutInfo) } }.value
+    LaunchedEffect(target) {
+        if (held?.moved == true) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
     val scroll = if (held?.moved == true) {
         val edge = held.width / 4f
         when {
@@ -486,7 +569,7 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
         fun tabAt(x: Float) = rail.layoutInfo.visibleItemsInfo.firstOrNull {
             x >= it.offset && x < it.offset + it.size
         }
-        LazyRow(Modifier.fillMaxWidth().pointerInput(tabs) {
+        LazyRow(Modifier.fillMaxWidth().pointerInput(ids) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { point ->
                     tabAt(point.x)?.let {
@@ -503,13 +586,13 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
                 onDragCancel = { drag = null },
                 onDragEnd = {
                     drag?.let {
-                        val tab = tabs[it.index]
+                        val tab = latestTabs[it.index]
                         if (it.moved) {
                             // Keep the viewport fixed when the first visible tab changes position.
                             val to = it.destination(rail.layoutInfo)
                             rail.requestScrollToItem(rail.firstVisibleItemIndex, rail.firstVisibleItemScrollOffset)
                             onMove(tab, to)
-                        } else menu = tab
+                        } else menu = ids[it.index]
                     }
                     drag = null
                 },
@@ -522,32 +605,36 @@ private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id
                     index < held.index && index >= target -> held.width
                     else -> 0
                 }
+                val offset = animateFloatAsState(shift.toFloat(), spring(stiffness = 650f), label = "Tab position")
                 Box(Modifier.graphicsLayer {
-                    translationX = shift.toFloat()
+                    translationX = if (held == null) 0f else offset.value
                     alpha = if (index == held?.index) 0f else 1f
-                }.pointerInput(tab) {
+                }.pointerInput(ids) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         // The parent may have already cleared its drag on this release.
                         val up = waitForUpOrCancellation() ?: return@awaitEachGesture
                         if (drag == null && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
-                            onSelect(tab)
+                            onSelect(latestTabs[index])
                         }
                     }
                 }.semantics {
                     onClick { onSelect(tab); true }
-                    onLongClick("Tab actions") { menu = tab; true }
+                    onLongClick("Tab actions") { menu = ids[index]; true }
                 }) {
                     label(tab, current == tab)
-                    DropdownMenu(expanded = menu == tab, onDismissRequest = { menu = null }) {
+                    DropdownMenu(expanded = menu == ids[index], onDismissRequest = { menu = null }) {
                         actions(tab) { menu = null }
                     }
                 }
             }
         }
         if (held != null) {
-            Box(Modifier.offset { IntOffset(held.x.roundToInt(), 0) }
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))) {
+            val shape = RoundedCornerShape(50)
+            val width = with(LocalDensity.current) { held.width.toDp() }
+            Box(Modifier.offset { IntOffset(held.x.roundToInt(), 0) }.width(width)
+                .shadow(6.dp, shape).background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
+                .border(1.dp, MaterialTheme.colorScheme.outline, shape), contentAlignment = Alignment.Center) {
                 label(tabs[held.index], true)
             }
         }

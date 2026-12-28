@@ -31,6 +31,15 @@ class CoreLayoutTest {
             .moveTargets.map { it.id })
     }
 
+    @Test fun closingTracksShellIdentityRatherThanPresentation() {
+        val tab = layout.tabs.single()
+        val pane = tab.panes.first()
+        assertEquals(tab, layout.confirmedTab(tab.copy(title = "Other title")))
+        assertNull(layout.confirmedTab(tab.copy(panes = tab.panes.drop(1))))
+        assertNull(layout.confirmedTab(tab.copy(panes = listOf(pane.copy(created = 99), tab.panes.last()))))
+        assertNull(layout.copy(focus = null).confirmedTab(tab))
+    }
+
     @Test fun agentMarksFollowCoreIdentifiersAndIgnoreUnknownPrograms() {
         assertEquals(AgentMark.Codex, agentMark(layout.nextAgent(1)?.let { focus ->
             layout.spaces.first().destinations.first { it.focus == focus }.pane.agent

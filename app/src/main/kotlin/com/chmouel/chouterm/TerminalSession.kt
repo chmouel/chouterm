@@ -184,9 +184,20 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
-    fun reorder(version: Long, from: String, to: String) {
-        if (!active || layout.value?.version != version) return
-        val command = org.json.JSONObject().put("version", version).put("from", from).put("to", to)
+    fun closeTab(current: CoreLayout, tab: CoreTab) {
+        if (!canInput || !current.sameActionSource(layout.value)) return
+        val panes = org.json.JSONArray(tab.panes.map { current.target(tab, it).json() })
+        val command = org.json.JSONObject().put("close", panes)
+            .put("version", current.version).put("channel", current.channel).toString()
+        worker.post {
+            if (!SshNative.select(id, command)) end()
+        }
+    }
+
+    fun reorder(current: CoreLayout, from: String, to: String) {
+        if (!canInput || !current.sameActionSource(layout.value)) return
+        val command = org.json.JSONObject().put("version", current.version).put("channel", current.channel)
+            .put("from", from).put("to", to)
         worker.post {
             if (!SshNative.select(id, command.toString())) end()
         }

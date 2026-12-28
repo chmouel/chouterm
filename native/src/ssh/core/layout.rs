@@ -393,6 +393,84 @@ impl Layout {
         doc.write(&document_key(), value).ok()
     }
 
+    pub fn close_tab(
+        &self,
+        doc: &Document,
+        version: u64,
+        confirmed: &[Focus],
+    ) -> Option<DocSetParams> {
+        use herdr_protocol::hc::edits::{Change, Edit};
+        use projection::{SpaceLocation, TabLocation};
+
+        let first = confirmed.first()?;
+        let tab = self.current()?.tabs.iter().find(|t| t.id == first.tab)?;
+        if !self.shared()
+            || version != self.version
+            || version != doc.version
+            || tab.panes.len() != confirmed.len()
+            || !tab.panes.iter().zip(confirmed).all(|(pane, f)| {
+                f.space == self.space
+                    && f.tab == tab.id
+                    && f.pane == pane.id
+                    && f.terminal == pane.terminal
+                    && f.created == pane.created
+            })
+        {
+            return None;
+        }
+        let edit = Edit {
+            key: document_key(),
+            change: Change::RemoveTab {
+                tab: TabLocation {
+                    space: SpaceLocation {
+                        key: document_key(),
+                        space: self.space.clone(),
+                        virtual_space: false,
+                    },
+                    tab: tab.id.clone(),
+                    virtual_tab: false,
+                },
+            },
+        };
+        // The phone projection omits non-terminal, remote and finished panes.
+        // Only remove a tab whose entire tree belongs to the confirmed shells.
+        let mut remaining: HashMap<_, _> = confirmed
+            .iter()
+            .map(|p| (p.terminal.as_str(), p.pane.as_str()))
+            .collect();
+        if remaining.len() != confirmed.len() {
+            return None;
+        }
+        for space in doc.value["spaces"].as_array()? {
+            for raw in space["tabs"].as_array()? {
+                let closing = space["id"] == first.space && raw["id"] == first.tab;
+                let mut stack = vec![&raw["root"]];
+                while let Some(node) = stack.pop() {
+                    let terminal = node.pointer("/content/terminal").and_then(Value::as_str);
+                    let children = node["children"].as_array();
+                    if closing {
+                        if children.is_none_or(Vec::is_empty) {
+                            if remaining.remove(terminal?)? != node["id"].as_str()? {
+                                return None;
+                            }
+                        } else if !node["content"].is_null() {
+                            return None;
+                        }
+                    } else if terminal.is_some_and(|t| confirmed.iter().any(|f| f.terminal == t)) {
+                        return None;
+                    }
+                    if let Some(children) = children {
+                        stack.extend(children);
+                    }
+                }
+            }
+        }
+        if !remaining.is_empty() {
+            return None;
+        }
+        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
+    }
+
     pub fn transfer(
         &self,
         doc: &Document,
@@ -696,6 +774,49 @@ mod tests {
         assert!(layout.transfer(doc, 5, &source, "missing").is_none());
         source.created += 1;
         assert!(layout.transfer(doc, 5, &source, "other").is_none());
+    }
+
+    #[test]
+    fn closing_a_split_tab_requires_every_confirmed_terminal() {
+        let (snapshot, docs, hint) = fixture();
+        let layout = Layout::read(&snapshot, &docs, "work", true).unwrap();
+        let doc = docs.get(&document_key()).unwrap();
+        let mut panes = ["c", "d"].map(|id| {
+            layout
+                .resolve(
+                    &Focus {
+                        pane: id.into(),
+                        ..hint.clone()
+                    },
+                    false,
+                )
+                .unwrap()
+        });
+        let write = layout.close_tab(doc, 5, &panes).unwrap();
+        assert_eq!(write.value["spaces"][0], doc.value["spaces"][0]);
+        assert_eq!(
+            write.value["spaces"][1]["tabs"],
+            json!([doc.value["spaces"][1]["tabs"][0]])
+        );
+        assert!(layout.close_tab(doc, 4, &panes).is_none());
+        assert!(layout.close_tab(doc, 5, &panes[..1]).is_none());
+        for content in [
+            json!({"terminal":"remote/t7"}),
+            json!({"terminal":"t3"}),
+            json!({"editor":"notes"}),
+        ] {
+            let mut hidden = doc.clone();
+            hidden.value["spaces"][1]["tabs"][1]["root"]["children"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"extra","content":content}));
+            assert!(layout.close_tab(&hidden, 5, &panes).is_none());
+        }
+        let mut shared = doc.clone();
+        shared.value["spaces"][0]["tabs"][0]["root"]["content"]["terminal"] = json!("t4");
+        assert!(layout.close_tab(&shared, 5, &panes).is_none());
+        panes[1].created += 1;
+        assert!(layout.close_tab(doc, 5, &panes).is_none());
     }
 
     #[test]

@@ -50,6 +50,14 @@ internal data class CoreLayout(
         version == other.version && space == other.space && focus == other.focus && shared == other.shared
     fun target(tab: CoreTab, pane: CorePane) = CoreFocus(space, tab.id, pane.id, pane.terminal, pane.created)
 
+    fun confirmedTab(requested: CoreTab): CoreTab? {
+        if (!shared || focus == null) return null
+        val tab = tabs.singleOrNull { it.id == requested.id } ?: return null
+        return tab.takeIf {
+            it.panes.map { pane -> target(tab, pane) } == requested.panes.map { pane -> target(requested, pane) }
+        }
+    }
+
     fun nextAgent(step: Int): CoreFocus? {
         val all = spaces.flatMap { it.destinations }
         val index = all.indexOfFirst { it.focus == focus }
