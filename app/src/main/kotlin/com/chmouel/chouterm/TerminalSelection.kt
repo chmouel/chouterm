@@ -8,10 +8,27 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+// Start with the last nonblank logical line above the prompt, or the last
+// visible line when scrolled away from the cursor. The handles stay editable.
+internal fun outputLine(cols: Int, wraps: BooleanArray, cursor: Int, occupied: (Int) -> Boolean): IntRange? {
+    fun firstRow(row: Int): Int {
+        var y = row
+        while (y > 0 && wraps[y - 1]) y--
+        return y
+    }
+    val total = cols * wraps.size
+    val before = if (cursor in wraps.indices) firstRow(cursor) * cols else total
+    val end = (before - 1 downTo 0).firstOrNull(occupied)
+        ?: (total - 1 downTo before).firstOrNull(occupied) ?: return null
+    val start = firstRow(end / cols) * cols
+    return (start..end).first(occupied)..end
+}
 
 // Inclusive cell indices in the frozen screen, including its scrollback.
 internal class TerminalSelection(
@@ -46,7 +63,7 @@ internal class TerminalSelection(
             if (!view.hasWindowFocus()) return@query finish()
             if (frame == null) {
                 finish()
-                actions.menu(view.lineAt(y), view.visibleText(), uri)
+                actions.menu(view.lineAt(y), uri)
                 return@query
             }
             display(frame)
@@ -55,10 +72,34 @@ internal class TerminalSelection(
             end = top + word.last
             line = view.lineAt(y)
             link = uri ?: addressAt(line, view.lineOffset(x, y))
-            ready = true
-            mode = view.startActionMode(this, ActionMode.TYPE_FLOATING)
-            if (mode == null) finish()
+            show()
         }
+    }
+
+    fun beginOutput() {
+        session.query({ selectionFrame(0) }) { frame ->
+            if (view.selection !== this) return@query
+            if (!view.hasWindowFocus()) return@query finish()
+            if (frame != null) {
+                display(frame)
+                val range = view.outputRange(if (frame[3] < 0) -1 else frame[4])
+                if (range != null) {
+                    start = top + range.first
+                    end = top + range.last
+                    line = view.lineAt(range.first / cols)
+                    show()
+                    return@query
+                }
+            }
+            finish()
+            Toast.makeText(view.context, "No output available to select", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun show() {
+        ready = true
+        mode = view.startActionMode(this, ActionMode.TYPE_FLOATING)
+        if (mode == null) finish()
     }
 
     private fun display(frame: IntArray) {
@@ -104,7 +145,7 @@ internal class TerminalSelection(
             }
             4 -> {
                 finish()
-                actions.menu(line, view.visibleText(), link)
+                actions.menu(line, link)
             }
             else -> return false
         }

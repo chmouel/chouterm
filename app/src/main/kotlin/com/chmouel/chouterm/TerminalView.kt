@@ -299,7 +299,7 @@ internal class TerminalView(
         when {
             id == "keyboard" -> toggleKeyboard()
             id == "paste" -> actions.paste()
-            id == "copy_output" -> actions.lastOutput(visibleText())
+            id == "copy_output" -> actions.lastOutput()
             id == "autocomplete" -> toggleSuggestions()
             id == "prefix" -> sendMacro(prefixBytes(prefix))
             key.send != null || id.startsWith("prefix+") -> sendMacro(prefixSequence(key.send ?: id, prefix))
@@ -341,6 +341,7 @@ internal class TerminalView(
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) actions.focused()
         if (hasWindowFocus && isFocused) {
             restartEditor()
             if (showKeyboardOnFocus) {
@@ -373,7 +374,7 @@ internal class TerminalView(
         if (event.isCtrlPressed && event.isShiftPressed) {
             when (code) {
                 KeyEvent.KEYCODE_V -> { actions.paste(); return true }
-                KeyEvent.KEYCODE_C -> { actions.lastOutput(visibleText()); return true }
+                KeyEvent.KEYCODE_C -> { actions.lastOutput(); return true }
             }
         }
         val key = when (code) {
@@ -418,15 +419,24 @@ internal class TerminalView(
         }
     }
 
-    fun visibleText() = buildString {
-        for (y in rows.indices) {
-            appendRow(y)
-            if (!wraps[y]) {
-                while (endsWith(' ')) deleteCharAt(lastIndex)
-                append('\n')
-            }
+    fun selectOutput() {
+        val size = grid ?: return
+        if (!canInspect() || rows.isEmpty()) return
+        touches.cancel()
+        retireEditor()
+        val next = TerminalSelection(this, session, actions, size, inset)
+        selection = next
+        next.beginOutput()
+    }
+
+    fun outputRange(cursor: Int): IntRange? {
+        val cols = requireNotNull(grid).cols
+        return outputLine(cols, wraps, cursor) { i ->
+            val cell = rows[i / cols]?.get(i % cols)
+            cell != null && cell.flags and 32 == 0 &&
+                (cell.flags and SPACER != 0 || cell.text.isNotBlank())
         }
-    }.trimEnd()
+    }
 
     fun snapColumn(x: Int, y: Int, start: Boolean): Int {
         val row = rows[y] ?: return x

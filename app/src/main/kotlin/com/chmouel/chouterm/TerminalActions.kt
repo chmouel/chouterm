@@ -6,8 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.core.net.toUri
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import java.net.URI
 import java.net.URISyntaxException
@@ -48,7 +46,17 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
     private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
     private var dialog: AlertDialog? = null
 
+    private var outputOnFocus = false
+
+    fun focused() {
+        if (outputOnFocus) {
+            outputOnFocus = false
+            lastOutput()
+        }
+    }
+
     fun dismiss() {
+        outputOnFocus = false
         dialog?.dismiss()
         dialog = null
     }
@@ -111,11 +119,14 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         show(builder)
     }
 
-    fun menu(line: String, screen: String, uri: String?) {
+    fun menu(line: String, uri: String?) {
         val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() })
         items["Show keyboard"] = { view.performClick() }
         if (line.isNotBlank()) items["Copy line"] = { copy(line) }
-        items["Copy last output"] = { lastOutput(screen) }
+        items["Copy last output"] = {
+            // The dialog owns focus until Android finishes dismissing it.
+            if (view.hasWindowFocus()) lastOutput() else outputOnFocus = true
+        }
         if (uri != null) items["Link actions"] = { link(uri) }
         val epoch = view.generation
         items[if (session.suggestions) "Disable suggestions" else "Enable suggestions"] = view::toggleSuggestions
@@ -127,25 +138,12 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         }
     }
 
-    fun lastOutput(screen: String) {
+    fun lastOutput() {
         val epoch = view.generation
         session.query({ lastOutput() }) { value ->
             if (epoch != view.generation || !view.isShown) return@query
-            if (value.isNullOrEmpty()) select(screen) else copy(value)
+            if (value.isNullOrEmpty()) view.selectOutput() else copy(value)
         }
-    }
-
-    private fun select(screen: String) {
-        val text = TextView(context).apply {
-            typeface = resources.getFont(R.font.jetbrains_mono_nerd_regular)
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad, pad, pad)
-            this.text = screen
-            setTextIsSelectable(true)
-        }
-        show(AlertDialog.Builder(context).setTitle("Select text")
-            .setView(ScrollView(context).apply { addView(text) })
-            .setPositiveButton("Copy all") { _, _ -> copy(screen) })
     }
 
     private companion object {

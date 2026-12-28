@@ -49,3 +49,17 @@ class HistorySearchTest {
         assertEquals(6998, matches.last())
     }
 }
+
+class OutputSelectionTest {
+    @Test fun startsAboveAWrappedPromptAndSkipsBlankRows() {
+        val screen = "  abc" + "def  " + "     " + "long " + "❯    "
+        val wraps = booleanArrayOf(true, false, false, true, false)
+        assertEquals(2..7, outputLine(5, wraps, 4) { screen[it] != ' ' })
+        assertEquals(15..20, outputLine(5, wraps, -1) { screen[it] != ' ' })
+    }
+
+    @Test fun singleLineAndEmptyScreens() {
+        assertEquals(1..3, outputLine(5, BooleanArray(1), 0) { it in 1..3 })
+        assertNull(outputLine(5, BooleanArray(1), 0) { false })
+    }
+}
