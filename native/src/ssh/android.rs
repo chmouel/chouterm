@@ -1,3 +1,4 @@
+use super::core::{Core, Input};
 use super::*;
 use jni::{
     JNIEnv,
@@ -17,9 +18,12 @@ use tokio::{
 
 struct Shell {
     connection: Arc<Connection>,
-    reader: AsyncMutex<ChannelReadHalf>,
-    writer: ChannelWriteHalf<Msg>,
+    backend: Backend,
     stop: Notify,
+}
+enum Backend {
+    Pty(AsyncMutex<ChannelReadHalf>, ChannelWriteHalf<Msg>),
+    Core(Core),
 }
 
 static IO: LazyLock<Runtime> = LazyLock::new(|| {
@@ -57,7 +61,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_reserve(
     reserve(id);
 }
 
-async fn open(id: i64, share: i64, host: Host, auth: Auth, size: PtySize) -> Result<(), Failure> {
+async fn open(
+    id: i64,
+    share: i64,
+    host: Host,
+    auth: Auth,
+    size: PtySize,
+    focus: Option<String>,
+) -> Result<(), Failure> {
     let stop = match SHELLS.lock().map_err(|_| Failure::Transport)?.get(&id) {
         Some(Slot::Opening(stop)) => stop.clone(),
         _ => return Err(Failure::Transport),
@@ -65,7 +76,7 @@ async fn open(id: i64, share: i64, host: Host, auth: Auth, size: PtySize) -> Res
     let result = tokio::select! {
         biased;
         _ = stop.notified() => return Err(Failure::Transport),
-        result = start(share, host, auth, size) => result,
+        result = start(share, host, auth, size, focus) => result,
     };
     let mut slots = SHELLS.lock().map_err(|_| Failure::Transport)?;
     if slots.remove(&id).is_none() {
@@ -79,18 +90,28 @@ async fn open(id: i64, share: i64, host: Host, auth: Auth, size: PtySize) -> Res
     Ok(())
 }
 
-async fn start(share: i64, host: Host, auth: Auth, size: PtySize) -> Result<Arc<Shell>, Failure> {
+async fn start(
+    share: i64,
+    host: Host,
+    auth: Auth,
+    size: PtySize,
+    focus: Option<String>,
+) -> Result<Arc<Shell>, Failure> {
     // The model only supplies a sibling from the same immutable host profile.
     let connection = if share == 0 {
         Arc::new(Connection::connect(&host, auth).await?)
     } else {
         lookup(share).ok_or(Failure::Transport)?.connection.clone()
     };
-    let (reader, writer) = connection.shell(size).await?.split();
+    let backend = if let Some(saved) = focus {
+        Backend::Core(Core::open(&connection, size, &saved).await?)
+    } else {
+        let (reader, writer) = connection.shell(size).await?.split();
+        Backend::Pty(AsyncMutex::new(reader), writer)
+    };
     let shell = Shell {
         connection,
-        reader: AsyncMutex::new(reader),
-        writer,
+        backend,
         stop: Notify::new(),
     };
     Ok(Arc::new(shell))
@@ -112,6 +133,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
     rows: jint,
     width: jint,
     height: jint,
+    focus: JString,
 ) -> jstring {
     let mut read = |s: &JString| env.get_string(s).map(String::from);
     let Ok(address) = read(&address) else {
@@ -128,6 +150,11 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
     };
     let Ok(private_key) = read(&key) else {
         return null_mut();
+    };
+    let resume = if focus.is_null() {
+        None
+    } else {
+        Some(read(&focus).unwrap_or_default())
     };
     let auth = if private_key.is_empty() {
         Auth::Password(password)
@@ -149,12 +176,13 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
         width: width as u32,
         height: height as u32,
     };
-    let message = match IO.block_on(open(id, share, host, auth, size)) {
+    let message = match IO.block_on(open(id, share, host, auth, size, resume)) {
         Ok(()) => return null_mut(),
         Err(Failure::FirstUse(key)) => format!("first {key}"),
         Err(Failure::Changed(key)) => format!("Host key changed. Connection blocked.\n{key}"),
         Err(Failure::Authentication) => "Authentication failed".into(),
         Err(Failure::InvalidKey) => "Invalid key or passphrase".into(),
+        Err(Failure::Core) => "Cannot open Herdr Core. Check hc on this host.".into(),
         Err(Failure::Shell) => "Server refused the terminal".into(),
         Err(Failure::Timeout) => "Connection timed out".into(),
         Err(Failure::Transport) => "Could not connect".into(),
@@ -172,7 +200,17 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_read(
         return null_mut();
     };
     let result = IO.block_on(async {
-        let mut reader = shell.reader.lock().await;
+        let reader = match &shell.backend {
+            Backend::Pty(reader, _) => reader,
+            Backend::Core(core) => {
+                let mut output = core.output.lock().await;
+                return tokio::select! {
+                    _=shell.stop.notified()=>None,
+                    bytes=output.recv()=>bytes,
+                };
+            }
+        };
+        let mut reader = reader.lock().await;
         loop {
             let msg = tokio::select! {
                 _=shell.stop.notified()=> return None,
@@ -180,7 +218,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_read(
             };
             match msg {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
-                    return Some(data);
+                    return Some(data.to_vec());
                 }
                 Some(ChannelMsg::Close | ChannelMsg::Eof) | None => return None,
                 _ => {}
@@ -192,7 +230,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_read(
         .map_or(null_mut(), |s| s.into_raw())
 }
 
-fn send(future: impl Future<Output = Result<(), russh::Error>>) -> jboolean {
+fn send<E>(future: impl Future<Output = Result<(), E>>) -> jboolean {
     matches!(IO.block_on(timeout_io(future)), Ok(Ok(()))) as jboolean
 }
 
@@ -206,11 +244,35 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_send(
     _: JObject,
     id: jlong,
     data: JByteArray,
+    channel: jlong,
 ) -> jboolean {
     let (Some(shell), Ok(bytes)) = (lookup(id), env.convert_byte_array(data)) else {
         return 0;
     };
-    send(shell.writer.data_bytes(bytes))
+    match &shell.backend {
+        Backend::Pty(_, writer) => send(writer.data_bytes(bytes)),
+        Backend::Core(core) => send(core.commands.send(Input::Data(channel as u32, bytes))),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_select(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    command: JString,
+) -> jboolean {
+    let Some(shell) = lookup(id) else { return 0 };
+    let Backend::Core(core) = &shell.backend else {
+        return 0;
+    };
+    let Ok(value) = env.get_string(&command).map(String::from) else {
+        return 0;
+    };
+    let Ok(selection) = serde_json::from_str(&value) else {
+        return 0;
+    };
+    send(core.commands.send(Input::Select(selection)))
 }
 
 #[unsafe(no_mangle)]
@@ -224,11 +286,17 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_resize(
     h: jint,
 ) -> jboolean {
     let Some(shell) = lookup(id) else { return 0 };
-    send(
-        shell
-            .writer
-            .window_change(cols as u32, rows as u32, w as u32, h as u32),
-    )
+    match &shell.backend {
+        Backend::Pty(_, writer) => {
+            send(writer.window_change(cols as u32, rows as u32, w as u32, h as u32))
+        }
+        Backend::Core(core) => send(core.commands.send(Input::Resize(PtySize {
+            cols: cols as u32,
+            rows: rows as u32,
+            width: w as u32,
+            height: h as u32,
+        }))),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -248,7 +316,9 @@ fn close(id: i64) {
 fn shutdown(shell: Arc<Shell>) {
     shell.stop.notify_one();
     IO.spawn(async move {
-        let _ = timeout_io(shell.writer.close()).await;
+        if let Backend::Pty(_, writer) = &shell.backend {
+            let _ = timeout_io(writer.close()).await;
+        }
     });
 }
 
@@ -271,7 +341,14 @@ mod tests {
             height: 480,
         };
         reserve(123);
-        let task = tokio::spawn(open(123, 0, host, Auth::Password(String::new()), size));
+        let task = tokio::spawn(open(
+            123,
+            0,
+            host,
+            Auth::Password(String::new()),
+            size,
+            None,
+        ));
         let _peer = timeout(Duration::from_secs(2), listener.accept())
             .await
             .unwrap()

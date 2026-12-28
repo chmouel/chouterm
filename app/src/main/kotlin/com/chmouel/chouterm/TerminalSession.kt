@@ -17,12 +17,15 @@ internal sealed interface ShellState {
     data object Connecting : ShellState
     data object Active : ShellState
     data class Trust(val fingerprint: String) : ShellState
-    data class Ended(val message: String) : ShellState
+    data class Ended(val message: String, val recover: Boolean = false) : ShellState
 }
 
-internal class TerminalSession(val host: Profile, private val share: Long = 0) : AutoCloseable {
+internal class TerminalSession(val host: Profile, private val share: Long = 0, private val resume: String = "") : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
+    val layout = MutableStateFlow<CoreLayout?>(null)
+    @Volatile private var switching = false
+    val canInput get() = active && (!host.core || (!switching && layout.value?.focus != null))
     val state = MutableStateFlow<ShellState>(ShellState.Connecting)
     @Volatile private var closed = false
     private var reader: Thread? = null
@@ -64,7 +67,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0) :
             if (closed) return SshNative.close(id)
             val error = SshNative.open(id, share, remote.address, remote.port, remote.user,
                 remote.fingerprint, password, key, size.cols, size.rows,
-                size.cols * size.cellWidth, size.rows * size.cellHeight)
+                size.cols * size.cellWidth, size.rows * size.cellHeight, if (host.core) resume.ifEmpty { "fresh:${host.focus}" } else null)
             if (error != null) {
                 state.value = if (error.startsWith("first ")) ShellState.Trust(error.substringAfter("first "))
                     else ShellState.Ended(error)
@@ -80,7 +83,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0) :
                         capacity.acquire()
                         val bytes = SshNative.read(id) ?: break
                         if (!worker.post {
-                            if (active) output(bytes)
+                            if (active) receive(bytes)
                             capacity.release()
                         }) break
                     }
@@ -99,14 +102,14 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0) :
 
     private fun end() {
         if (!active) return
-        state.value = ShellState.Ended("Shell disconnected")
+        state.value = ShellState.Ended(if (host.core) "Herdr disconnected" else "Shell disconnected", host.core && layout.value?.focus != null)
         SshNative.close(id)
         reader?.interrupt()
     }
 
     private fun send(bytes: ByteArray) {
         if (!active || bytes.isEmpty()) return
-        if (!SshNative.send(id, bytes)) end()
+        if (!SshNative.send(id, bytes, layout.value?.channel ?: 0L)) end()
     }
 
     fun attach(size: Grid, style: Appearance, draw: (TerminalFrame) -> Unit) {
@@ -134,11 +137,44 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0) :
         worker.post { if (screen === draw) screen = null }
     }
 
+    fun selectPane(target: CoreFocus) {
+        if (!active || switching) return
+        switching = true
+        worker.post {
+            if (!SshNative.select(id, target.encode())) end()
+        }
+    }
+
+    fun reorder(version: Long, from: String, to: String) {
+        if (!active || layout.value?.version != version) return
+        val command = org.json.JSONObject().put("version", version).put("from", from).put("to", to)
+        worker.post {
+            if (!SshNative.select(id, command.toString())) end()
+        }
+    }
+
+    private fun receive(bytes: ByteArray) {
+        if (!host.core) return output(bytes)
+        if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
+        val next = try { CoreLayout.decode(bytes) } catch (_: Exception) { return end() }
+        val changed = next.channel != layout.value?.channel
+        layout.value = next
+        if (changed) {
+            TerminalNative.close()
+            grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
+            appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
+            full = true
+            invalidate()
+            switching = false
+        } else if (next.notice != null || next.focus == null) switching = false
+    }
+
     fun key(key: Int, mods: Int, text: String = "", base: Int = 0) {
-        if (!active) return
+        if (!canInput) return
+        val channel = layout.value?.channel
         worker.post {
             if (grid == null) return@post
-            if (!active) return@post
+            if (!canInput || channel != layout.value?.channel) return@post
             TerminalNative.scroll(0)
             send(TerminalNative.key(key, mods, text.toByteArray(), base))
             invalidate()
@@ -146,31 +182,35 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0) :
     }
 
     fun edit(change: Edit) {
-        if (!active) return
+        if (!canInput) return
+        val channel = layout.value?.channel
         worker.post {
             if (grid == null) return@post
-            if (!active) return@post
+            if (!canInput || channel != layout.value?.channel) return@post
             TerminalNative.scroll(0)
+            val batch = java.io.ByteArrayOutputStream()
             fun repeatKey(count: Int, code: Int) {
                 if (count == 0) return
                 val bytes = TerminalNative.key(code, 0, byteArrayOf(), 0)
-                repeat(count) { send(bytes) }
+                repeat(count) { batch.write(bytes) }
             }
             fun move(distance: Int) = repeatKey(kotlin.math.abs(distance), if (distance < 0) 76 else 77)
             move(change.move)
             repeatKey(change.erase, 53)
             repeatKey(change.delete, 68)
-            if (change.insert.isNotEmpty()) send(TerminalNative.key(0, 0, change.insert.toByteArray(), 0))
+            if (change.insert.isNotEmpty()) batch.write(TerminalNative.key(0, 0, change.insert.toByteArray(), 0))
             move(change.restore)
+            send(batch.toByteArray())
             invalidate()
         }
     }
 
     fun paste(text: String) {
-        if (!active) return
+        if (!canInput) return
+        val channel = layout.value?.channel
         worker.post {
             if (grid == null) return@post
-            if (!active) return@post
+            if (!canInput || channel != layout.value?.channel) return@post
             TerminalNative.scroll(0)
             send(TerminalNative.paste(text.toByteArray()))
             invalidate()

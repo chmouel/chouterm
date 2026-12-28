@@ -75,13 +75,20 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
     }
     AlertDialog(onDismissRequest = dismiss, title = { Text("SSH hosts") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            val sessions by model.tabs.collectAsState()
+            val selected by model.selected.collectAsState()
+            if (selected?.host?.core == true) {
+                sessions.lastOrNull { !it.host.core }?.let { shell ->
+                    TextButton(onClick = { model.select(shell); dismiss() }) { Text("Back to SSH shells") }
+                }
+            }
             TextButton(onClick = { keys = true }) { Text("SSH keys") }
             if (library.hosts.isEmpty()) Text("Save a host to open your first SSH shell.")
             library.hosts.forEach { host ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(hostColors[host.color], CircleShape))
                     Column(Modifier.weight(1f).clickable { model.open(host); dismiss() }.padding(12.dp)) {
-                        Text(host.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (host.core) "${host.name} · Herdr" else host.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${host.user}@${host.endpoint}", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = { editing = host }) { Text("Edit") }
@@ -103,6 +110,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     var port by remember { mutableStateOf(host.port.toString()) }
     var user by remember { mutableStateOf(host.user) }
     var color by remember { mutableIntStateOf(host.color) }
+    var core by remember { mutableStateOf(host.core) }
     var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
     var keyId by remember { mutableStateOf(host.keyId) }
     var password by remember(useKey) { mutableStateOf("") }
@@ -132,6 +140,10 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                     Field("Port", port, Modifier.width(88.dp), KeyboardType.Number) { port = it.take(5) }
                 }
                 Field("Username", user) { user = it }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Herdr Core", Modifier.weight(1f))
+                    Switch(core, { core = it })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     hostColors.forEachIndexed { index, shade ->
                         Box(Modifier.size(42.dp).clickable { color = index }
@@ -163,6 +175,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 Button(enabled = valid && !saving, modifier = Modifier.fillMaxWidth(), onClick = {
                     save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
                         port = port.toInt(), user = user.trim(), color = color,
+                        core = core, focus = if (same && core) host.focus else "",
                         keyId = if (useKey) keyId else ""), password)
                 }) { Text("Save and connect") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

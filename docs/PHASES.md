@@ -2,14 +2,14 @@
 
 ## Current handoff
 
-**Phase 3 is complete.** Use Hosts to add an SSH profile or change terminal
-settings. Hold and drag an SSH tab to reorder it. Release without dragging
-to open another shell or close the tab. Closing the last tab opens the
-host picker. A cold start opens a fresh shell on the last trusted host
-if one is selected. Key-based connections prompt for biometrics.
+**Phase 4 is complete.** Enable Herdr Core in an SSH host to attach to
+the desktop’s focused workspace. Tap the active split tab to pick a pane.
+A long press offers disconnect. Dragging a tab asks before changing the
+shared order. Ordinary SSH hosts still open independent shells.
 
-**Phase 4 is in progress.** Implement the Core attachment and verify it
-against an isolated server. Keep the physical keyboard and alternate-screen checks open.
+**Next is Phase 5.** Start with keyboard navigation and focus retention.
+Keep workspace switching deferred. Physical keyboard and alternate-screen
+checks remain open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -158,15 +158,34 @@ Block input if the chosen terminal disappears until another is selected.
   pending composition and reject stale input across switches. Confirm
   shared reordering against the original revision. Disconnect detaches
   the mobile viewer without stopping programs or changing desktop focus.
-- [ ] Reuse Whipit's standalone `crates/herdr-protocol` with its licences
+- [x] Reuse Whipit's standalone `crates/herdr-protocol` with its licences
   and notices. Discover the remote hc socket. Test direct Unix socket
   forwarding and the `hc connect` exec fallback.
-- [ ] Discover spaces, tabs and panes. Bound output and send keystrokes as
+- [x] Discover spaces, tabs and panes. Bound output and send keystrokes as
   attachment DATA. Test shared layout edits alongside desktop changes,
   including unknown document fields and independent mobile focus.
-- [ ] Test missing terminals, network loss and suspend/resume, including a
+- [x] Test missing terminals, network loss and suspend/resume, including a
   reconnect completed during suspension. Verify focused-first recovery and
   no duplicate input or mutations. Exercise Claude Code and Codex remotely.
+
+Verified with the API 36 debug emulator, an isolated SSH peer and hc
+0.1.22. Both transports worked. The second workspace opened at its
+desktop selection. Switching panes retained keyboard focus and routed
+input independently. Dragging preserved unknown document fields. Remote
+renames updated live and removing the active pane blocked input. Cold
+start, network loss and resume restored the mobile selection. A delayed
+reconnect completed in the background without another attachment on
+resume or repeated input or layout changes.
+
+Codex rendered its welcome screen. Claude Code launched and exited when
+its service was unreachable offline. Authenticated agent sessions and
+a personal desktop connection on the phone remain unverified.
+
+`make check` passed (15 Rust and 21 JVM tests, lint, debug and optimized
+builds). All 86 vendored protocol tests passed. Rust formatting and Clippy
+passed. `make run` installed and launched the optimized ARM64 phone build.
+Implementation review by `google/gemini-4-neon` approved in two rounds
+with all five findings resolved.
 
 ## 5. Finish keyboard and navigation
 

@@ -69,9 +69,22 @@ class HostsTest {
         store.save(Library())
     }
 
+    @Test fun paneSelectionUsesStableIdsEvenWithDuplicateTitles() {
+        val packet = """{"channel":17,"focus":{"space":"w","tab":"a","pane":"y","terminal":"t2","created":2},
+            "layout":{"space":"w","shared":true,"version":9,"tabs":[
+              {"id":"a","title":"tests","panes":[
+                {"id":"x","title":"sh","terminal":"t1","created":1},{"id":"y","title":"sh","terminal":"t2","created":2}
+              ]}]}}"""
+        val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+        val tab = layout.tabs.single()
+        assertEquals(layout.focus, layout.target(tab, tab.panes.last()))
+        assertNotEquals(layout.focus, layout.target(tab, tab.panes.first()))
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
-        val second = host.copy(id = "second", user = "other", encrypted = "other fixture")
+        val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
+            focus = CoreFocus("work", "build", "logs", "t3", 3).encode())
         val saved = Library(listOf(host, second), host.id, Appearance(true, 18, true, 2, 50000))
         Hosts(app).save(saved)
         assertEquals(saved, Hosts(app).load())

@@ -1,4 +1,5 @@
 mod android;
+mod core;
 #[cfg(test)]
 mod tests;
 use russh::{
@@ -33,6 +34,7 @@ pub enum Failure {
     InvalidKey,
     Transport,
     Shell,
+    Core,
     Timeout,
 }
 

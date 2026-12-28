@@ -27,6 +27,8 @@ internal data class Profile(
     val fingerprint: String = "",
     val id: String = UUID.randomUUID().toString(),
     val keyId: String = "",
+    val core: Boolean = false,
+    val focus: String = "",
 ) {
     val endpoint get() = "$address:$port"
     val identity get() = JSONArray(listOf(id, address, port, user)).toString().toByteArray()
@@ -66,7 +68,7 @@ internal class Hosts(private val context: Context) {
             val row = rows.getJSONObject(it)
             Profile(row.getString("name"), row.getString("address"), row.getInt("port"),
                 row.getString("user"), row.getInt("color").coerceIn(hostColors.indices), row.getString("encrypted"),
-                row.getString("pin"), row.getString("id"), row.optString("keyId"))
+                row.getString("pin"), row.getString("id"), row.optString("keyId"), row.optBoolean("core"), row.optString("focus"))
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
         return Library(hosts, data.getString("last"), Appearance(
@@ -83,7 +85,8 @@ internal class Hosts(private val context: Context) {
         for (host in library.hosts) {
             rows.put(JSONObject().put("id", host.id).put("name", host.name).put("address", host.address)
                 .put("port", host.port).put("user", host.user).put("color", host.color)
-                .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId))
+                .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId)
+                .put("core", host.core).put("focus", host.focus))
         }
         val keys = JSONArray()
         for (key in library.keys) {

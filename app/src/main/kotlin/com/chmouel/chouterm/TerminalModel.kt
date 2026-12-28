@@ -27,7 +27,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             }
             library.value = saved
             loaded.value = true
-            saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it) }
+            saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it, it.focus) }
             for (value in saves) {
                 try {
                     store.save(value)
@@ -91,9 +91,33 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         if (library.value.last != id) update(library.value.copy(last = id))
     }
 
-    fun open(host: Profile) {
+    fun rememberFocus(session: TerminalSession, focus: CoreFocus) {
+        if (session !in tabs.value) return
+        val current = library.value
+        val saved = focus.encode()
+        if (current.hosts.any { it.id == session.host.id && it.focus == saved }) return
+        update(current.copy(hosts = current.hosts.map {
+            if (it.id == session.host.id) it.copy(focus = saved) else it
+        }))
+    }
+
+    fun reconnect(session: TerminalSession) {
+        if (selected.value !== session) return
+        val host = library.value.hosts.find { it.id == session.host.id } ?: return
+        close(session)
+        open(host, session.layout.value?.focus?.encode() ?: host.focus)
+    }
+
+    fun open(host: Profile, resume: String = "") {
+        if (host.core) {
+            tabs.value.firstOrNull { it.host.id == host.id }?.let {
+                select(it)
+                return
+            }
+            tabs.value.filter { it.host.core }.forEach(::close)
+        }
         val sibling = tabs.value.firstOrNull { it.host == host && it.state.value == ShellState.Active }
-        val session = TerminalSession(host, sibling?.id ?: 0)
+        val session = TerminalSession(host, sibling?.id ?: 0, resume)
         tabs.value += session
         select(session)
     }

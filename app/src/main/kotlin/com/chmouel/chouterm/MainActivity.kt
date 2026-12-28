@@ -2,6 +2,11 @@ package com.chmouel.chouterm
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,6 +46,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<TerminalModel>()
+    private var resumed by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,20 +64,39 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xff70debd),
                 surface = Color(0xff151a21), background = Color(0xff101318))) {
-                Workspace(model)
+                Workspace(model, resumed)
             }
         }
     }
 }
 
 @Composable
-private fun Workspace(model: TerminalModel) {
+private fun Workspace(model: TerminalModel, resumed: Boolean) {
     val library by model.library.collectAsState()
     val loaded by model.loaded.collectAsState()
     val tabs by model.tabs.collectAsState()
     val current = model.selected.collectAsState().value
     val status = current?.let { key(it.id) { it.state.collectAsState().value } }
+    LaunchedEffect(current, status, resumed) {
+        if (resumed && status is ShellState.Ended && status.recover) {
+            kotlinx.coroutines.delay(1500)
+            model.reconnect(current)
+        }
+    }
+    val core = current?.let { key(it.id) { it.layout.collectAsState().value } }
     val error by model.error.collectAsState()
+    var picking by remember(current, core?.channel) { mutableStateOf(false) }
+    val previous = remember(current) { mutableMapOf<String, String>() }
+    val focused = core?.focus
+    LaunchedEffect(current, focused) {
+        if (current != null && focused != null) {
+            previous[focused.tab] = focused.pane
+            model.rememberFocus(current, focused)
+        }
+    }
+    val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
+    val showing = picking && split != null && status == ShellState.Active
+    var pending by remember(current, core?.version, status) { mutableStateOf<Pair<CoreTab, CoreTab>?>(null) }
     var hosts by remember(current == null) { mutableStateOf(current == null) }
     var settings by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
@@ -74,7 +109,42 @@ private fun Workspace(model: TerminalModel) {
                     modifier = Modifier.size(36.dp).background(mint.copy(alpha = .12f), RoundedCornerShape(11.dp))
                         .padding(7.dp), tint = mint.copy(alpha = if (loaded) 1f else .4f))
             }
-            TabRail(Modifier.weight(1f), model, tabs, current) { closing = it }
+            if (current != null && core != null && core.tabs.isNotEmpty()) {
+                val session = current
+                val selected = core.tabs.find { it.id == focused?.tab }
+                TabRail(Modifier.weight(1f), core.tabs, selected, { it.id }, { tab ->
+                    if (status != ShellState.Active) return@TabRail
+                    if (tab == split) picking = true else {
+                        val pane = tab.panes.find { it.id == previous[tab.id] } ?: tab.panes.first()
+                        if (tab != selected) session.selectPane(core.target(tab, pane))
+                    }
+                }, { tab, to ->
+                    if (status == ShellState.Active && core.shared && tab != core.tabs[to]) pending = tab to core.tabs[to]
+                }, { tab, active ->
+                    val pane = tab.panes.find { it.id == focused?.pane && tab == selected }
+                    TabLabel(tab.title, session.host.color, active, tab.panes.size > 1, pane?.title)
+                }) { tab, dismiss ->
+                    Text(tab.title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
+                    DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
+                        dismiss()
+                        model.close(session)
+                    })
+                }
+            } else {
+                TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
+                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active) }) { tab, dismiss ->
+                    if (!tab.host.core) DropdownMenuItem(text = { Text("New shell") }, onClick = {
+                        dismiss()
+                        model.open(tab.host)
+                    })
+                    DropdownMenuItem(text = {
+                        Text(if (tab.host.core) "Disconnect from host" else "Close tab", color = MaterialTheme.colorScheme.error)
+                    }, onClick = {
+                        dismiss()
+                        if (tab.host.core) model.close(tab) else closing = tab
+                    })
+                }
+            }
         }
         if (current == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -87,18 +157,53 @@ private fun Workspace(model: TerminalModel) {
                 is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = {
-                        val host = current.host
-                        model.close(current)
-                        model.open(host)
-                    }) { Text("New shell") }
+                        model.reconnect(current)
+                    }) { Text(if (current.host.core) "Reconnect" else "New shell") }
                 }
                 else -> Unit
+            }
+            if (core != null && status == ShellState.Active) {
+                core.notice?.let { Text(it, Modifier.padding(10.dp), color = MaterialTheme.colorScheme.error) }
+                if (focused == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (core.tabs.isEmpty()) "No live terminals" else "Select a tab to continue",
+                        Modifier.weight(1f).padding(10.dp))
+                    TextButton(onClick = { model.close(current); hosts = true }) { Text("Hosts") }
+                }
             }
             key(current.id, library.appearance) {
                 val session = current
                 AndroidView(factory = { TerminalView(it, session, library.appearance) },
+                    update = { it.bind(core?.channel ?: 0L, showing) },
                     modifier = Modifier.fillMaxSize().clipToBounds())
             }
+        }
+    }
+    if (showing) {
+        BackHandler { picking = false }
+        Box(Modifier.fillMaxSize().clickable { picking = false }.safeDrawingPadding().imePadding()
+            .padding(start = 16.dp, end = 16.dp, top = 48.dp)) {
+            Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp, shadowElevation = 10.dp,
+                modifier = Modifier.widthIn(max = 350.dp).fillMaxWidth()) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                    split.panes.forEach { pane ->
+                        val active = pane.id == focused?.pane
+                        Row(Modifier.fillMaxWidth().clickable {
+                            picking = false
+                            if (!active) current.selectPane(core.target(split, pane))
+                        }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(pane.title, Modifier.weight(1f), color = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface)
+                            if (active) Text("✓", color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pending?.let { (from, to) ->
+        Confirm("Move ${from.title}?", "This also reorders tabs on the desktop.", "Move", { pending = null }) {
+            pending = null
+            if (core != null) current.reorder(core.version, from.id, to.id)
         }
     }
     if (hosts && loaded) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
@@ -164,13 +269,16 @@ private data class TabDrag(val index: Int, val left: Float, val width: Int, val 
 }
 
 @Composable
-private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<TerminalSession>,
-    current: TerminalSession?, close: (TerminalSession) -> Unit) {
+private fun <T : Any> TabRail(modifier: Modifier, tabs: List<T>, current: T?, id: (T) -> Any,
+    select: (T) -> Unit, move: (T, Int) -> Unit, label: @Composable (T, Boolean) -> Unit,
+    actions: @Composable (T, () -> Unit) -> Unit) {
+    val onSelect by rememberUpdatedState(select)
+    val onMove by rememberUpdatedState(move)
     val rail = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
-    var menu by remember { mutableStateOf<TerminalSession?>(null) }
+    var menu by remember(tabs) { mutableStateOf<T?>(null) }
     var drag by remember(tabs) { mutableStateOf<TabDrag?>(null) }
-    LaunchedEffect(current) {
+    LaunchedEffect(current?.let(id)) {
         if (current != null) rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0))
     }
     val held = drag
@@ -195,7 +303,7 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
             x >= it.offset && x < it.offset + it.size
         }
         LazyRow(Modifier.fillMaxWidth().pointerInput(tabs) {
-            detectTapGestures { point -> tabAt(point.x)?.let { model.select(tabs[it.index]) } }
+            detectTapGestures { point -> tabAt(point.x)?.let { onSelect(tabs[it.index]) } }
         }.pointerInput(tabs) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { point ->
@@ -218,14 +326,14 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
                             // Keep the viewport fixed when the first visible tab changes position.
                             val to = it.destination(rail.layoutInfo)
                             rail.requestScrollToItem(rail.firstVisibleItemIndex, rail.firstVisibleItemScrollOffset)
-                            model.move(tab, to)
+                            onMove(tab, to)
                         } else menu = tab
                     }
                     drag = null
                 },
             )
         }, state = rail, userScrollEnabled = held == null) {
-            itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
+            itemsIndexed(tabs, key = { _, tab -> id(tab) }) { index, tab ->
                 val shift = when {
                     held == null || target == null -> 0
                     index > held.index && index <= target -> -held.width
@@ -236,17 +344,12 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
                     translationX = shift.toFloat()
                     alpha = if (index == held?.index) 0f else 1f
                 }.semantics {
-                    onClick { model.select(tab); true }
+                    onClick { onSelect(tab); true }
                     onLongClick("Tab actions") { menu = tab; true }
                 }) {
-                    TabLabel(tab, current == tab)
+                    label(tab, current == tab)
                     DropdownMenu(expanded = menu == tab, onDismissRequest = { menu = null }) {
-                        DropdownMenuItem(text = { Text("New shell") }, onClick = {
-                            menu = null
-                            model.open(tab.host)
-                        })
-                        DropdownMenuItem(text = { Text("Close tab", color = MaterialTheme.colorScheme.error) },
-                            onClick = { menu = null; close(tab) })
+                        actions(tab) { menu = null }
                     }
                 }
             }
@@ -254,19 +357,27 @@ private fun TabRail(modifier: Modifier, model: TerminalModel, tabs: List<Termina
         if (held != null) {
             Box(Modifier.offset { IntOffset(held.x.roundToInt(), 0) }
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))) {
-                TabLabel(tabs[held.index], true)
+                label(tabs[held.index], true)
             }
         }
     }
 }
 
 @Composable
-private fun TabLabel(tab: TerminalSession, selected: Boolean) {
-    val color = hostColors[tab.host.color]
-    Column(Modifier.height(48.dp).widthIn(64.dp, 150.dp), verticalArrangement = Arrangement.Center) {
-        Text(tab.host.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
-            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-        if (selected) Box(Modifier.padding(start = 10.dp).size(28.dp, 2.dp).background(color))
+private fun TabLabel(title: String, colorIndex: Int, selected: Boolean, split: Boolean = false, pane: String? = null) {
+    val color = hostColors[colorIndex]
+    val detail = pane?.takeIf { split && it != title && LocalDensity.current.fontScale <= 1.15f }
+    val width = if (split) Modifier.width(124.dp) else Modifier.widthIn(64.dp, 160.dp)
+    Box(Modifier.height(48.dp).then(width).padding(horizontal = 10.dp)) {
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(title, color = if (selected) color else color.copy(alpha = .65f), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            if (split) Text(if (selected) "⌄" else "◫", Modifier.padding(start = 6.dp), color = color)
+        }
+        if (selected) Box(Modifier.align(Alignment.BottomStart).size(28.dp, 2.dp).background(color))
     }
 }

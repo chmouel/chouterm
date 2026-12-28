@@ -5,9 +5,10 @@ internal object SshNative {
 
     external fun reserve(id: Long)
     external fun open(id: Long, share: Long, address: String, port: Int, user: String,
-        fingerprint: String, password: String, key: String, cols: Int, rows: Int, w: Int, h: Int): String?
+        fingerprint: String, password: String, key: String, cols: Int, rows: Int, w: Int, h: Int, coreFocus: String?): String?
     external fun read(id: Long): ByteArray?
-    external fun send(id: Long, data: ByteArray): Boolean
+    external fun send(id: Long, data: ByteArray, channel: Long): Boolean
+    external fun select(id: Long, command: String): Boolean
     external fun resize(id: Long, cols: Int, rows: Int, w: Int, h: Int): Boolean
     external fun close(id: Long)
 }

@@ -1,0 +1,499 @@
+mod layout;
+use super::{Channel, ChannelMsg, Connection, Duration, Failure, Msg, PtySize, timeout};
+use herdr_protocol::hc::{
+    documents::{APP_DOCUMENT, Document, Documents},
+    endpoint,
+    events::{Decoder, Snapshot},
+    generated::{DocGetParams, Request, Response},
+    session::{Action, Session, StreamItem},
+    terminal::Geometry,
+    wire::Kind,
+};
+use layout::{Focus, Layout, document_key};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{Mutex, mpsc},
+    task::JoinHandle,
+};
+
+const DEADLINE: Duration = Duration::from_secs(12);
+type Result<T> = std::result::Result<T, Failure>;
+impl From<herdr_protocol::hc::Error> for Failure {
+    fn from(_: herdr_protocol::hc::Error) -> Self {
+        Self::Core
+    }
+}
+
+fn geometry(size: PtySize) -> Result<Geometry> {
+    Ok(Geometry::new(
+        size.cols,
+        size.rows,
+        [
+            size.width.checked_div(size.cols).unwrap_or(0),
+            size.height.checked_div(size.rows).unwrap_or(0),
+        ],
+    )?)
+}
+
+async fn probe(connection: &Connection, command: String, limit: usize) -> Result<Vec<u8>> {
+    let mut channel = connection.0.channel_open_session().await?;
+    channel.exec(false, command).await?;
+    let mut output = Vec::new();
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::Data { data } if output.len() + data.len() <= limit => {
+                output.extend_from_slice(&data)
+            }
+            ChannelMsg::Data { .. } => return Err(Failure::Core),
+            ChannelMsg::Close | ChannelMsg::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(output)
+}
+
+async fn connect(connection: &Connection) -> Result<Channel<Msg>> {
+    let discovery = probe(
+        connection,
+        endpoint::discover_command("hc", "", None)?,
+        65536,
+    )
+    .await?;
+    let info = endpoint::parse_discovery(&discovery)?.ok_or(Failure::Core)?;
+    if let Ok(Ok(socket)) = timeout(
+        Duration::from_secs(4),
+        connection.0.channel_open_direct_streamlocal(info.socket),
+    )
+    .await
+    {
+        return Ok(socket);
+    }
+    if !info.installed {
+        return Err(Failure::Core);
+    }
+    let channel = connection.0.channel_open_session().await?;
+    channel
+        .exec(
+            false,
+            endpoint::connect_command(&info.command, &info.session, true)?,
+        )
+        .await?;
+    Ok(channel)
+}
+
+pub enum Input {
+    Data(u32, Vec<u8>),
+    Resize(PtySize),
+    Select(Selection),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Selection {
+    Focus(Focus),
+    Move {
+        from: String,
+        to: String,
+        version: u64,
+    },
+}
+
+pub struct Core {
+    pub commands: mpsc::Sender<Input>,
+    pub output: Mutex<mpsc::Receiver<Vec<u8>>>,
+    task: JoinHandle<()>,
+}
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Core {
+    pub async fn open(connection: &Connection, size: PtySize, resume: &str) -> Result<Self> {
+        let (initial, focus) = match resume.strip_prefix("fresh:") {
+            Some(fallback) => (true, fallback),
+            None => (false, resume),
+        };
+        let saved = serde_json::from_str::<Focus>(focus).ok();
+        let hint = if initial {
+            let cmd = endpoint::posix_command(
+                r#"head -c 262145 "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app/view.json" 2>/dev/null"#,
+            );
+            timeout(Duration::from_secs(3), probe(connection, cmd, 262144))
+                .await
+                .ok()
+                .and_then(std::result::Result::ok)
+                .and_then(|b| Focus::desktop(&b))
+                .or_else(|| saved.clone())
+                .or_else(|| Some(Focus::default()))
+        } else {
+            None
+        };
+        let channel = timeout(DEADLINE, connect(connection))
+            .await
+            .map_err(|_| Failure::Timeout)??;
+        let mut link = Link {
+            stream: channel.into_stream(),
+            session: Session::default(),
+        };
+        let mut viewer = timeout(DEADLINE, Viewer::new(&mut link, size, saved, hint))
+            .await
+            .map_err(|_| Failure::Timeout)??;
+        let (commands, rx) = mpsc::channel(64);
+        let (tx, output) = mpsc::channel(8);
+        let task = tokio::spawn(async move {
+            let _ = viewer.run(&mut link, rx, tx).await;
+        });
+        Ok(Self {
+            commands,
+            output: Mutex::new(output),
+            task,
+        })
+    }
+}
+
+// One task owns the wire session. RPCs are serialized while the protocol
+// continues buffering channel frames within their advertised credit limits.
+struct Link<S> {
+    stream: S,
+    session: Session,
+}
+impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
+    async fn write(&mut self, data: &[u8]) -> Result<()> {
+        timeout(DEADLINE, self.stream.write_all(data))
+            .await
+            .map_err(|_| Failure::Timeout)?
+            .map_err(|_| Failure::Transport)
+    }
+    async fn receive(
+        &mut self,
+    ) -> Result<
+        Option<(
+            u64,
+            std::result::Result<Response, herdr_protocol::hc::Error>,
+        )>,
+    > {
+        let mut bytes = [0; 32768];
+        let count = self
+            .stream
+            .read(&mut bytes)
+            .await
+            .map_err(|_| Failure::Transport)?;
+        if count == 0 {
+            return Err(Failure::Transport);
+        }
+        let mut reply = None;
+        for action in self.session.receive(&bytes[..count])? {
+            match action {
+                Action::Send(frame) => self.write(&frame).await?,
+                Action::Reply { id, result } => reply = Some((id, result)),
+                Action::Ready(_) | Action::Channel(_) => {}
+            }
+        }
+        Ok(reply)
+    }
+    async fn call(&mut self, req: Request) -> Result<Option<Response>> {
+        let (id, frame) = self.session.request(req)?;
+        self.write(&frame).await?;
+        timeout(DEADLINE, async {
+            loop {
+                if let Some((got, reply)) = self.receive().await? {
+                    if got != id {
+                        return Err(Failure::Core);
+                    }
+                    return match reply {
+                        Ok(response) => Ok(Some(response)),
+                        Err(herdr_protocol::hc::Error::Rpc(_)) => Ok(None),
+                        Err(_) => Err(Failure::Core),
+                    };
+                }
+            }
+        })
+        .await
+        .map_err(|_| Failure::Timeout)?
+    }
+    async fn credit(&mut self, id: u32, count: usize) -> Result<()> {
+        if let Some(data) = self.session.consumed(id, count)? {
+            self.write(&data).await?;
+        }
+        Ok(())
+    }
+    async fn detach(&mut self, channel: u32) -> Result<()> {
+        if channel != 0
+            && let Some(data) = self.session.close_channel(channel)?
+        {
+            self.write(&data).await?;
+        }
+        Ok(())
+    }
+    async fn frame(&mut self, channel: u32, kind: Kind, bytes: Vec<u8>) -> Result<()> {
+        let frame = self.session.channel_frame(channel, kind, bytes)?;
+        self.write(&frame).await
+    }
+}
+
+struct Viewer {
+    events: u32,
+    decoder: Decoder,
+    snapshot: Snapshot,
+    docs: Documents,
+    layout: Layout,
+    focus: Option<Focus>,
+    channel: u32,
+    size: Geometry,
+    notice: Option<&'static str>,
+}
+
+impl Viewer {
+    async fn new<S: AsyncRead + AsyncWrite + Unpin>(
+        link: &mut Link<S>,
+        size: PtySize,
+        saved: Option<Focus>,
+        desktop: Option<Focus>,
+    ) -> Result<Self> {
+        link.write(&Session::hello_request()).await?;
+        while link.session.hello().is_none() {
+            link.receive().await?;
+        }
+        let Some(Response::EventsSubscribe(sub)) = link
+            .call(Request::events_subscribe(Default::default()))
+            .await?
+        else {
+            return Err(Failure::Core);
+        };
+        let events = sub.channel.ok_or(Failure::Core)?;
+        link.session.claim_channel(events)?;
+        let mut viewer = Self {
+            events,
+            decoder: Decoder::default(),
+            snapshot: Snapshot::new(*sub)?,
+            docs: Documents::default(),
+            layout: Layout::default(),
+            focus: None,
+            channel: 0,
+            size: geometry(size)?,
+            notice: None,
+        };
+        viewer.fetch(link).await?;
+        let initial = desktop.is_some();
+        let hint = desktop.as_ref().or(saved.as_ref()).ok_or(Failure::Core)?;
+        viewer.layout = Layout::read(&viewer.snapshot, &viewer.docs, &hint.space, initial)?;
+        if initial
+            && viewer.layout.space != hint.space
+            && let Some(previous) = &saved
+        {
+            viewer.layout = Layout::read(&viewer.snapshot, &viewer.docs, &previous.space, true)?;
+        }
+        let target = if initial {
+            viewer.layout.initial(hint, saved.as_ref())
+        } else {
+            viewer.layout.resolve(hint, false)
+        };
+        if let Some(target) = target {
+            viewer.attach(link, target).await?;
+        }
+        Ok(viewer)
+    }
+
+    async fn fetch<S: AsyncRead + AsyncWrite + Unpin>(&mut self, link: &mut Link<S>) -> Result<()> {
+        let req = Request::doc_get(DocGetParams {
+            name: APP_DOCUMENT.into(),
+            on: None,
+        });
+        let Some(Response::DocGet(doc)) = link.call(req).await? else {
+            return Err(Failure::Core);
+        };
+        self.docs
+            .apply(document_key(), Document::from_reply(*doc)?)?;
+        Ok(())
+    }
+
+    async fn attach<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        target: Focus,
+    ) -> Result<()> {
+        link.detach(self.channel).await?;
+        self.channel = 0;
+        self.focus = None;
+        if let Some(Response::TerminalAttach(attached)) = link
+            .call(self.size.attach(target.terminal.clone(), false))
+            .await?
+        {
+            if attached.terminal.address != target.terminal
+                || attached.terminal.created_ms != target.created
+            {
+                return Err(Failure::Core);
+            }
+            link.session.claim_channel(attached.channel)?;
+            self.channel = attached.channel;
+            self.focus = Some(target);
+        }
+        Ok(())
+    }
+
+    async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>) -> Result<()> {
+        let mut packet = vec![0];
+        let metadata = json!({
+            "layout": self.layout, "focus": self.focus,
+            "channel": self.channel, "notice": self.notice.take()
+        });
+        serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
+        if packet.len() > 1024 * 1024 {
+            return Err(Failure::Core);
+        }
+        tx.send(packet).await.map_err(|_| Failure::Transport)
+    }
+
+    async fn refresh<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+    ) -> Result<bool> {
+        let mut fetch = false;
+        let mut changed = false;
+        let mut detached = false;
+        for item in link.session.take_channel(self.events)? {
+            let StreamItem::Data(bytes) = item else {
+                return Err(Failure::Transport);
+            };
+            for event in self.decoder.push(&bytes)? {
+                let updates = self.snapshot.apply(event)?;
+                fetch |= updates.refetch_documents
+                    || updates
+                        .documents
+                        .iter()
+                        .any(|(key, _)| key == &document_key());
+                changed |= updates.terminals;
+                if self
+                    .focus
+                    .as_ref()
+                    .is_some_and(|f| updates.restarted.contains(&f.terminal))
+                {
+                    link.detach(self.channel).await?;
+                    self.channel = 0;
+                    self.focus = None;
+                    detached = true;
+                    changed = true;
+                }
+            }
+            link.credit(self.events, bytes.len()).await?;
+        }
+        if fetch {
+            self.fetch(link).await?;
+        }
+        if !fetch && !changed {
+            return Ok(false);
+        }
+        let next = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|f| next.resolve(f, false).is_none())
+        {
+            link.detach(self.channel).await?;
+            self.channel = 0;
+            self.focus = None;
+            self.layout = next;
+            return Ok(true);
+        }
+        let dirty = self.layout != next;
+        self.layout = next;
+        Ok(dirty || detached)
+    }
+
+    async fn run<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        mut rx: mpsc::Receiver<Input>,
+        tx: mpsc::Sender<Vec<u8>>,
+    ) -> Result<()> {
+        let mut dirty = true;
+        loop {
+            dirty |= self.refresh(link).await?;
+            if dirty {
+                self.publish(&tx).await?;
+                dirty = false;
+            }
+            if self.channel != 0 {
+                for item in link.session.take_channel(self.channel)? {
+                    match item {
+                        StreamItem::Data(bytes) => {
+                            let mut packet = Vec::with_capacity(bytes.len() + 1);
+                            packet.push(1);
+                            packet.extend_from_slice(&bytes);
+                            tx.send(packet).await.map_err(|_| Failure::Transport)?;
+                            link.credit(self.channel, bytes.len()).await?;
+                        }
+                        StreamItem::Closed(_) => {
+                            link.detach(self.channel).await?;
+                            self.channel = 0;
+                            self.focus = None;
+                            self.publish(&tx).await?;
+                            break;
+                        }
+                    }
+                }
+            }
+            let command = tokio::select! {
+                incoming = link.receive() => { incoming?; continue; }
+                command = rx.recv() => command,
+            };
+            match command {
+                None => return Ok(()),
+                Some(Input::Data(channel, bytes)) => {
+                    if channel != 0 && channel == self.channel {
+                        link.frame(channel, Kind::Data, bytes).await?;
+                    }
+                }
+                Some(Input::Resize(size)) => {
+                    self.size = geometry(size)?;
+                    if self.channel != 0 {
+                        for (kind, data) in self.size.updates()? {
+                            link.frame(self.channel, kind, data).await?;
+                        }
+                    }
+                }
+                Some(Input::Select(Selection::Focus(target))) => {
+                    if let Some(next) = self.layout.resolve(&target, false) {
+                        self.attach(link, next).await?;
+                    } else {
+                        self.notice = Some("Pane unavailable");
+                    }
+                    dirty = true;
+                }
+                Some(Input::Select(Selection::Move { from, to, version })) => {
+                    let params = self
+                        .docs
+                        .get(&document_key())
+                        .and_then(|d| self.layout.reorder(d, version, &from, &to));
+                    if let Some(params) = params {
+                        if !matches!(
+                            link.call(Request::doc_set(params)).await?,
+                            Some(Response::DocSet(_))
+                        ) {
+                            self.notice = Some("Layout changed. Move cancelled.");
+                        }
+                        self.fetch(link).await?;
+                        self.layout =
+                            Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+                        if self
+                            .focus
+                            .as_ref()
+                            .is_some_and(|f| self.layout.resolve(f, false).is_none())
+                        {
+                            link.detach(self.channel).await?;
+                            self.channel = 0;
+                            self.focus = None;
+                        }
+                    } else {
+                        self.notice = Some("Layout changed. Move cancelled.");
+                    }
+                    dirty = true;
+                }
+            }
+        }
+    }
+}

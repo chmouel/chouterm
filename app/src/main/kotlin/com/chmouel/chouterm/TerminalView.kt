@@ -175,6 +175,21 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     private val keyboard get() = context.getSystemService(InputMethodManager::class.java)
     private var editor: TerminalEditor? = null
 
+    private var boundChannel = 0L
+    private var picking = false
+
+    fun bind(channel: Long, blocked: Boolean) {
+        if (channel != boundChannel || blocked != picking) {
+            boundChannel = channel
+            picking = blocked
+            actions.dismiss()
+            restartEditor()
+        }
+    }
+
+    private fun acceptsInput() = !picking && session.canInput &&
+        boundChannel == (session.layout.value?.channel ?: 0L)
+
     private fun retireEditor() {
         editor?.closeConnection()
         editor = null
@@ -191,6 +206,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     fun paste(text: String) {
+        if (!acceptsInput()) return
         restartEditor()
         session.paste(text)
     }
@@ -209,7 +225,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         retireEditor()
         info.configureTerminal(session.suggestions)
         val input = TerminalEditor(
-            this, { session.active && isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
+            this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
             actions::paste, ::restartEditor,
         )
@@ -218,6 +234,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        if (!acceptsInput()) return super.onKeyDown(code, event)
         if (code == KeyEvent.KEYCODE_DEL && event.hasNoModifiers()) {
             if (editor?.deleteSurroundingText(1, 0) == true) return true
         }
