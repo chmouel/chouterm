@@ -57,11 +57,12 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
             it.isWhitespace() || it.category == CharCategory.FORMAT || it in "/@"
         }
 
+        val passwordLength = 12..1024
         private const val LIMIT = 8 * 1024 * 1024
         private val header = "ChouTerm1".toByteArray()
 
         private fun cipher(mode: Int, password: String, salt: ByteArray, iv: ByteArray): Cipher {
-            require(password.length in 12..1024)
+            require(password.length in passwordLength)
             val chars = password.toCharArray()
             val spec = PBEKeySpec(chars, salt, 600_000, 256)
             chars.fill(0.toChar())

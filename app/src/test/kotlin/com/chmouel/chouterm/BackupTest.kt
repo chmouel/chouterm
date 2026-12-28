@@ -18,6 +18,17 @@ class BackupTest {
     private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", core = false)
     private val backup = Backup(listOf(host, login), listOf(key))
 
+    @Test fun saveExplainsShortMissingAndMismatchedPasswords() {
+        val valid = "abcdefghijkl"
+        assertTrue(backupPasswordHint("12345678", "12345678")!!.contains("8 of 12"))
+        assertTrue(backupPasswordHint(valid, "")!!.contains("confirm"))
+        assertTrue(backupPasswordHint(valid, valid.uppercase())!!.contains("match"))
+        assertNull(backupPasswordHint(valid, valid))
+        val longest = "a".repeat(1024)
+        assertNull(backupPasswordHint(longest, longest))
+        assertNotNull(backupPasswordHint(longest + "x", longest + "x"))
+    }
+
     @Test fun roundTripExcludesLocalCredentialsAndTrust() {
         val bytes = backup.encrypt(password)
         assertFalse(bytes.decodeToString().contains(key.pem))

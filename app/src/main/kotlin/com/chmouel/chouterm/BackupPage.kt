@@ -4,11 +4,15 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -29,6 +33,18 @@ internal fun KeyPassphrase(name: String, cancel: () -> Unit, connect: (String) -
     }
 }
 
+internal fun backupPasswordHint(password: String, confirm: String): String? {
+    val length = Backup.passwordLength
+    return when {
+        password.isEmpty() -> "Use at least ${length.first} characters."
+        password.length < length.first -> "Password too short · ${password.length} of ${length.first} characters"
+        password.length > length.last -> "Use at most ${length.last} characters."
+        confirm.isEmpty() -> "Enter the password again to confirm."
+        password != confirm -> "Passwords don’t match."
+        else -> null
+    }
+}
+
 @Composable
 internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteArray) -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
@@ -39,12 +55,16 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
     var preview by remember { mutableStateOf<Backup?>(null) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    val second = remember { FocusRequester() }
+    var attempted by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     fun clear() {
         password = ""
         confirm = ""
         preview = null
         source = null
+        attempted = false
         creating = false
     }
     fun back() {
@@ -72,7 +92,36 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
     val uri = source
     val pending = preview
     FullScreen(::back, secure = true) {
-        Page("Backup and restore", ::back, large = false) {
+        val hint = backupPasswordHint(password, confirm)
+        val title = when {
+            creating -> "Create backup"
+            uri != null -> "Restore backup"
+            else -> "Backup and restore"
+        }
+        Page(title, ::back, large = false, bottomBar = {
+            if (creating && !busy) {
+                Column {
+                    val reason = message.ifEmpty { hint.orEmpty() }
+                    if (reason.isNotEmpty()) Text(reason,
+                        color = if (attempted || message.isNotEmpty()) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp, vertical = 8.dp))
+                    BottomAction("Choose where to save", true) {
+                        if (hint != null) {
+                            attempted = true
+                            if (password.length in Backup.passwordLength) second.requestFocus() else first.requestFocus()
+                        } else runTask("Could not prepare the backup. Check your SSH keys and try again.") {
+                            val archive = exportBackup(context, library)
+                            val bytes = withContext(Dispatchers.IO) { archive.encrypt(password) }
+                            clear()
+                            saveFile(bytes)
+                        }
+                    }
+                }
+            }
+        }) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else if (pending != null) {
@@ -89,21 +138,24 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                         }
                     }) { Text("Restore") }
                 } else if (creating || uri != null) {
-                    Text(if (creating) "Choose a password you can remember. You’ll need it to restore your hosts and keys."
+                    Text(if (creating) "You’ll need this password to restore your hosts and keys."
                         else "Enter the password you used for this backup.")
-                    Field("Backup password", password, type = KeyboardType.Password, reveal = true,
-                        supporting = if (creating) "At least 12 characters" else null) { password = it }
+                    Field("Backup password", password, Modifier.focusRequester(first),
+                        type = KeyboardType.Password, reveal = true,
+                        imeAction = if (creating) ImeAction.Next else ImeAction.Done,
+                        keyboardActions = if (creating) KeyboardActions(onNext = { second.requestFocus() })
+                            else KeyboardActions.Default) {
+                        attempted = false
+                        message = ""
+                        password = it
+                    }
                     if (creating) {
-                        Field("Confirm password", confirm, type = KeyboardType.Password,
-                            error = if (confirm.isNotEmpty() && password != confirm) "Passwords don’t match" else null) { confirm = it }
-                        Button(enabled = password.length in 12..1024 && password == confirm, onClick = {
-                            runTask("Could not prepare the backup. Check your SSH keys and try again.") {
-                                val archive = exportBackup(context, library)
-                                val bytes = withContext(Dispatchers.IO) { archive.encrypt(password) }
-                                clear()
-                                saveFile(bytes)
-                            }
-                        }) { Text("Choose where to save") }
+                        Field("Confirm password", confirm, Modifier.focusRequester(second),
+                            type = KeyboardType.Password, reveal = true, imeAction = ImeAction.Done) {
+                            attempted = false
+                            message = ""
+                            confirm = it
+                        }
                     } else if (uri != null) {
                         Button(enabled = password.isNotEmpty(), onClick = {
                             runTask("Could not open this backup. Check the password and file.") {
@@ -127,7 +179,7 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                         onClick = { creating = true; message = "" }) { Text("Create backup") }
                     OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Text("Restore from file") }
                 }
-                if (message.isNotEmpty()) Text(message)
+                if (!creating && message.isNotEmpty()) Text(message)
             }
         }
     }

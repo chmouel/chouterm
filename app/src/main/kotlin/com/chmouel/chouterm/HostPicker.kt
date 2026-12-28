@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -414,7 +415,8 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
 @Composable
 internal fun Field(label: String, value: String, modifier: Modifier = Modifier,
     type: KeyboardType = KeyboardType.Ascii, reveal: Boolean = false, error: String? = null,
-    supporting: String? = null, change: (String) -> Unit) {
+    supporting: String? = null, imeAction: ImeAction = ImeAction.Next,
+    keyboardActions: KeyboardActions = KeyboardActions.Default, change: (String) -> Unit) {
     var visible by remember(label) { mutableStateOf(false) }
     OutlinedTextField(value, change, modifier.fillMaxWidth(), label = { Text(label) },
         singleLine = true, isError = error != null,
@@ -428,5 +430,6 @@ internal fun Field(label: String, value: String, modifier: Modifier = Modifier,
             }
         } else null,
         visualTransformation = if (type == KeyboardType.Password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false, imeAction = ImeAction.Next))
+        keyboardActions = keyboardActions,
+        keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false, imeAction = imeAction))
 }
