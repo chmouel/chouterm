@@ -144,7 +144,7 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
             Text("""Example key  {"label":"WK","send":"prefix+k"}""", style = MaterialTheme.typography.bodySmall)
         } else {
             OutlinedTextField(prefix, { prefix = it; error = null }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Herdr prefix") }, supportingText = { Text("Use ctrl+b, a literal key or an escape like \\x02") })
+                label = { Text("Herdr prefix (PF)") }, supportingText = { Text("Use ctrl+b, a literal key or an escape like \\x02") })
             Text("Hold and drag to swap keys. Tap to edit or insert after a key.", style = MaterialTheme.typography.bodySmall)
             EditableRows(layout, row, slot, { row = it; select(null) }, ::select, ::swap)
             slot?.let { at ->

@@ -31,6 +31,16 @@ class KeyboardLayoutTest {
         }
     }
 
+    @Test fun standalonePrefixKeyUsesTheConfiguredPrefix() {
+        val key = KeyboardLayout.default.rows.last().single { it.id == "prefix" }
+        assertEquals("PF", key.label)
+        assertEquals("\u0002", prefixBytes(KeyboardLayout.default.prefix))
+        val custom = KeyboardLayout.parse("""{"prefix":"`","rows":[["prefix"],["sym_backtick"]]}""")
+        assertEquals(key, custom.rows.first().single())
+        assertEquals("`", prefixBytes(custom.prefix))
+        assertEquals("`", custom.rows.last().single().label)
+    }
+
     @Test fun escapeSequencesAndPrefixes() {
         assertEquals("\u001b[A\r\n\t\\", decodeKeys("""\x1b[A\r\n\t\\"""))
         assertEquals("\u0002k", prefixSequence("prefix+k", KeyboardLayout.default.prefix))

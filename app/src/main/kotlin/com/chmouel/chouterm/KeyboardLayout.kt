@@ -33,7 +33,7 @@ internal val keyLabels = mapOf("keyboard" to "⌨", "esc" to "Esc", "tab" to "Ta
     "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "autocomplete" to "Lock",
     "snippets" to "✂", "copy_output" to "Out", "backspace" to "⌫", "home" to "Home", "end" to "End",
     "arrow_up" to "↑", "arrow_down" to "↓", "arrow_left" to "←", "arrow_right" to "→",
-    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "Prefix") +
+    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "PF") +
     (1..12).associate { "f$it" to "F$it" } + actionLabels + symbols
 
 internal data class ToolbarKey(val id: String, val label: String = keyLabels[id] ?: id, val send: String? = null) {
@@ -68,7 +68,7 @@ internal data class KeyboardLayout(
         val default = KeyboardLayout(listOf(
             "keyboard esc tab shift sym_slash sym_dash autocomplete home arrow_up end".split(" ").map(::ToolbarKey) +
                 listOf(ToolbarKey("", "^D", "\u0004"), ToolbarKey("backspace"), ToolbarKey("alt")),
-            "enter ctrl new_tab prev_tab next_tab sym_backtick goto arrow_left arrow_down arrow_right".split(" ").map(::ToolbarKey) +
+            "enter ctrl new_tab prev_tab next_tab prefix goto arrow_left arrow_down arrow_right".split(" ").map(::ToolbarKey) +
                 listOf(ToolbarKey("", "^C", "\u0003"), ToolbarKey("snippets"), ToolbarKey("paste")),
         ))
 
