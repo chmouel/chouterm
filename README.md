@@ -4,7 +4,7 @@
 <h1 align="center">ChouTerm</h1>
 <p align="center">An SSH terminal for Android</p>
 
-Connect to a server from your phone. If you use [Herdr](https://github.com/herdrdev/herdr-core), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
+Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/herdr-core), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
 
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
@@ -12,8 +12,42 @@ Connect to a server from your phone. If you use [Herdr](https://github.com/herdr
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Herdr agent list with Codex and Claude sessions">
 </p>
 
-Put keys like Esc, Ctrl and the arrows above your keyboard. You can also give a Herdr command its own key or find it in the command palette.
+## Gestures
 
-Share a photo or file with ChouTerm to upload it to your server. ChouTerm pastes the file’s path into the terminal and waits for you to press Enter.
+| Gesture | What it does |
+| --- | --- |
+| Flick up or down | Scroll smoothly through long output. Tap to stop. |
+| Swipe left or right | Switch tabs |
+| Swipe left or right with two fingers | Switch Herdr workspaces |
+| Double-tap the terminal | Show or hide the keyboard |
+| Pinch | Change the font size |
+| Long-press text | Select text to copy or share |
+| Hold a tab and drag | Reorder tabs |
+| Long-press a tab | Copy its path, close it or move it to another Herdr workspace |
+| Tap the active split tab | Choose a pane |
 
-[Developer guide](DEVELOPER.md)
+## Terminal
+
+ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Font.
+
+- Keep up to 50,000 lines of scrollback. Search the output without losing your place.
+- Copy the last command’s output or preview a multiline paste before sending it.
+- Tap links to preview their destination. In apps that support a mouse, taps work as clicks.
+- View images inline with the Kitty graphics protocol.
+- Share a photo or file with ChouTerm. It uploads the file over SFTP and pastes its path into the terminal. You decide when to press Enter.
+
+## Keyboard and Herdr
+
+By default, opening the keyboard scrolls the prompt into view without resizing your shell. Full-screen apps like Vim resize to fit.
+
+Arrange two rows of shortcuts above the keyboard. Give a command its own key, save snippets you use often or import a layout as JSON.
+
+<kbd>TG</kbd> finds open shells, Herdr workspaces and running agents. <kbd>PF</kbd> opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
+
+## Connections
+
+Sign in with a password or unlock an SSH key with biometrics. Sessions can stay connected for up to 90 minutes while you use other apps.
+
+Encrypted backups include your hosts and private keys. Login passwords and key passphrases stay out of the backup.
+
+[Developer guide](DEVELOPER.md) · [AGPLv3 or later](LICENSE) · [Third-party notices](app/src/main/assets/licenses)
