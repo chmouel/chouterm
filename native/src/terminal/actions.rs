@@ -232,6 +232,67 @@ impl Terminal {
         }
     }
 
+    fn viewport(&self) -> Result<GhosttyTerminalScrollbar> {
+        let mut bar = GhosttyTerminalScrollbar::default();
+        unsafe {
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_SCROLLBAR,
+                from_mut(&mut bar).cast(),
+            ))?;
+        }
+        Ok(bar)
+    }
+
+    fn freeze(&mut self) -> Result<()> {
+        self.selection = None;
+        let mut frozen = Box::<Terminal>::default();
+        let mut decoder = null_mut();
+        let mut len = 0;
+        unsafe {
+            let code = ghostty_snapshot_encode_buf(self.term, null_mut(), 0, &mut len);
+            if code != GHOSTTY_OUT_OF_SPACE || len > 16 * 1024 * 1024 {
+                return Err(GHOSTTY_OUT_OF_SPACE);
+            }
+            let mut bytes = vec![0; len];
+            check(ghostty_snapshot_encode_buf(
+                self.term,
+                bytes.as_mut_ptr(),
+                len,
+                &mut len,
+            ))?;
+            check(ghostty_snapshot_decoder_new_buf(
+                null(),
+                &mut decoder,
+                bytes.as_ptr(),
+                len,
+            ))?;
+            let result = ghostty_snapshot_decoder_decode(decoder, &mut frozen.term);
+            ghostty_snapshot_decoder_free(decoder);
+            check(result)?;
+        }
+        frozen.init_render()?;
+        let delta = self.viewport()?.offset as i32 - frozen.viewport()?.offset as i32;
+        if delta != 0 {
+            frozen.scroll(delta)?;
+        }
+        self.selection = Some(frozen);
+        Ok(())
+    }
+
+    pub fn selection_frame(&mut self, delta: i32) -> Result<Vec<i32>> {
+        if delta == 0 {
+            self.freeze()?;
+        }
+        let frozen = self.selection.as_mut().ok_or(GHOSTTY_NO_VALUE)?;
+        if delta != 0 {
+            frozen.scroll(delta)?;
+        }
+        let mut data = frozen.frame(true)?;
+        data.push(frozen.viewport()?.offset as i32);
+        Ok(data)
+    }
+
     pub fn last_output(&self) -> Result<String> {
         if !primary(self.term) {
             return Err(GHOSTTY_NO_VALUE);
@@ -266,9 +327,13 @@ impl Terminal {
                 ))?;
             }
         }
+        self.extract(start.x, start.y, end.x - 1, end.y)
+    }
+
+    pub fn extract(&self, x: u16, y: u32, last_x: u16, last_y: u32) -> Result<String> {
         let selection = GhosttySelection {
-            start: self.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, start.x, start.y))?,
-            end: self.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, end.x - 1, end.y))?,
+            start: self.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, x, y))?,
+            end: self.grid_ref(point(GHOSTTY_POINT_TAG_SCREEN, last_x, last_y))?,
             rectangle: false,
         };
         let mut formatter = null_mut();
@@ -312,6 +377,41 @@ impl Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_survives_live_output_and_scroll() {
+        let mut t = Terminal::new(8, 3).unwrap();
+        t.resize(8, 3, 10, 20).unwrap();
+        t.write("abcdefghi\r\n  猫🌍\r\nnext".as_bytes());
+        let data = t.selection_frame(0).unwrap();
+        assert_eq!(data.last(), Some(&1));
+        t.write(b"\r\nmore\r\nmore");
+        assert_eq!(t.selection_frame(-1).unwrap().last(), Some(&0));
+        assert_eq!(
+            t.selection.as_ref().unwrap().extract(2, 0, 5, 2).unwrap(),
+            "cdefghi\n  猫🌍"
+        );
+        assert_eq!(t.viewport().unwrap().offset, 3);
+    }
+
+    #[test]
+    fn selection_starts_at_scrolled_viewport_and_never_uses_hidden_primary_text() {
+        let mut t = Terminal::new(12, 3).unwrap();
+        t.resize(12, 3, 10, 20).unwrap();
+        t.write(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        t.scroll(-1).unwrap();
+        assert_eq!(t.selection_frame(0).unwrap().last(), Some(&1));
+        assert_eq!(
+            t.selection.as_ref().unwrap().extract(0, 1, 2, 1).unwrap(),
+            "two"
+        );
+        t.write(b"\x1b[?1049h\x1b[Hother\x1b[");
+        assert_eq!(t.selection_frame(0).unwrap().last(), Some(&0));
+        assert_eq!(
+            t.selection.as_ref().unwrap().extract(0, 0, 4, 0).unwrap(),
+            "other"
+        );
+    }
 
     #[test]
     fn split_link_and_metadata_survive_scrollback() {

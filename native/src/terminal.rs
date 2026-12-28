@@ -24,6 +24,7 @@ pub struct Terminal {
     event: GhosttyKeyEvent,
     mouse: GhosttyMouseEncoder,
     pointer: GhosttyMouseEvent,
+    pub selection: Option<Box<Terminal>>,
     // The address passed to Ghostty must survive moves of Terminal.
     replies: Rc<RefCell<Replies>>,
 }
@@ -67,9 +68,7 @@ impl Terminal {
         let mut t = Self::default();
         unsafe {
             check(ghostty_terminal_new(null(), &mut t.term, cols, lines))?;
-            check(ghostty_render_state_new(null(), &mut t.state))?;
-            check(ghostty_render_state_row_iterator_new(null(), &mut t.rows))?;
-            check(ghostty_render_state_row_cells_new(null(), &mut t.cells))?;
+            t.init_render()?;
             check(ghostty_key_encoder_new(null(), &mut t.encoder))?;
             check(ghostty_mouse_encoder_new(null(), &mut t.mouse))?;
             check(ghostty_mouse_event_new(null(), &mut t.pointer))?;
@@ -83,6 +82,12 @@ impl Terminal {
                 t.term,
                 GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                 reply as *const c_void,
+            ))?;
+            let continuation = 64 * 1024usize;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,
+                (&raw const continuation).cast(),
             ))?;
             let limit = 256 * 1024usize;
             check(ghostty_terminal_set(
@@ -103,6 +108,18 @@ impl Terminal {
         }
         t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
         Ok(t)
+    }
+
+    fn init_render(&mut self) -> Result<()> {
+        unsafe {
+            check(ghostty_render_state_new(null(), &mut self.state))?;
+            check(ghostty_render_state_row_iterator_new(
+                null(),
+                &mut self.rows,
+            ))?;
+            check(ghostty_render_state_row_cells_new(null(), &mut self.cells))?;
+        }
+        Ok(())
     }
 
     pub fn configure(

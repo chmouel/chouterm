@@ -1,0 +1,201 @@
+package com.chmouel.chouterm
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import androidx.activity.addCallback
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+// Inclusive cell indices in the frozen screen, including its scrollback.
+internal class TerminalSelection(
+    private val view: TerminalView,
+    private val session: TerminalSession,
+    private val actions: TerminalActions,
+    private val grid: Grid,
+    private val inset: Int,
+) : ActionMode.Callback2() {
+    private val cols = grid.cols
+    private val cw = grid.cellWidth
+    private val ch = grid.cellHeight
+    private val radius = 8f * view.resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var mode: ActionMode? = null
+    private val back = view.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher?.addCallback { finish() }
+    private var top = 0
+    private var start = 0
+    private var end = 0
+    private var ready = false
+    private var draggingStart: Boolean? = null
+    private var edge = 0
+    private var scrolling = false
+    private var touchX = 0
+    private var touchY = 0
+    private var line = ""
+    private var link: String? = null
+
+    fun begin(x: Int, y: Int) {
+        session.query({ selectionFrame(0) to link(x, y) }) { (frame, uri) ->
+            if (view.selection !== this) return@query
+            if (!view.hasWindowFocus()) return@query finish()
+            if (frame == null) {
+                finish()
+                actions.menu(view.lineAt(y), view.visibleText(), uri)
+                return@query
+            }
+            display(frame)
+            val word = view.wordAt(x, y)
+            start = top + word.first
+            end = top + word.last
+            line = view.lineAt(y)
+            link = uri ?: addressAt(line, view.lineOffset(x, y))
+            ready = true
+            mode = view.startActionMode(this, ActionMode.TYPE_FLOATING)
+            if (mode == null) finish()
+        }
+    }
+
+    private fun display(frame: IntArray) {
+        top = frame.last() * cols
+        view.applyFrame(frame, frozen = true)
+    }
+
+    fun finish() {
+        if (view.selection !== this) return
+        back?.remove()
+        view.clearSelection()
+        mode?.finish()
+        mode = null
+    }
+
+    override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        for ((i, title) in listOf("Copy", "Share", "Paste", "More").withIndex()) {
+            menu.add(Menu.NONE, i + 1, i, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        }
+        return true
+    }
+
+    override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+    override fun onDestroyActionMode(mode: ActionMode) {
+        this.mode = null
+        finish()
+    }
+
+    override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+        when (item.itemId) {
+            1, 2 -> {
+                val range = start..end
+                val share = item.itemId == 2
+                session.query({ selectedText(range.first, range.last, cols) }) { text ->
+                    if (view.selection !== this) return@query
+                    finish()
+                    actions.export(text, share)
+                }
+            }
+            3 -> {
+                finish()
+                actions.paste()
+            }
+            4 -> {
+                finish()
+                actions.menu(line, view.visibleText(), link)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun x(at: Int, after: Boolean) = (at % cols + if (after) 1 else 0) * cw
+    private fun y(at: Int) = (at / cols - top / cols) * ch
+
+    override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+        val row = y(start).coerceIn(0, (grid.rows - 1) * ch)
+        val left = if (y(start) == y(end)) x(start, false) else 0
+        val right = if (y(start) == y(end)) x(end, true) else cols * cw
+        outRect.set(inset + left, inset + row, inset + right, inset + row + ch + (2 * radius).roundToInt())
+    }
+
+    fun draw(canvas: Canvas) {
+        if (!ready) return
+        paint.color = 0x66539eed
+        for (row in 0 until grid.rows) {
+            val first = top + row * cols
+            val left = maxOf(start, first)
+            val right = minOf(end, first + cols - 1)
+            if (left <= right) canvas.drawRect(x(left, false).toFloat(), y(left).toFloat(),
+                x(right, true).toFloat(), (y(right) + ch).toFloat(), paint)
+        }
+        paint.color = 0xff3689e6.toInt()
+        for (first in listOf(true, false)) {
+            val at = if (first) start else end
+            if (y(at) !in 0 until grid.rows * ch) continue
+            val px = x(at, !first).toFloat()
+            val py = y(at).toFloat()
+            canvas.drawRect(px - 2, py, px + 2, py + ch, paint)
+            canvas.drawCircle(px, py + ch + radius, radius, paint)
+        }
+    }
+
+    private fun distance(at: Int, after: Boolean, px: Float, py: Float) =
+        if (y(at) !in 0 until grid.rows * ch) Float.POSITIVE_INFINITY
+        else hypot(px - x(at, after), py - y(at) - ch - radius)
+
+    fun touch(event: MotionEvent): Boolean {
+        if (!ready) return true
+        val px = event.x - inset
+        val py = event.y - inset
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val a = distance(start, false, px, py)
+                val b = distance(end, true, px, py)
+                if (minOf(a, b) > radius * 3) finish() else draggingStart = a <= b
+            }
+            MotionEvent.ACTION_MOVE -> if (draggingStart != null) {
+                touchX = (px / cw).roundToInt()
+                touchY = ((py - radius) / ch).roundToInt() - 1
+                edge = when {
+                    py < ch -> -1
+                    py > (grid.rows - 1) * ch -> 1
+                    else -> 0
+                }
+                move()
+                scroll()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                draggingStart = null
+                edge = 0
+                mode?.invalidateContentRect()
+            }
+        }
+        return true
+    }
+
+    private fun move() {
+        val row = touchY.coerceIn(0, grid.rows - 1)
+        val first = draggingStart ?: return
+        val col = (touchX - if (first) 0 else 1).coerceIn(0, cols - 1)
+        val at = top + row * cols + view.snapColumn(col, row, first)
+        if (first) start = minOf(at, end) else end = maxOf(at, start)
+        mode?.hide(200)
+        view.invalidate()
+    }
+
+    private fun scroll() {
+        if (edge == 0 || scrolling || view.selection !== this) return
+        scrolling = true
+        val delta = edge
+        session.query({ selectionFrame(delta) }) { frame ->
+            scrolling = false
+            if (view.selection !== this || frame == null || top == frame.last() * cols) return@query
+            display(frame)
+            move()
+            view.postDelayed(::scroll, 55)
+        }
+    }
+}

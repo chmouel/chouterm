@@ -13,6 +13,9 @@ internal object TerminalNative {
     external fun scroll(delta: Int)
     external fun key(key: Int, mods: Int, text: ByteArray, base: Int): ByteArray
     external fun paste(text: ByteArray): ByteArray
+    external fun selectionFrame(delta: Int): IntArray?
+    external fun selectedText(start: Int, end: Int, cols: Int): String?
+    external fun endSelection()
     external fun clipboard(): String?
     external fun link(x: Int, y: Int): String?
     external fun lastOutput(): String?

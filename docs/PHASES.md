@@ -2,15 +2,13 @@
 
 ## Current handoff
 
-**Phase 4 is complete.** Enable Herdr Core in an SSH host to attach to
-the desktop’s focused workspace. Tap the active split tab to pick a pane.
-A long press offers disconnect. Dragging a tab asks before changing the
-shared order. Ordinary SSH hosts still open independent shells.
+**Phase 4.1 is implemented.** Mouse-aware programs receive taps and
+vertical swipes. Hold text for Copy, Share, Paste and More. More also
+opens the keyboard. Horizontal swipes are unassigned.
 
-**Next is Phase 4.1.** Start with touch input in LazyGit, then implement
-selection, clipboard actions and sharing before keyboard navigation.
-Keep workspace switching deferred. Physical keyboard and alternate-screen
-checks remain open.
+The optimized build is installed. Check gestures on the phone before
+Phase 5 keyboard navigation. Keep workspace switching deferred. Physical
+keyboard and alternate-screen checks from earlier phases remain open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -195,32 +193,49 @@ Implement and verify each step separately on plain SSH and Herdr Core.
 - [x] **Tap and scroll in TUIs.** When the foreground program requests
   mouse reporting, send a left-button press and release for a completed
   tap and wheel events for vertical swipes. Leave horizontal swipes
-  unassigned. Use Ghostty's current mouse
-  mode and coordinates. A swipe or hold must never also send a click.
+  unassigned. Use Ghostty's current mouse mode and coordinates. A swipe or hold must never also send a click.
   Keep ordinary shell taps, link previews and scrollback unchanged.
   Provide a keyboard action even when the TUI consumes taps.
-- [ ] **Select in place.** Long-press a word to highlight it and show
+- [x] **Select in place.** Long-press a word to highlight it and show
   two draggable handles with a floating toolbar. On blank space, make
   Paste immediately available. Keep selection gestures local even in a
   mouse-enabled TUI. Hold the displayed text steady while output arrives,
   allow dragging into available scrollback and return to live output on
   dismissal. Back or a tap outside cancels without sending input.
-- [ ] **Copy or share.** Offer Copy, Share and Paste directly. Keep Copy
+- [x] **Copy or share.** Offer Copy, Share and Paste directly. Keep Copy
   line, Copy last output, link actions and suggestions under More. Copy
   and Share use the same plain text, joining soft wraps and preserving
   hard breaks, indentation, emoji and wide characters. Share opens the
   Android chooser with only the selection and leaves the clipboard alone.
   Keep the 256 KiB limit and report oversized selections without truncation.
-- [ ] **Paste into the original pane.** Paste sends clipboard text at the
+- [x] **Paste into the original pane.** Paste sends clipboard text at the
   terminal cursor without replacing selected output or adding Enter.
   Keep bracketed paste, multiline and control-character confirmation,
   and OSC 52 consent. Cancel selection and pending actions on tab or pane
   change, reconnect or resize. Never replay a click or paste.
-- [ ] **Verify and review.** Test mouse modes and text extraction, then
+- [x] **Verify and review.** Test mouse modes and text extraction, then
   exercise LazyGit file and diff clicks, Neovim scrolling and a normal
   shell on Android. Check both keyboard states, output during selection,
   cancelled shares, clipboard contents and switching panes mid-paste.
-  Run `make check`, review the phase and verify the optimized phone build.
+  Run `make check` and review the phase.
+- [ ] Check the optimized build on the ARM64 phone with a personal TUI
+  session, including selection handles and keyboard access.
+
+API 36 debug emulator checks passed with plain SSH and isolated Herdr
+Core. LazyGit opened the tapped file diff and Neovim scrolled both ways.
+The SSH peer received a single press/release pair and no horizontal swipe
+input. Selection stayed fixed during output and extended into history.
+Cancelling Share preserved the previous clipboard text. Removing a pane
+dismissed a multiline paste prompt without sending input. More opened
+the keyboard. Back dismissed selection in a disconnected shell.
+
+Ghostty snapshots are capped at 16 MiB. If a snapshot is unavailable,
+the terminal menu remains available. Copy and Share are limited to
+256 KiB. `make check` passed (18 Rust and 21 JVM tests, lint and both
+builds), as did Rust formatting and Clippy. Review by
+`google/gemini-4-neon` approved in two rounds with all four findings
+resolved. The subsequent Back handler passed the emulator retest.
+`make run` installed and launched the optimized ARM64 build.
 
 ## 5. Finish keyboard and navigation
 

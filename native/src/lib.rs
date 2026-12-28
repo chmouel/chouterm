@@ -166,10 +166,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_frame(
     let Some(data) = with_terminal(&mut env, |t| t.frame(full != 0)) else {
         return null_mut();
     };
+    int_array(&env, &data)
+}
+
+fn int_array(env: &JNIEnv, data: &[i32]) -> jintArray {
     let Ok(array) = env.new_int_array(data.len() as i32) else {
         return null_mut();
     };
-    if env.set_int_array_region(&array, 0, &data).is_err() {
+    if env.set_int_array_region(&array, 0, data).is_err() {
         return null_mut();
     }
     array.into_raw()
@@ -197,6 +201,52 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_paste(
     };
     env.byte_array_from_slice(&encoded)
         .map_or(null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_selectionFrame(
+    mut env: JNIEnv,
+    _: JObject,
+    delta: jint,
+) -> jintArray {
+    with_terminal(&mut env, |t| Ok(t.selection_frame(delta).ok()))
+        .flatten()
+        .map_or(null_mut(), |data| int_array(&env, &data))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_endSelection(
+    mut env: JNIEnv,
+    _: JObject,
+) {
+    with_terminal(&mut env, |t| {
+        t.selection = None;
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_selectedText(
+    env: JNIEnv,
+    _: JObject,
+    start: jint,
+    end: jint,
+    cols: jint,
+) -> jstring {
+    terminal_string(env, |t| {
+        if start < 0 || end < start || cols <= 0 {
+            return None;
+        }
+        t.selection
+            .as_ref()?
+            .extract(
+                (start % cols) as u16,
+                (start / cols) as u32,
+                (end % cols) as u16,
+                (end / cols) as u32,
+            )
+            .ok()
+    })
 }
 
 fn terminal_string(mut env: JNIEnv, read: impl FnOnce(&Terminal) -> Option<String>) -> jstring {

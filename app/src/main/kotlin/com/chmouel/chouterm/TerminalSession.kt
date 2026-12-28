@@ -217,23 +217,34 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
-    fun <T> query(read: TerminalNative.() -> T, result: (T) -> Unit) {
+    fun endSelection() {
         worker.post {
-            if (screen == null) return@post
+            if (grid == null || closed) return@post
+            TerminalNative.endSelection()
+            full = true
+            invalidate()
+        }
+    }
+
+    fun <T> query(read: TerminalNative.() -> T, result: (T) -> Unit) {
+        val channel = layout.value?.channel
+        worker.post {
+            if (screen == null || closed || channel != layout.value?.channel) return@post
             val value = TerminalNative.read()
-            main.post { result(value) }
+            main.post { if (!closed && channel == layout.value?.channel) result(value) }
         }
     }
 
     fun pointer(x: Int, y: Int, lines: Int, localTap: (() -> Unit)? = null) {
         val channel = layout.value?.channel
-        if (!canInput) return
+        val remote = canInput
         worker.post {
             val size = grid ?: return@post
-            if (screen == null) return@post
-            if (!canInput || channel != layout.value?.channel) return@post
-            val bytes = TerminalNative.mouse(x.coerceIn(0, size.cols * size.cellWidth - 1),
-                y.coerceIn(0, size.rows * size.cellHeight - 1), lines)
+            if (closed || screen == null || channel != layout.value?.channel) return@post
+            val bytes = if (remote && canInput) TerminalNative.mouse(
+                x.coerceIn(0, size.cols * size.cellWidth - 1),
+                y.coerceIn(0, size.rows * size.cellHeight - 1), lines,
+            ) else null
             when {
                 bytes != null -> send(bytes)
                 lines != 0 -> {

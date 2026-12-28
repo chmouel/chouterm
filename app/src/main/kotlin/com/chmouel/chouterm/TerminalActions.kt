@@ -66,6 +66,18 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         clipboard.setPrimaryClip(ClipData.newPlainText("ChouTerm", text))
     }
 
+    fun export(text: String?, share: Boolean) {
+        if (text == null || text.toByteArray().size > MAX_BYTES) return notify("Selection too large")
+        if (text.isEmpty()) return notify("No text selected")
+        if (!share) return copy(text)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        try {
+            context.startActivity(Intent.createChooser(send, null))
+        } catch (_: ActivityNotFoundException) {
+            notify("No sharing apps available")
+        }
+    }
+
     fun offerCopy(text: String) {
         if (!view.hasWindowFocus() || dialog?.isShowing == true) return
         show(AlertDialog.Builder(context).setTitle("Copy from terminal?")
@@ -99,12 +111,12 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         show(builder)
     }
 
-    fun menu(line: String, screen: String) {
+    fun menu(line: String, screen: String, uri: String?) {
         val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() })
         items["Show keyboard"] = { view.performClick() }
         if (line.isNotBlank()) items["Copy line"] = { copy(line) }
         items["Copy last output"] = { lastOutput(screen) }
-        items["Select text"] = { select(screen) }
+        if (uri != null) items["Link actions"] = { link(uri) }
         val epoch = view.generation
         items[if (session.suggestions) "Disable suggestions" else "Enable suggestions"] = view::toggleSuggestions
         session.query({ listOfNotNull(metadata(true), metadata(false)) }) { info ->

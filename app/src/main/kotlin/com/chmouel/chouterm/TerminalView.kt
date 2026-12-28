@@ -46,6 +46,8 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     var generation = 0
         private set
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
+    var selection: TerminalSelection? = null
+        private set
     private var scrollPixels = 0f
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
@@ -77,12 +79,16 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             ((height - 2 * inset) / cellHeight).coerceIn(1, 512), cellWidth, cellHeight,
         )
         if (size == grid && drawFrame != null) return
+        selection?.finish()
+        actions.dismiss()
         grid = size
         val epoch = ++generation
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
-                applyFrame(frame.data)
-                frame.clipboard?.let(actions::offerCopy)
+                if (selection == null) {
+                    applyFrame(frame.data)
+                    frame.clipboard?.let(actions::offerCopy)
+                }
             }
         }
         drawFrame = draw
@@ -90,6 +96,8 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     }
 
     private fun disconnect() {
+        showKeyboardOnFocus = false
+        selection?.finish()
         retireEditor()
         actions.dismiss()
         generation++
@@ -97,19 +105,20 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         drawFrame = null
     }
 
-    private fun applyFrame(frame: IntArray) {
+    fun applyFrame(frame: IntArray, frozen: Boolean = false) {
         val cols = frame[0]
         if (rows.size != frame[1]) {
             rows = arrayOfNulls(frame[1])
             wraps = BooleanArray(frame[1])
         }
         bg = frame[2]
-        cursorX = frame[3]
+        cursorX = if (frozen) -1 else frame[3]
         cursorY = frame[4]
         cursorStyle = frame[5]
         cursorColor = frame[6]
         var offset = 7
-        while (offset < frame.size) {
+        val limit = if (frozen) frame.lastIndex else frame.size
+        while (offset < limit) {
             val row = frame[offset++]
             val y = row and 0xffff
             wraps[y] = row and 0x10000 != 0
@@ -167,6 +176,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
                 canvas.drawText(cell.text, (x * cellWidth).toFloat(), top + baseline, ink)
             }
         }
+        selection?.draw(canvas)
         canvas.restore()
     }
 
@@ -177,9 +187,12 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     private var boundChannel = 0L
     private var picking = false
+    private var showKeyboardOnFocus = false
 
     fun bind(channel: Long, blocked: Boolean) {
         if (channel != boundChannel || blocked != picking) {
+            selection?.finish()
+            showKeyboardOnFocus = false
             boundChannel = channel
             picking = blocked
             actions.dismiss()
@@ -187,8 +200,11 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         }
     }
 
-    private fun acceptsInput() = !picking && session.canInput &&
+    private fun canInspect() = selection == null && !picking && drawFrame != null &&
+        (session.canInput || session.state.value is ShellState.Ended) &&
         boundChannel == (session.layout.value?.channel ?: 0L)
+
+    private fun acceptsInput() = canInspect() && session.canInput
 
     private fun retireEditor() {
         editor?.closeConnection()
@@ -218,7 +234,13 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (hasWindowFocus && isFocused) restartEditor() else retireEditor()
+        if (hasWindowFocus && isFocused) {
+            restartEditor()
+            if (showKeyboardOnFocus) {
+                showKeyboardOnFocus = false
+                if (acceptsInput()) keyboard.showSoftInput(this, 0)
+            }
+        } else retireEditor()
     }
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
@@ -285,7 +307,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         }
     }
 
-    private fun visibleText() = buildString {
+    fun visibleText() = buildString {
         for (y in rows.indices) {
             appendRow(y)
             if (!wraps[y]) {
@@ -295,32 +317,74 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         }
     }.trimEnd()
 
+    fun snapColumn(x: Int, y: Int, start: Boolean): Int {
+        val row = rows[y] ?: return x
+        if (start && row[x].flags and SPACER != 0) return (x - 1).coerceAtLeast(0)
+        if (!start && x + 1 < row.size && row[x + 1].flags and SPACER != 0) return x + 1
+        return x
+    }
+
+    fun wordAt(x: Int, y: Int): IntRange {
+        val cols = requireNotNull(grid).cols
+        fun word(i: Int): Boolean {
+            val cell = rows[i / cols]?.get(i % cols) ?: return false
+            return cell.flags and SPACER != 0 || (cell.flags and 32 == 0 && cell.text.isNotBlank())
+        }
+        var a = y * cols + x
+        var b = a
+        if (word(a)) {
+            while (a > 0 && (a % cols != 0 || wraps[a / cols - 1]) && word(a - 1)) a--
+            while (b + 1 < rows.size * cols && ((b + 1) % cols != 0 || wraps[b / cols]) && word(b + 1)) b++
+        }
+        return a..b
+    }
+
+    private fun firstRow(y: Int): Int {
+        var first = y
+        while (first > 0 && wraps[first - 1]) first--
+        return first
+    }
+
+    fun lineAt(y: Int): String {
+        var last = y
+        while (last < rows.lastIndex && wraps[last]) last++
+        return buildString { for (i in firstRow(y)..last) appendRow(i) }.trimEnd()
+    }
+
+    fun lineOffset(x: Int, y: Int) = buildString {
+        for (i in firstRow(y) until y) appendRow(i)
+        appendRow(y, x)
+    }.length
+
+    fun clearSelection() {
+        selection = null
+        session.endSelection()
+        restartEditor()
+        invalidate()
+    }
+
     private fun tap(px: Int, py: Int, longPress: Boolean): Boolean {
-        if (rows.isEmpty()) return performClick()
-        val x = (px / cellWidth).coerceAtLeast(0)
+        val size = grid ?: return true
+        if (rows.isEmpty()) return true
+        val x = (px / cellWidth).coerceIn(0, size.cols - 1)
         val y = (py / cellHeight).coerceIn(rows.indices)
+        if (longPress) {
+            retireEditor()
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            val next = TerminalSelection(this, session, actions, size, inset)
+            selection = next
+            next.begin(x, y)
+            return true
+        }
         val cell = rows[y]?.getOrNull(x)
-        if (!longPress && cell != null && cell.flags and LINK != 0) {
+        if (cell != null && cell.flags and LINK != 0) {
             val epoch = generation
             session.query({ link(x, y) }) { target ->
                 if (epoch == generation && hasWindowFocus() && target != null) actions.link(target)
             }
             return true
         }
-        var first = y
-        while (first > 0 && wraps[first - 1]) first--
-        var last = y
-        while (last < rows.lastIndex && wraps[last]) last++
-        val line = buildString { for (i in first..last) appendRow(i) }.trimEnd()
-        if (longPress) {
-            actions.menu(line, visibleText())
-            return true
-        }
-        val offset = buildString {
-            for (i in first until y) appendRow(i)
-            appendRow(y, x)
-        }.length
-        val link = addressAt(line, offset) ?: return performClick()
+        val link = addressAt(lineAt(y), lineOffset(x, y)) ?: return !session.canInput || performClick()
         actions.link(link)
         return true
     }
@@ -334,7 +398,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         private var vertical: Boolean? = null
         private var startChannel = 0L
         private var epoch = 0
-        private fun valid() = epoch == generation && startChannel == boundChannel && acceptsInput()
+        private fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
 
         override fun onDown(event: MotionEvent): Boolean {
             scrollPixels = 0f
@@ -350,7 +414,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             val y = e.y.toInt() - inset
             val token = generation
             session.pointer(x, y, 0) {
-                if (token == generation && hasWindowFocus() && acceptsInput()) tap(x, y, false)
+                if (token == generation && hasWindowFocus() && canInspect()) tap(x, y, false)
             }
             return true
         }
@@ -372,12 +436,18 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         }
     })
 
-    override fun onTouchEvent(event: MotionEvent) = gestures.onTouchEvent(event)
+    private var selectionTouch = false
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
+        return if (selectionTouch) selection?.touch(event) ?: true else gestures.onTouchEvent(event)
+    }
 
     override fun performClick(): Boolean {
         super.performClick()
         requestFocus()
-        context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)
+        // The More dialog may still own the window until its dismissal completes.
+        showKeyboardOnFocus = !hasWindowFocus()
+        if (!showKeyboardOnFocus) keyboard.showSoftInput(this, 0)
         return true
     }
 }
