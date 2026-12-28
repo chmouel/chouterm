@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
@@ -25,6 +26,7 @@ internal class TerminalView(
     context: Context,
     private val session: TerminalSession,
     private val style: Appearance,
+    private val changeSize: (Int) -> Unit,
     private val switchTab: (String) -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
@@ -164,6 +166,8 @@ internal class TerminalView(
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(bg)
         canvas.save()
+        val scale = previewSize / style.size
+        if (scale != 1f) canvas.scale(scale, scale, focusX, focusY)
         canvas.translate(inset.toFloat(), topInset.toFloat())
         for ((y, row) in rows.withIndex()) {
             if (row == null) continue
@@ -518,6 +522,7 @@ internal class TerminalView(
             pending?.let { removeCallbacks(it) }
             pending = null
             epoch = -1
+            cancelZoom()
         }
 
         override fun onDown(event: MotionEvent): Boolean {
@@ -592,12 +597,53 @@ internal class TerminalView(
     // Let the second contact turn into a scroll or long press until finger-up.
     private val gestures = GestureDetector(context, touches).apply { setOnDoubleTapListener(null) }
 
+    private var previewSize = style.size.toFloat()
+    private var zooming = false
+    private var focusX = 0f
+    private var focusY = 0f
+
+    private fun cancelZoom() {
+        zooming = false
+        previewSize = style.size.toFloat()
+        invalidate()
+    }
+
+    // Preview locally. Reflow the PTY only once, when both fingers are up.
+    private val zoom = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: ScaleGestureDetector) = zooming && canInspect()
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            if (zooming && canInspect()) {
+                focusX = detector.focusX
+                focusY = detector.focusY
+                previewSize = (previewSize * detector.scaleFactor).coerceIn(9f, 22f)
+                invalidate()
+            }
+            return true
+        }
+    }).apply {
+        isQuickScaleEnabled = false
+        isStylusScaleEnabled = false
+    }
+
     private var selectionTouch = false
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
         if (selectionTouch) return selection?.touch(event) ?: true
-        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            touches.cancel()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (!zooming) {
+                touches.cancel()
+                zooming = canInspect() && hasWindowFocus()
+            }
+            MotionEvent.ACTION_CANCEL -> touches.cancel()
+        }
+        zoom.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP && zooming) {
+            val size = previewSize.roundToInt()
+            if (canInspect() && hasWindowFocus() && size != style.size) {
+                zooming = false
+                changeSize(size)
+            } else cancelZoom()
         }
         val handled = gestures.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) touches.finishSwipe(event)

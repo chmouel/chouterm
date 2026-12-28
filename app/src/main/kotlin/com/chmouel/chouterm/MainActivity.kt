@@ -258,7 +258,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 val session = current
                 var terminal by remember { mutableStateOf<TerminalView?>(null) }
                 AndroidView(factory = { context ->
-                    TerminalView(context, session, library.appearance) { model.navigate(session, it) }
+                    TerminalView(context, session, library.appearance, changeSize = { size ->
+                        model.style(model.library.value.appearance.copy(size = size))
+                    }) { model.navigate(session, it) }
                         .also { terminal = it }
                 },
                     update = { it.bind(core?.channel ?: 0L, showing) },
