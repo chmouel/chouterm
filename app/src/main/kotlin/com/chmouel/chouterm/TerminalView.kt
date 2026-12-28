@@ -22,12 +22,48 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal class WorkspaceSwipe(down: MotionEvent, private val density: Float) {
+    private val firstId = down.getPointerId(0)
+    private val x1 = down.getX(0)
+    private val y1 = down.getY(0)
+    private val x2 = down.getX(1)
+    private val y2 = down.getY(1)
+    var horizontal = false
+        private set
+    var action: String? = null
+        private set
+
+    fun track(event: MotionEvent) {
+        val first = event.findPointerIndex(firstId)
+        if (event.pointerCount != 2 || first !in 0..1) {
+            action = null
+            return
+        }
+        val second = 1 - first
+        val dx1 = event.getX(first) - x1
+        val dx2 = event.getX(second) - x2
+        val dy1 = event.getY(first) - y1
+        val dy2 = event.getY(second) - y2
+        val dx = (dx1 + dx2) / 2
+        val drift = maxOf(abs(dx1 - dx2), abs(dy1 - dy2))
+        val parallel = drift <= maxOf(16 * density, abs(dx) * .6f) &&
+            abs(dx) > 1.5f * maxOf(abs(dy1), abs(dy2))
+        // Once both fingers travel together, small changes in span must not resize the terminal.
+        if (parallel && minOf(abs(dx1), abs(dx2)) >= 12 * density) horizontal = true
+        action = when {
+            !parallel || abs(dx) < 56 * density -> null
+            dx < 0 -> "next_workspace"
+            else -> "prev_workspace"
+        }
+    }
+}
+
 internal class TerminalView(
     context: Context,
     private val session: TerminalSession,
     private val style: Appearance,
     private val changeSize: (Int) -> Unit,
-    private val switchTab: (String) -> Unit,
+    private val navigate: (String) -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
     // Ghostty uses the two low style bits for bold and italic.
@@ -108,6 +144,7 @@ internal class TerminalView(
         selection?.finish()
         actions.dismiss()
         grid = size
+        touches.cancel()
         val epoch = ++generation
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
@@ -526,7 +563,7 @@ internal class TerminalView(
         private var startY = 0f
         private var startChannel = 0L
         private var epoch = 0
-        private fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
+        fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
 
         fun cancel() {
             pending?.let { removeCallbacks(it) }
@@ -587,7 +624,7 @@ internal class TerminalView(
             val dx = event.x - startX
             val dy = event.y - startY
             if (abs(dx) >= 56 * density && abs(dx) > 1.5f * abs(dy)) {
-                switchTab(if (dx < 0) "next_tab" else "prev_tab")
+                navigate(if (dx < 0) "next_tab" else "prev_tab")
             }
         }
 
@@ -609,18 +646,24 @@ internal class TerminalView(
 
     private var previewSize = style.size.toFloat()
     private var zooming = false
+    private var workspaceSwipe: WorkspaceSwipe? = null
     private var focusX = 0f
     private var focusY = 0f
 
     private fun cancelZoom() {
         zooming = false
+        workspaceSwipe = null
         previewSize = style.size.toFloat()
         invalidate()
     }
 
     // Preview locally. Reflow the PTY only once, when both fingers are up.
     private val zoom = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(detector: ScaleGestureDetector) = zooming && canInspect()
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            if (!zooming || !canInspect() || workspaceSwipe?.horizontal == true) return false
+            workspaceSwipe = null
+            return true
+        }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             if (zooming && canInspect()) {
@@ -641,16 +684,29 @@ internal class TerminalView(
         if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
         if (selectionTouch) return selection?.touch(event) ?: true
         when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> if (!zooming) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2 && !zooming) {
+                val valid = touches.valid() && hasWindowFocus()
                 touches.cancel()
-                zooming = canInspect() && hasWindowFocus()
-            }
+                zooming = valid
+                if (valid && (session.layout.value?.spaces?.size ?: 0) > 1) {
+                    workspaceSwipe = WorkspaceSwipe(event, density)
+                }
+            } else if (workspaceSwipe?.horizontal == true) {
+                cancelZoom()
+            } else workspaceSwipe = null
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_UP ->
+                if (event.pointerCount == 2) workspaceSwipe?.track(event)
             MotionEvent.ACTION_CANCEL -> touches.cancel()
         }
         zoom.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP && zooming) {
+            val action = workspaceSwipe?.action
+            workspaceSwipe = null
             val size = previewSize.roundToInt()
-            if (canInspect() && hasWindowFocus() && size != style.size) {
+            if (action != null && acceptsInput() && hasWindowFocus()) {
+                cancelZoom()
+                navigate(action)
+            } else if (canInspect() && hasWindowFocus() && size != style.size) {
                 zooming = false
                 changeSize(size)
             } else cancelZoom()
