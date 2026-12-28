@@ -14,6 +14,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -175,9 +176,20 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                     Text("Hosts · ${library.hosts.size}     SSH keys · ${library.keys.size}", style = MaterialTheme.typography.titleLarge)
                     Text("Save an encrypted file with your connections and private keys. Approve each key with biometrics.")
                     Text("Login passwords and key passphrases stay out of the backup.")
-                    Button(enabled = library.keys.isNotEmpty() || library.hosts.isNotEmpty(),
-                        onClick = { creating = true; message = "" }) { Text("Create backup") }
-                    OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Text("Restore from file") }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val button = Modifier.weight(1f).fillMaxHeight()
+                        val padding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                        Button(modifier = button, contentPadding = padding,
+                            enabled = library.keys.isNotEmpty() || library.hosts.isNotEmpty(),
+                            onClick = { creating = true; message = "" }) {
+                            Text("Create backup", textAlign = TextAlign.Center)
+                        }
+                        OutlinedButton(modifier = button, contentPadding = padding,
+                            onClick = { open.launch(arrayOf("*/*")) }) {
+                            Text("Restore from file", textAlign = TextAlign.Center)
+                        }
+                    }
                 }
                 if (!creating && message.isNotEmpty()) Text(message)
             }
