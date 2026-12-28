@@ -22,6 +22,13 @@ class HostsTest {
         }
     }
 
+    @Test fun biometricRejectionIsDistinctFromCancellationAndOtherFailures() {
+        val failure = android.security.keystore.UserNotAuthenticatedException()
+        assertTrue(java.security.ProviderException(failure).authenticationRejected())
+        assertFalse(VaultError("Cancelled").authenticationRejected())
+        assertFalse(java.security.ProviderException("Other failure").authenticationRejected())
+    }
+
     @Test fun pastedKeysPreserveLineBreaksAndRejectIncompleteInput() {
         val header = "-----BEGIN OPENSSH PRIVATE KEY-----"
         val footer = header.replace("BEGIN", "END")

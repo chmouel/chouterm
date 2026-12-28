@@ -108,8 +108,12 @@ private fun Workspace(model: TerminalModel) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                session.state.value = ShellState.Ended((e as? VaultError)?.message
-                    ?: "Cannot unlock the key. Reimport it in SSH keys.")
+                val message = when {
+                    e is VaultError -> e.message.orEmpty()
+                    e.authenticationRejected() -> "Keystore rejected authentication. Try again."
+                    else -> "Cannot unlock the key. Reimport it in SSH keys."
+                }
+                session.state.value = ShellState.Ended(message)
             }
         }
     }

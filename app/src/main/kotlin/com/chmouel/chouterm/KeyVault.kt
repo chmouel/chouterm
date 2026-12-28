@@ -6,6 +6,8 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.security.KeyStoreException
+import android.security.keystore.UserNotAuthenticatedException
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
@@ -26,7 +28,13 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal class VaultError(message: String) : Exception(message)
+internal class VaultError(message: String, val offerHardwareRetry: Boolean = false) : Exception(message)
+
+internal fun Exception.authenticationRejected(): Boolean =
+    generateSequence<Throwable>(this) { it.cause }.any {
+        it is UserNotAuthenticatedException ||
+            (Build.VERSION.SDK_INT >= 33 && it is KeyStoreException && it.requiresUserAuthentication())
+    }
 
 internal object KeyVault {
     private const val STORE = "AndroidKeyStore"
@@ -51,10 +59,13 @@ internal object KeyVault {
 
     fun delete(id: String) = store().deleteEntry(PREFIX + id)
 
-    suspend fun importKey(context: Context, name: String, passphrase: String, text: String): VaultKey {
+    suspend fun importKey(context: Context, name: String, passphrase: String, text: String,
+        preferStrongBox: Boolean): VaultKey {
+        val strongBox = Build.VERSION.SDK_INT >= 30 && preferStrongBox &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         val id = UUID.randomUUID().toString()
         try {
-            val cipher = authorize(context, id, "Save SSH key", name, null)
+            val cipher = authorize(context, id, "Save SSH key", name, null, strongBox)
             return withContext(Dispatchers.IO) {
                 cipher.updateAAD(id.toByteArray())
                 val data = JSONArray(listOf(passphrase, text)).toString().toByteArray()
@@ -63,6 +74,12 @@ internal object KeyVault {
             }
         } catch (e: Exception) {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { delete(id) } }
+            if (e.authenticationRejected()) {
+                if (strongBox) throw VaultError(
+                    "StrongBox rejected authentication. Retry with the device’s hardware-backed Keystore and scan again.",
+                    offerHardwareRetry = true)
+                throw VaultError("Keystore rejected authentication. Unlock the phone and try again.")
+            }
             throw e
         }
     }
@@ -81,7 +98,7 @@ internal object KeyVault {
     }
 
     private suspend fun authorize(context: Context, id: String, title: String, subtitle: String,
-        bytes: ByteArray?): Cipher {
+        bytes: ByteArray?, strongBox: Boolean = false): Cipher {
         if (Build.VERSION.SDK_INT < 30) throw VaultError("SSH keys require Android 11 or later.")
         val strong = BiometricManager.Authenticators.BIOMETRIC_STRONG
         if (context.getSystemService(BiometricManager::class.java).canAuthenticate(strong) != BiometricManager.BIOMETRIC_SUCCESS)
@@ -90,7 +107,7 @@ internal object KeyVault {
             val alias = PREFIX + id
             val key = if (bytes == null) {
                 try {
-                    generate(alias, context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
+                    generate(alias, strongBox)
                 } catch (_: StrongBoxUnavailableException) { generate(alias, false) }
             } else store().getKey(alias, null) as SecretKey
             val info = SecretKeyFactory.getInstance(key.algorithm, STORE).getKeySpec(key, KeyInfo::class.java) as KeyInfo

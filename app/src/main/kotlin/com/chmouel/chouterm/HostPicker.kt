@@ -205,6 +205,7 @@ private fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit)
 @Composable
 private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) -> Unit) {
     var name by remember { mutableStateOf("") }
+    var hardwareRetry by remember { mutableStateOf(false) }
     var passphrase by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -268,14 +269,16 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
                 saving = true
                 scope.launch {
                     try {
-                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
+                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized),
+                            preferStrongBox = !hardwareRetry))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        error = (e as? VaultError)?.message ?: "Could not protect this SSH key."
+                        if (e is VaultError && e.offerHardwareRetry) hardwareRetry = true
+                        error = (e as? VaultError)?.message ?: "Could not protect this SSH key (${e.javaClass.simpleName})."
                     } finally { saving = false }
                 }
-            }) { Text("Save key") }
+            }) { Text(if (hardwareRetry) "Retry in Keystore" else "Save key") }
         }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
