@@ -81,6 +81,8 @@ androidComponents {
             inputs.property("rust", rustVersion)
             inputs.files("../hack/build-native", "../native/Cargo.toml", "../native/Cargo.lock", "../native/build.rs")
             inputs.dir("../native/src")
+            inputs.dir("../native/vendor/herdr-protocol/src")
+            inputs.file("../native/vendor/herdr-protocol/Cargo.toml")
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildNative, BuildNative::jniDir)
     }

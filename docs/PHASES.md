@@ -8,8 +8,8 @@ to open another shell or close the tab. Closing the last tab opens the
 host picker. A cold start opens a fresh shell on the last trusted host
 if one is selected. Key-based connections prompt for biometrics.
 
-**Next step** — Start Phase 4 with the Herdr Core design review. Keep the
-remaining physical keyboard and alternate-screen checks open. No personal SSH credentials were used for device tests.
+**Phase 4 is in progress.** Implement the Core attachment and verify it
+against an isolated server. Keep the physical keyboard and alternate-screen checks open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -141,11 +141,23 @@ an independent key backup.
 
 ## 4. Attach to Herdr Core
 
-- [ ] Before implementation, iterate with Gemini Neon on several phone UI
-  proposals. Show how each handles spaces, tabs, panes and mobile focus
-  with the keyboard open. Compare tradeoffs, present mockups and agree on
-  a direction with the owner before building it.
+Start with one SSH machine and one workspace. Keep the existing rail,
+use live Herdr titles and omit tab numbers. Defer workspace switching.
 
+Core shares the `herdr-app` document. The desktop stores its view separately.
+On explicit connect, read the remote `~/.config/herdr-app/view.json` with a
+size limit. Resolve `active`, `spaces[active]` and `tabs[tab].focused` against
+the live layout. Treat missing or stale hints as optional. Prefer the last
+valid mobile selection, then the first live terminal in layout order.
+Keep phone focus independent after connection. Reconnect by stable IDs.
+Block input if the chosen terminal disappears until another is selected.
+
+- [x] Design C approved by `google/gemini-4-neon` in two rounds.
+  Show the selected pane beneath the active split tab title in the same
+  rail. Tap that tab for a picker without dismissing the keyboard. Discard
+  pending composition and reject stale input across switches. Confirm
+  shared reordering against the original revision. Disconnect detaches
+  the mobile viewer without stopping programs or changing desktop focus.
 - [ ] Reuse Whipit's standalone `crates/herdr-protocol` with its licences
   and notices. Discover the remote hc socket. Test direct Unix socket
   forwarding and the `hc connect` exec fallback.
