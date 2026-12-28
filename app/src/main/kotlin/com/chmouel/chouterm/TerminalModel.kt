@@ -14,8 +14,8 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val retiredKeys = mutableSetOf<String>()
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
-    val tabs = MutableStateFlow(listOf(TerminalSession()))
-    val selected = MutableStateFlow(tabs.value.first())
+    val tabs = MutableStateFlow(emptyList<TerminalSession>())
+    val selected = MutableStateFlow<TerminalSession?>(null)
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
 
@@ -81,13 +81,13 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(host: Profile) {
         val current = library.value
-        tabs.value.filter { it.host?.id == host.id }.forEach(::close)
+        tabs.value.filter { it.host.id == host.id }.forEach(::close)
         update(library.value.copy(hosts = current.hosts - host))
     }
 
-    fun select(session: TerminalSession) {
+    fun select(session: TerminalSession?) {
         selected.value = session
-        val id = session.host?.id.orEmpty()
+        val id = session?.host?.id.orEmpty()
         if (library.value.last != id) update(library.value.copy(last = id))
     }
 
@@ -102,21 +102,20 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val current = tabs.value
         val from = current.indexOf(session)
         val to = from + offset
-        if (from <= 0 || to !in 1..current.lastIndex) return
+        if (from < 0 || to !in current.indices) return
         tabs.value = current.toMutableList().apply { add(to, removeAt(from)) }
     }
 
     fun close(session: TerminalSession) {
-        if (session.host == null) return
         val index = tabs.value.indexOf(session)
         if (index < 0) return
         tabs.value -= session
-        if (selected.value == session) select(tabs.value[(index - 1).coerceAtLeast(0)])
+        if (selected.value == session) select(tabs.value.getOrNull((index - 1).coerceAtLeast(0)))
         session.close()
     }
 
     fun trust(session: TerminalSession, fingerprint: String) {
-        val host = session.host ?: return
+        val host = session.host
         if (selected.value != session || session.state.value != ShellState.Trust(fingerprint)) return
         val current = library.value
         val same = current.hosts.filter { it.endpoint == host.endpoint }

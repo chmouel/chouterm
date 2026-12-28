@@ -58,7 +58,7 @@ internal fun HostPicker(model: TerminalModel, library: Library, dismiss: () -> U
                 val saved = model.save(host, password)
                 saving = false
                 if (saved == null) return@launch
-                if (existing) model.tabs.value.filter { it.host?.id == host.id }.forEach(model::close)
+                if (existing) model.tabs.value.filter { it.host.id == host.id }.forEach(model::close)
                 model.open(saved)
                 dismiss()
             }

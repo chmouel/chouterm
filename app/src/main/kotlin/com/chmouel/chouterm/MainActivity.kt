@@ -46,14 +46,14 @@ private fun Workspace(model: TerminalModel) {
     val library by model.library.collectAsState()
     val loaded by model.loaded.collectAsState()
     val tabs by model.tabs.collectAsState()
-    val current by model.selected.collectAsState()
-    val status by key(current.id) { current.state.collectAsState() }
+    val current = model.selected.collectAsState().value
+    val status = current?.let { key(it.id) { it.state.collectAsState().value } }
     val error by model.error.collectAsState()
-    var hosts by remember { mutableStateOf(false) }
+    var hosts by remember(current == null) { mutableStateOf(current == null) }
     var settings by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     val rail = rememberLazyListState()
-    LaunchedEffect(current) { rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0)) }
+    LaunchedEffect(current) { if (current != null) rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0)) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -65,7 +65,7 @@ private fun Workspace(model: TerminalModel) {
             }
             LazyRow(Modifier.weight(1f), state = rail) {
                 itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
-                    val color = tab.host?.let { hostColors[it.color] } ?: Color(0xff70debd)
+                    val color = hostColors[tab.host.color]
                     var menu by remember { mutableStateOf(false) }
                     Box {
                         Column(Modifier.combinedClickable(
@@ -73,7 +73,7 @@ private fun Workspace(model: TerminalModel) {
                             onLongClickLabel = "Tab actions",
                             onLongClick = { menu = true },
                         ).height(48.dp).widthIn(64.dp, 150.dp), verticalArrangement = Arrangement.Center) {
-                            Text(tab.host?.let { "$index  ${it.name}" } ?: "Local",
+                            Text("${index + 1}  ${tab.host.name}",
                                 Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 color = if (current == tab) color else color.copy(alpha = .65f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
@@ -83,51 +83,56 @@ private fun Workspace(model: TerminalModel) {
                             val host = tab.host
                             DropdownMenuItem(text = { Text("New shell") }, enabled = loaded, onClick = {
                                 menu = false
-                                if (host == null) hosts = true else model.open(host)
+                                model.open(host)
                             })
-                            if (host != null) {
-                                DropdownMenuItem(text = { Text("Move left") }, enabled = index > 1, onClick = {
-                                    menu = false
-                                    model.move(tab, -1)
-                                })
-                                DropdownMenuItem(text = { Text("Move right") }, enabled = index < tabs.lastIndex, onClick = {
-                                    menu = false
-                                    model.move(tab, 1)
-                                })
-                                HorizontalDivider()
-                                DropdownMenuItem(text = { Text("Close tab", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { menu = false; closing = tab })
-                            }
+                            DropdownMenuItem(text = { Text("Move left") }, enabled = index > 0, onClick = {
+                                menu = false
+                                model.move(tab, -1)
+                            })
+                            DropdownMenuItem(text = { Text("Move right") }, enabled = index < tabs.lastIndex, onClick = {
+                                menu = false
+                                model.move(tab, 1)
+                            })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Close tab", color = MaterialTheme.colorScheme.error) },
+                                onClick = { menu = false; closing = tab })
                         }
                     }
                 }
             }
         }
-        when (val state = status) {
-            ShellState.Connecting -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = {
-                    val host = current.host ?: return@TextButton
-                    model.close(current)
-                    model.open(host)
-                }) { Text("New shell") }
+        if (current == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (loaded) Button(onClick = { hosts = true }) { Text("Open SSH hosts") }
+                else if (error == null) CircularProgressIndicator()
             }
-            else -> Unit
-        }
-        key(current.id, library.appearance) {
-            val session = current
-            AndroidView(factory = { TerminalView(it, session, library.appearance) },
-                modifier = Modifier.fillMaxSize().clipToBounds())
+        } else {
+            when (val state = status) {
+                ShellState.Connecting -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = {
+                        val host = current.host
+                        model.close(current)
+                        model.open(host)
+                    }) { Text("New shell") }
+                }
+                else -> Unit
+            }
+            key(current.id, library.appearance) {
+                val session = current
+                AndroidView(factory = { TerminalView(it, session, library.appearance) },
+                    modifier = Modifier.fillMaxSize().clipToBounds())
+            }
         }
     }
-    if (hosts) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
+    if (hosts && loaded) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
     if (settings) Settings(library.appearance, model::style) { settings = false }
-    if (status == ShellState.Locked && !hosts && !settings) {
+    if (current != null && status == ShellState.Locked && !hosts && !settings) {
         val session = current
         val context = LocalContext.current
         LaunchedEffect(session) {
-            val host = requireNotNull(session.host)
+            val host = session.host
             try {
                 val key = library.keys.single { it.id == host.keyId }
                 session.unlock(KeyVault.unlock(context, key, host))
@@ -144,13 +149,13 @@ private fun Workspace(model: TerminalModel) {
         }
     }
     val trust = status as? ShellState.Trust
-    if (trust != null && current.host != null && !hosts && !settings) {
+    if (trust != null && !hosts && !settings) {
         val session = current
-        Confirm("Trust this SSH host?", "${session.host?.endpoint}\n\n${trust.fingerprint}\n\nVerify this fingerprint with the server owner before connecting.",
+        Confirm("Trust this SSH host?", "${session.host.endpoint}\n\n${trust.fingerprint}\n\nVerify this fingerprint with the server owner before connecting.",
             "Trust and connect", { model.close(session) }) { model.trust(session, trust.fingerprint) }
     }
     closing?.let { tab ->
-        Confirm("Close tab ${tabs.indexOf(tab)}?", "This ends the SSH session on ${tab.host?.name}.", "Close",
+        Confirm("Close tab ${tabs.indexOf(tab) + 1}?", "This ends the SSH session on ${tab.host.name}.", "Close",
             { closing = null }) {
             closing = null
             model.close(tab)

@@ -20,10 +20,10 @@ internal sealed interface ShellState {
     data class Ended(val message: String) : ShellState
 }
 
-internal class TerminalSession(val host: Profile? = null, private val share: Long = 0) : AutoCloseable {
+internal class TerminalSession(val host: Profile, private val share: Long = 0) : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
-    val state = MutableStateFlow<ShellState>(if (host == null) ShellState.Active else ShellState.Connecting)
+    val state = MutableStateFlow<ShellState>(ShellState.Connecting)
     @Volatile private var closed = false
     private var reader: Thread? = null
     private var appearance: Appearance? = null
@@ -37,13 +37,12 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
     private var full = false
     private var scheduled = false
     private var dirty = false
-    private val loop = LocalTerminal(worker, ::output)
 
     fun unlock(credentials: Pair<String, String>) {
         worker.post {
             if (closed || state.value != ShellState.Locked) return@post
             state.value = ShellState.Connecting
-            connect(requireNotNull(host), requireNotNull(grid), credentials)
+            connect(host, requireNotNull(grid), credentials)
         }
     }
 
@@ -107,7 +106,7 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
 
     private fun send(bytes: ByteArray) {
         if (!active || bytes.isEmpty()) return
-        if (host == null) loop.input(bytes) else if (!SshNative.send(id, bytes)) end()
+        if (!SshNative.send(id, bytes)) end()
     }
 
     fun attach(size: Grid, style: Appearance, draw: (TerminalFrame) -> Unit) {
@@ -117,7 +116,7 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
             if (size != grid) {
                 TerminalNative.resize(size.cols, size.rows, size.cellWidth, size.cellHeight)
                 grid = size
-                if (!first && host != null && active && !SshNative.resize(id, size.cols, size.rows,
+                if (!first && active && !SshNative.resize(id, size.cols, size.rows,
                         size.cols * size.cellWidth, size.rows * size.cellHeight)) end()
             }
             if (style != appearance) {
@@ -126,9 +125,7 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
             }
             screen = draw
             full = true
-            if (first) {
-                if (host == null) loop.start() else connect(host, size)
-            }
+            if (first) connect(host, size)
             invalidate()
         }
     }
@@ -203,7 +200,7 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
 
     private fun invalidate() {
         val replies = TerminalNative.replies()
-        if (replies.isNotEmpty()) { if (host == null) loop.reply(replies) else send(replies) }
+        if (replies.isNotEmpty()) send(replies)
         dirty = true
         scheduleFrame()
     }
@@ -233,7 +230,7 @@ internal class TerminalSession(val host: Profile? = null, private val share: Lon
 
     override fun close() {
         closed = true
-        if (host != null) SshNative.close(id)
+        SshNative.close(id)
         worker.post {
             reader?.interrupt()
             screen = null
