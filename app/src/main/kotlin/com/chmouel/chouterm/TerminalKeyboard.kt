@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +55,9 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: B
     val click by rememberUpdatedState(onClick)
     var repeated by remember(key) { mutableStateOf(false) }
     if (key.id in repeating) {
+        LaunchedEffect(source) {
+            source.interactions.collect { if (it is PressInteraction.Cancel) repeated = false }
+        }
         LaunchedEffect(pressed) {
             if (pressed) {
                 repeated = false
@@ -71,7 +75,7 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, active: Boolean, locked: B
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val title = if (key.id.isEmpty()) key.label else key.id.replace('_', ' ')
-    Box(Modifier.fillMaxWidth().widthIn(min = size.width.dp).height(size.height.dp)
+    Box(Modifier.fillMaxWidth().widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
         .background(color, RoundedCornerShape(size.radius.dp))
         .semantics { contentDescription = title }
         .clickable(interactionSource = source, indication = null) {

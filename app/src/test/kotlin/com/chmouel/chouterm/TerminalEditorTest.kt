@@ -23,10 +23,18 @@ class TerminalEditorTest {
     private var focused = true
     private var resets = 0
 
-    private fun connect(): InputConnection = TerminalEditor(
+    private fun connect(shortcut: (String) -> Boolean = { false }): InputConnection = TerminalEditor(
         View(RuntimeEnvironment.getApplication()), { focused }, changes::add,
-        { keys.add(it.keyCode) }, pastes::add, { resets++ },
+        { keys.add(it.keyCode) }, pastes::add, { resets++ }, shortcut,
     ).connection()
+
+    @Test fun modifiedCompositionRestartsBeforeTheNextLetter() {
+        val ime = connect { it == "c" }
+        assertTrue(ime.setComposingText("c", 1))
+        assertEquals(1, resets)
+        connect().commitText("d", 1)
+        assertEquals(listOf(Edit(insert = "d")), changes)
+    }
 
     @Test fun onlyLiteralInputAsksForPrivateKeyboardMode() {
         val info = EditorInfo()

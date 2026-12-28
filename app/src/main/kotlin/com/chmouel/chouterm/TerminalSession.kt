@@ -31,6 +31,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     private var reader: Thread? = null
     private var appearance: Appearance? = null
     val active get() = !closed && state.value == ShellState.Active
+    @Volatile var showKeyboard = false
     var suggestions = true
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
@@ -143,6 +144,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         if (!canInput || layout.value != current) return
         val command = org.json.JSONObject().put("action", action).put("channel", current.channel)
             .put("version", current.version).put("nonce", java.util.UUID.randomUUID().toString()).toString()
+        showKeyboard = action == "new_tab"
         switchTarget(command)
     }
 
@@ -169,6 +171,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
         val next = try { CoreLayout.decode(bytes) } catch (_: Exception) { return end() }
         val changed = next.channel != layout.value?.channel
+        if (next.notice != null || next.focus == null) showKeyboard = false
         layout.value = next
         if (changed) {
             TerminalNative.close()

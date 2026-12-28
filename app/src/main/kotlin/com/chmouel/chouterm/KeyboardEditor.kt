@@ -219,13 +219,12 @@ private fun EditableRows(layout: KeyboardLayout, activeRow: Int, selected: Slot?
     select: (Slot?) -> Unit, swap: (Slot, Slot) -> Unit) {
     val bounds = remember(layout) { mutableMapOf<Slot, Rect>() }
     var target by remember(layout) { mutableStateOf<Slot?>(null) }
-    val scroll = rememberScrollState()
     for ((r, keys) in layout.rows.withIndex()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { row(r) }, modifier = Modifier.width(44.dp)) {
                 Text("${r + 1}", color = if (r == activeRow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 keys.forEachIndexed { index, key ->
                     val at = Slot(r, index)
                     val active = at == target || at == selected

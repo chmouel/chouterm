@@ -334,7 +334,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         if (!acceptsInput()) return super.onKeyDown(code, event)
-        if (code == KeyEvent.KEYCODE_DEL && event.hasNoModifiers()) {
+        if (code == KeyEvent.KEYCODE_DEL && modifiers == 0 && event.hasNoModifiers()) {
             if (editor?.deleteSurroundingText(1, 0) == true) return true
         }
         if (event.isCtrlPressed && event.isShiftPressed) {

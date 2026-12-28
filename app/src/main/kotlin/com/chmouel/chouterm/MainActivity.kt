@@ -194,6 +194,12 @@ private fun Workspace(model: TerminalModel, resumed: Boolean) {
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 val view = terminal
                 if (view != null && status == ShellState.Active) key(core?.channel) {
+                    LaunchedEffect(view) {
+                        if (session.showKeyboard && (!session.host.core || focused != null)) {
+                            session.showKeyboard = false
+                            view.performClick()
+                        }
+                    }
                     var snippets by remember { mutableStateOf(false) }
                     var jump by remember { mutableStateOf(false) }
                     TerminalKeyboard(library.keyboard, view) { action ->

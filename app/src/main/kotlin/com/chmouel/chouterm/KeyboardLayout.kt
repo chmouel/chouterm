@@ -101,7 +101,7 @@ internal data class KeyboardLayout(
             require(resolved.isNotEmpty() && resolved.length <= 32) { "Enter a prefix of 1–32 characters" }
             prefixBytes(resolved)
             val layout = KeyboardLayout(rows, size, resolved)
-            require(layout.json().length <= 65536) { "Encoded layout exceeds 64 KiB" }
+            require(layout.configJson().length <= 65536) { "Encoded layout exceeds 64 KiB" }
             return layout
         }
 
@@ -116,6 +116,7 @@ internal data class KeyboardLayout(
                     require(keys.size < 100) { "Up to 100 keys per row" }
                     if (reader.peek() == JsonToken.STRING) {
                         val id = reader.nextString()
+                        require(id.length <= 64) { "$where — key name exceeds 64 characters" }
                         require(id in keyLabels || (id.startsWith("prefix+") && id.length > 7)) { "$where — unknown key $id" }
                         keys.add(ToolbarKey(id))
                     } else {
@@ -130,6 +131,7 @@ internal data class KeyboardLayout(
                         }
                         reader.endObject()
                         val label = fields["label"].orEmpty()
+                        require(label.length <= 64) { "$where — label exceeds 64 characters" }
                         val send = fields["send"].orEmpty()
                         require(label.isNotBlank() && send.isNotEmpty() && send != "prefix+") { "$where — missing label or sequence" }
                         keys.add(ToolbarKey("", label, send))

@@ -112,7 +112,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         open(host, session.layout.value?.focus?.encode() ?: host.focus)
     }
 
-    fun open(host: Profile, resume: String = "") {
+    fun open(host: Profile, resume: String = "", showKeyboard: Boolean = false) {
         if (host.core) {
             tabs.value.firstOrNull { it.host.id == host.id }?.let {
                 select(it)
@@ -122,6 +122,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }
         val sibling = tabs.value.firstOrNull { it.host == host && it.state.value == ShellState.Active }
         val session = TerminalSession(host, sibling?.id ?: 0, resume)
+        session.showKeyboard = showKeyboard
         tabs.value += session
         select(session)
     }
@@ -133,7 +134,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         if (layout == null) {
             val shells = tabs.value.filterNot { it.host.core }
             when (action) {
-                "new_tab" -> open(session.host)
+                "new_tab" -> open(session.host, showKeyboard = true)
                 "prev_tab", "next_tab" -> select(shells[Math.floorMod(shells.indexOf(session) + step, shells.size)])
                 else -> error.value = "This shortcut requires Herdr Core"
             }

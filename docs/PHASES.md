@@ -2,9 +2,9 @@
 
 ## Current handoff
 
-**Phase 5 is in progress.** Implement the two-row Whipit keyboard,
-JSON layout editor, prefix shortcuts and searchable snippets. Keep
-the Phase 4.1 hands-on phone check open.
+**Phase 5 is in progress.** The configurable keyboard and snippets are on
+the phone. Next verify Gboard, repeat gestures and navigation on hardware.
+Keep the Phase 4.1 hands-on phone check open.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -246,13 +246,42 @@ resolved. The subsequent Back handler passed the emulator retest.
   workspace and agent navigation, and attention indicators.
 - [x] Verify Whipit layout JSON, aligned columns, key sizes, macro
   escapes, configurable prefix sequences and snippet persistence on the JVM.
-- [ ] Persist two aligned key rows with a navigation block, drag-and-drop
-  editor, Min/S/M/L sizing, labels and escape macros. Test Ctrl, Alt, Shift,
+- [x] Import two keyboard rows from JSON, preview them in the visual
+  editor and send a prefix shortcut and a saved snippet over SSH.
+- [ ] Check drag-and-drop, Min/S/M/L sizing, labels and escape macros
+  on the phone. Test Ctrl, Alt, Shift,
   Escape, Tab, arrows, Home, End, Backspace, autocomplete, hold-to-repeat
   and backtick shortcuts.
 - [ ] Open the keyboard in new tabs. Check double-tap versus scroll, Gboard
   composition and corrections, hardware modifiers, rotation and visible top
   rows above the IME. Switch tabs mid-composition and verify input isolation.
+
+Settings → Keyboard accepts two Whipit rows or an object with a prefix.
+Importing just the rows retains the current prefix. The default is Ctrl+B.
+For example, the following layout sends Ctrl+B followed by k when WK is
+pressed. SSH and Herdr Core both send those bytes directly to the terminal.
+Use `prev_workspace` for a Core navigation action instead.
+
+```json
+{
+  "prefix": "ctrl+b",
+  "rows": [
+    ["keyboard", "esc", "ctrl", {"label": "WK", "send": "prefix+k"}],
+    ["enter", "tab", "shift", "snippets"]
+  ]
+}
+```
+
+On the API 36 debug emulator, a file import and visual preview produced
+`02 6b` on a disposable SSH server. Escape, Tab and a saved snippet with
+Enter also arrived intact. A Core pane echoed ^Bk. TC opened Gboard in a
+new shell with the source directory. Switching back and typing Ctrl+A then
+d produced ^Ad. Dragging Esc onto Ctrl swapped their positions.
+
+`make check` passed with 26 JVM tests, 19 Rust
+tests, lint and both builds. `make run` installed the optimized phone build.
+Keyboard review by `google/gemini-4-neon` approved in round 2 with no open
+findings after fixes to composition, modified Backspace and repeat cancellation.
 
 ## 6. Jump, copy and share
 
