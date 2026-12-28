@@ -13,7 +13,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +36,8 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent
     val size = layout.size
     val columns = remember(layout) { layout.columns() }
     if (columns.isEmpty()) return
+    val background = MaterialTheme.colorScheme.surfaceContainerHigh
+    val ink = if (background.luminance() < .5f) accent else Color.Black.copy(alpha = .58f).compositeOver(accent)
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
         .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -41,7 +48,7 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent
                     if (key == null) Spacer(Modifier.height(size.height.dp)) else {
                         val bit = modifierBits[key.id] ?: 0
                         val active = view.modifiers and bit != 0 || (key.id == "autocomplete" && !view.suggestions)
-                        KeyButton(key, size, accent, active, view.locked and bit != 0) {
+                        KeyButton(key, size, ink, active, view.locked and bit != 0) {
                             if (key.id in actionLabels || key.id == "snippets") action(key.id)
                             else view.press(key, layout.prefix)
                         }
@@ -53,7 +60,7 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent
 }
 
 @Composable
-private fun KeyButton(key: ToolbarKey, size: KeySize, accent: Color, active: Boolean, locked: Boolean, onClick: () -> Unit) {
+private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolean, locked: Boolean, onClick: () -> Unit) {
     val source = remember(key) { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
@@ -74,26 +81,24 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, accent: Color, active: Boo
             }
         }
     }
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
-    val color = when {
-        pressed -> accent.copy(alpha = .82f)
-        locked -> accent
-        active -> accent.copy(alpha = if (dark) .22f else .55f)
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
+    val tint = if (pressed) lerp(ink, MaterialTheme.colorScheme.onSurface, .3f) else ink
     val title = if (key.id.isEmpty()) key.label else key.id.replace('_', ' ')
     Box(Modifier.fillMaxWidth().widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
-        .background(color, RoundedCornerShape(size.radius.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(size.radius.dp))
+        .drawBehind {
+            if (active) {
+                val y = this.size.height - 3.dp.toPx()
+                if (locked) {
+                    val half = 4.dp.toPx()
+                    drawLine(tint, Offset(center.x - half, y), Offset(center.x + half, y), 2.dp.toPx(), StrokeCap.Round)
+                } else drawCircle(tint, 1.25.dp.toPx(), Offset(center.x, y))
+            }
+        }
         .semantics { contentDescription = title }
         .clickable(interactionSource = source, indication = null) {
             if (!repeated) click()
             repeated = false
         }.padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
-        val tint = when {
-            locked || pressed -> Color(0xff101318)
-            active && dark -> accent
-            else -> MaterialTheme.colorScheme.onSurface
-        }
         val icon = keyIcon(key.id, active)
         if (icon != null) {
             KeyIcon(icon, null, (size.symbol + 3).dp, tint)
