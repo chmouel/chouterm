@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export ANDROID_NDK_HOME=$1
+out=$2
+shift 2
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$root/build/native
+export ZIG_GLOBAL_CACHE_DIR=$work/zig-cache
+version=1.1.0
+vt=libghostty-vt-$version
+toolchain=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+
+mkdir -p "$work"
+cd "$work"
+exec 9>build.lock
+flock 9
+fetch() {
+    local name=$1 checksum=$2
+    if ! echo "$checksum  $name.tar.gz" | sha256sum --check --status 2>/dev/null; then
+        curl --fail --location --retry 3 --output "$name.tar.gz.part" \
+            "https://release.files.ghostty.org/libghostty-vt/$version/$name.tar.gz"
+        echo "$checksum  $name.tar.gz.part" | sha256sum --check
+        mv "$name.tar.gz.part" "$name.tar.gz"
+    fi
+    if [[ ! -d $name ]]; then
+        local stage
+        stage=$(mktemp -d .unpack.XXXXXXXX)
+        tar -xzf "$name.tar.gz" -C "$stage"
+        mv "$stage/$name" "$name"
+        rmdir "$stage"
+    fi
+}
+fetch "$vt" e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
+fetch "$vt-deps" a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+
+for abi in "$@"; do
+    case "$abi" in
+        arm64-v8a) arch=aarch64 ;;
+        x86_64) arch=x86_64 ;;
+    esac
+    target=$arch-linux-android
+    cd "$work/$vt"
+    zig build --system "../$vt-deps" -Dtarget="$target.26" -Dcpu=baseline \
+        -Doptimize=ReleaseFast -Dsimd=false -p "../$abi"
+
+    cd "$root/native"
+    export CARGO_TARGET_DIR="$work/cargo"
+    linker="$toolchain/${target}26-clang"
+    flags="-C linker=$linker -C link-arg=-Wl,-z,max-page-size=16384"
+    export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$toolchain/../sysroot --target=${target}26"
+    GHOSTTY_DIR="$work/$abi" RUSTFLAGS="$flags" \
+        cargo build --locked --release --target "$target"
+    install -Dm755 "$CARGO_TARGET_DIR/$target/release/libchouterm.so" "$out/$abi/libchouterm.so"
+done

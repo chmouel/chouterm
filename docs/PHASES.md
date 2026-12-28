@@ -1,0 +1,137 @@
+# ChouTerm phases
+
+## Current handoff
+
+**Phase 2 is in progress.** Gradle builds Rust and Ghostty. The debug APK
+and optimized phone APK both launch and call the native version API.
+
+**Next step** — Exercise RenderState with recorded output and a local input
+loop. Check rendering and input on the phone before expanding the UI.
+
+Keep this handoff short. Replace it as work progresses. Check off each item
+only after verifying it and leave a brief result under each completed phase.
+Include the device and build variant for device checks.
+
+## 1. Bootstrap the Android and native builds
+
+- [x] Adapt Liseur's wrapper and version catalog. Build debug, optimized
+  and release under one application ID, `com.chmouel.chouterm`.
+- [x] Verify `make check release-apk bundle` in a clean source copy without
+  release credentials, local properties or sibling checkouts. Lint reported
+  seven warnings and no errors. There are no JVM tests yet.
+- [x] Verify in-place updates and phone selection. On the API 36
+  `medium_phone` emulator, `make run-bg` launched debug. With a simulated
+  phone serial routed to that emulator, `make run` launched optimized
+  with the same app UID and first install time. `hack/test-phone` covers
+  selection, wireless serials and failed installs. `make logcat` returned
+  app logs and `make run-emulator` streamed video to headless scrcpy.
+- [x] Run `make run` and `make logcat` on the API 37 ARM64 phone. The
+  optimized process started and logged while the phone was locked.
+- [x] Build libghostty-vt 1.1.0 with Zig 0.17.1 and Rust through Gradle
+  and NDK 27.1. Both ABIs export the JNI method and use 16 KiB alignment.
+  The x86_64 debug emulator displayed the version returned by Ghostty.
+  `make check`, Clippy, rustfmt and ShellCheck passed.
+
+Phase 1 review approved in one round by `google/gemini-4-neon`. The build
+now tracks compiler versions, generates JNI libraries per variant and stages
+downloads before unpacking. The version API guarantees a non-null pointer.
+`make clean` preserves the native cache in `build/native/`.
+
+## 2. Prove the terminal on a phone
+
+Use recorded output and a local input loop so rendering can be tested
+independently of SSH.
+
+- [ ] Feed bytes on a native worker. Use Ghostty for emulation, scrollback,
+  modes and input encoding. Batch changed RenderState rows across JNI.
+  Render with a hardware-accelerated Canvas in a custom Android View.
+- [ ] On a physical phone check combining marks, wide glyphs, colours,
+  cursor, alternate screen and scrolling. Test hardware and soft input,
+  terminal replies, rotation and IME resizing with grid and cell dimensions.
+- [ ] Replay heavy output and record frame responsiveness. Check inactive
+  sessions keep processing bytes without continuous drawing. Resolve
+  rendering and input failures before building the rest of the interface.
+
+## 3. Use a plain SSH shell
+
+- [ ] Implement SSH with Rust, Tokio and russh. Save named, colour-coded
+  hosts, usernames and ports. Test password and key authentication, failures,
+  first-use fingerprint confirmation and changed host keys.
+- [ ] Open the last active terminal when possible. Keep hosts and settings
+  reachable. Use DataStore for preferences including font, size, colour
+  scheme, cursor and scrollback. Keep credentials encrypted separately.
+- [ ] Run independent shell channels in tabs. Exercise clipboard, resize,
+  tab switching and Neovim. Disconnect one shell and verify the app offers
+  a new shell without disturbing the other.
+
+## 4. Attach to Herdr Core
+
+- [ ] Reuse Whipit's standalone `crates/herdr-protocol` with its licences
+  and notices. Discover the remote hc socket. Test direct Unix socket
+  forwarding and the `hc connect` exec fallback.
+- [ ] Discover spaces, tabs and panes. Bound output and send keystrokes as
+  attachment DATA. Test shared layout edits alongside desktop changes,
+  including unknown document fields and independent mobile focus.
+- [ ] Test missing terminals, network loss and suspend/resume, including a
+  reconnect completed during suspension. Verify focused-first recovery and
+  no duplicate input or mutations. Exercise Claude Code and Codex remotely.
+
+## 5. Finish keyboard and navigation
+
+- [ ] Add scrollable tab and pane rails with live titles and automatic
+  scrolling to the selection. Test focus retention, new tabs inheriting
+  the working directory without a naming prompt, moves between spaces,
+  workspace and agent navigation, and attention indicators.
+- [ ] Persist two aligned key rows with a navigation block, drag-and-drop
+  editor, Min/S/M/L sizing, labels and escape macros. Test Ctrl, Alt, Shift,
+  Escape, Tab, arrows, Home, End, Backspace, autocomplete, hold-to-repeat
+  and backtick shortcuts.
+- [ ] Open the keyboard in new tabs. Check double-tap versus scroll, Gboard
+  composition and corrections, hardware modifiers, rotation and visible top
+  rows above the IME. Switch tabs mid-composition and verify input isolation.
+
+## 6. Jump, copy and share
+
+- [ ] Search connected hosts, spaces and tabs from the TG jump sheet with
+  host colours and creation actions. Persist searchable snippets with a
+  title, command and optional Enter.
+- [ ] Copy the last output using OSC 133 and join wrapped lines. Offer
+  manual selection for missing or expired markers. Test selection, search,
+  external links and pinch-to-zoom.
+- [ ] Accept shares and picker files via russh-sftp. Check type, owner and
+  permissions of `/tmp/s` and avoid filename collisions. After a successful
+  upload, insert the quoted path only into the original terminal. Save history only
+  after the terminal write completes. Test failures and tab changes.
+
+## 7. Verify performance and release tooling
+
+- [ ] Run native and Android tests, lint, `make check` and device scenarios
+  via `make e2e`. Compare frame responsiveness with phase 2 and measure idle
+  battery and memory with multiple sessions. Record any unverified checks.
+- [ ] Adapt Liseur's pass-based signing helpers, ignored local properties
+  and CI secret references. Verify `make release-apk`, `make bundle`, APK
+  identity, version allocation and release notes.
+- [ ] Test nightly builds, prerelease retention and patch/minor release
+  workflows offline. Verify `make nightly` and `make release VERSION=patch`
+  or `VERSION=minor` target ChouTerm without dispatching them.
+
+## References
+
+- `../liseur` provides `DEVELOPER.md`, `app/build.gradle.kts`, `Makefile`,
+  `hack/` and `.github/workflows/`.
+- `../whipit` branch `feat/configurable-terminal-keyboard-integrated` at
+  `d78691b2130778a2224986989e7695cdbc340f19` defines behaviour. Consult
+  `src/components/TerminalScreen.tsx`,
+  `src/components/TerminalKeyboardEditorModal.tsx`,
+  `src/lib/terminalKeyboard.ts`, `__tests__/terminalKeyboard.test.ts`,
+  `src/services/terminalSnippets.ts` and `scripts/sync-terminal-assets.ts`.
+  See `packages/expo-whip-terminal-input/` for IME tests and
+  `packages/react-native-whip-ssh/rust/` for transport behaviour.
+- [Ghostty build](https://libghostty.org/vt/installing.html),
+  [rendering API](https://libghostty.org/vt/first-terminal.html) and
+  [Android discussion](https://github.com/ghostty-org/ghostty/discussions/11370).
+
+Start fresh without Whipit data migration. Keep the scope to native Android,
+plain SSH and Herdr Core. Omit legacy Herdr, standalone chat, voice, AI
+services, embedded browsing, Git integrations, billing, telemetry,
+notifications, Tailcat and cloud services.

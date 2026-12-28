@@ -1,0 +1,99 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "com.chmouel.chouterm"
+    ndkVersion = "27.1.12297006"
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+
+    defaultConfig {
+        applicationId = "com.chmouel.chouterm"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    buildTypes {
+        debug {
+            ndk.abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+        release {
+            ndk.abiFilters += listOf("arm64-v8a", "x86_64")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+        create("optimized") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            ndk.abiFilters.remove("x86_64")
+            proguardFiles("proguard-optimized.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+    }
+}
+
+abstract class BuildNative : Exec() {
+    @get:OutputDirectory abstract val jniDir: DirectoryProperty
+    @get:Input abstract val abis: ListProperty<String>
+    @get:Internal abstract val ndk: DirectoryProperty
+
+    override fun exec() {
+        args(ndk.get().asFile, jniDir.get().asFile, *abis.get().toTypedArray())
+        super.exec()
+    }
+}
+
+androidComponents {
+    val ndkPath = sdkComponents.ndkDirectory
+    val zigVersion = providers.exec { commandLine("zig", "version") }.standardOutput.asText
+    val rustVersion = providers.exec { commandLine("rustc", "--version") }.standardOutput.asText
+
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val architectures = android.buildTypes.getByName(variant.buildType!!).ndk.abiFilters.sorted()
+        val buildNative = tasks.register<BuildNative>("build${name}Native") {
+            workingDir = rootDir
+            executable = "hack/build-native"
+            ndk.set(ndkPath)
+            abis.set(architectures)
+            inputs.file(ndkPath.map { it.file("source.properties") })
+            inputs.property("zig", zigVersion)
+            inputs.property("rust", rustVersion)
+            inputs.files("../hack/build-native", "../native/Cargo.toml", "../native/Cargo.lock", "../native/build.rs")
+            inputs.dir("../native/src")
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildNative, BuildNative::jniDir)
+    }
+    onVariants(selector().withBuildType("optimized")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+}
