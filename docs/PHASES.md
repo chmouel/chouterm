@@ -7,7 +7,8 @@ the desktop’s focused workspace. Tap the active split tab to pick a pane.
 A long press offers disconnect. Dragging a tab asks before changing the
 shared order. Ordinary SSH hosts still open independent shells.
 
-**Next is Phase 5.** Start with keyboard navigation and focus retention.
+**Next is Phase 4.1.** Start with touch input in LazyGit, then implement
+selection, clipboard actions and sharing before keyboard navigation.
 Keep workspace switching deferred. Physical keyboard and alternate-screen
 checks remain open.
 
@@ -187,6 +188,39 @@ passed. `make run` installed and launched the optimized ARM64 phone build.
 Implementation review by `google/gemini-4-neon` approved in two rounds
 with all five findings resolved.
 
+## 4.1. Touch, select and share terminal text
+
+Implement and verify each step separately on plain SSH and Herdr Core.
+
+- [ ] **Tap and scroll in TUIs.** When the foreground program requests
+  mouse reporting, send a left-button press and release for a completed
+  tap and wheel events for vertical swipes. Use Ghostty's current mouse
+  mode and coordinates. A swipe or hold must never also send a click.
+  Keep ordinary shell taps, link previews and scrollback unchanged.
+  Provide a keyboard action even when the TUI consumes taps.
+- [ ] **Select in place.** Long-press a word to highlight it and show
+  two draggable handles with a floating toolbar. On blank space, make
+  Paste immediately available. Keep selection gestures local even in a
+  mouse-enabled TUI. Hold the displayed text steady while output arrives,
+  allow dragging into available scrollback and return to live output on
+  dismissal. Back or a tap outside cancels without sending input.
+- [ ] **Copy or share.** Offer Copy, Share and Paste directly. Keep Copy
+  line, Copy last output, link actions and suggestions under More. Copy
+  and Share use the same plain text, joining soft wraps and preserving
+  hard breaks, indentation, emoji and wide characters. Share opens the
+  Android chooser with only the selection and leaves the clipboard alone.
+  Keep the 256 KiB limit and report oversized selections without truncation.
+- [ ] **Paste into the original pane.** Paste sends clipboard text at the
+  terminal cursor without replacing selected output or adding Enter.
+  Keep bracketed paste, multiline and control-character confirmation,
+  and OSC 52 consent. Cancel selection and pending actions on tab or pane
+  change, reconnect or resize. Never replay a click or paste.
+- [ ] **Verify and review.** Test mouse modes and text extraction, then
+  exercise LazyGit file and diff clicks, Neovim scrolling and a normal
+  shell on Android. Check both keyboard states, output during selection,
+  cancelled shares, clipboard contents and switching panes mid-paste.
+  Run `make check`, review the phase and verify the optimized phone build.
+
 ## 5. Finish keyboard and navigation
 
 - [x] Center the selected tab within scroll limits. Tap anywhere on a tab
@@ -211,9 +245,8 @@ with all five findings resolved.
 - [ ] Search connected hosts, spaces and tabs from the TG jump sheet with
   host colours and creation actions. Persist searchable snippets with a
   title, command and optional Enter.
-- [ ] Copy the last output using OSC 133 and join wrapped lines. Offer
-  manual selection for missing or expired markers. Test selection, search,
-  external links and pinch-to-zoom.
+- [ ] Verify OSC 133 Copy last output with the in-place selection fallback
+  for missing or expired markers. Test search, external links and pinch-to-zoom.
 - [ ] Accept shares and picker files via russh-sftp. Check type, owner and
   permissions of `/tmp/s` and avoid filename collisions. After a successful
   upload, insert the quoted path only into the original terminal. Save history only
