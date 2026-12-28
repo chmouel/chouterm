@@ -101,7 +101,6 @@ internal class TerminalView(
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
     var selection: TerminalSelection? = null
         private set
-    private var scrollPixels = 0f
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
 
@@ -301,6 +300,7 @@ internal class TerminalView(
 
     private fun modifiedText(value: String): Boolean {
         if (modifiers == 0 || !acceptsInput()) return false
+        touches.stopScroll()
         val mods = takeMods()
         val c = value.single().lowercaseChar()
         val code = when (c) {
@@ -315,6 +315,7 @@ internal class TerminalView(
 
     fun sendMacro(text: String) {
         if (!acceptsInput()) return
+        touches.stopScroll()
         restartEditor()
         clearModifiers()
         session.raw(text)
@@ -322,6 +323,7 @@ internal class TerminalView(
 
     fun press(key: ToolbarKey, prefix: String) {
         if (!acceptsInput()) return
+        touches.stopScroll()
         val id = key.id
         val bit = modifierBits[id]
         if (bit != null) {
@@ -367,6 +369,7 @@ internal class TerminalView(
 
     fun paste(text: String) {
         if (!acceptsInput()) return
+        touches.stopScroll()
         restartEditor()
         session.paste(text)
     }
@@ -395,7 +398,8 @@ internal class TerminalView(
         retireEditor()
         info.configureTerminal(session.suggestions)
         val input = TerminalEditor(
-            this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
+            this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null },
+            { touches.stopScroll(); session.edit(it) },
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
             actions::paste, ::restartEditor, ::modifiedText,
         )
@@ -405,6 +409,7 @@ internal class TerminalView(
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         if (!acceptsInput()) return super.onKeyDown(code, event)
+        touches.stopScroll()
         if (code == KeyEvent.KEYCODE_DEL && modifiers == 0 && event.hasNoModifiers()) {
             if (editor?.deleteSurroundingText(1, 0) == true) return true
         }
@@ -552,13 +557,17 @@ internal class TerminalView(
         const val SPACER = 1 shl 17
     }
 
-    private val touches = object : GestureDetector.SimpleOnGestureListener() {
+    private val touches = object : GestureDetector.SimpleOnGestureListener(), Runnable {
         private val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
         private var pending: Runnable? = null
         private var lastX = 0f
         private var lastY = 0f
         private var secondTap = false
         private var vertical: Boolean? = null
+        private var motion: TerminalScroll? = null
+        private var braking = false
+        private var flingX = 0
+        private var flingY = 0
         private var startX = 0f
         private var startY = 0f
         private var startChannel = 0L
@@ -566,6 +575,7 @@ internal class TerminalView(
         fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
 
         fun cancel() {
+            stopScroll()
             pending?.let { removeCallbacks(it) }
             pending = null
             epoch = -1
@@ -573,6 +583,8 @@ internal class TerminalView(
         }
 
         override fun onDown(event: MotionEvent): Boolean {
+            braking = motion?.gliding == true
+            stopScroll()
             val dx = event.x - lastX
             val dy = event.y - lastY
             secondTap = pending != null && valid() && dx * dx + dy * dy <= slop * slop
@@ -583,7 +595,7 @@ internal class TerminalView(
             }
             startX = event.x
             startY = event.y
-            scrollPixels = 0f
+            motion = TerminalScroll(boundChannel, cellHeight)
             vertical = null
             epoch = generation
             startChannel = boundChannel
@@ -591,7 +603,7 @@ internal class TerminalView(
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (!valid()) return true
+            if (braking || !valid()) return true
             if (secondTap) {
                 if (acceptsInput()) toggleKeyboard()
                 return true
@@ -631,13 +643,36 @@ internal class TerminalView(
         override fun onScroll(first: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
             if (vertical == null) vertical = abs(dy) > abs(dx)
             if (vertical != true || !valid()) return true
-            scrollPixels += dy
-            val lines = (scrollPixels / cellHeight).toInt()
-            if (lines != 0) {
-                session.pointer(e.x.toInt() - inset, e.y.toInt() - topInset, lines)
-                scrollPixels -= lines * cellHeight
-            }
+            val scroll = motion ?: return true
+            val lines = scroll.lines(dy)
+            if (lines != 0) session.pointer(e.x.toInt() - inset, e.y.toInt() - topInset, lines, scroll)
             return true
+        }
+
+        fun stopScroll() {
+            motion?.stopped = true
+            motion = null
+            removeCallbacks(this)
+        }
+
+        override fun onFling(first: MotionEvent?, e: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            if (vertical != true || !valid() || !session.canInput ||
+                motion?.fling(context, height, velocityX, velocityY) != true) return false
+            flingX = e.x.toInt() - inset
+            flingY = e.y.toInt() - topInset
+            postOnAnimation(this)
+            return true
+        }
+
+        override fun run() {
+            val scroll = motion ?: return
+            if (!valid() || !session.canInput || !hasWindowFocus() || scroll.stopped || scroll.atEdge) {
+                stopScroll()
+                return
+            }
+            val lines = scroll.nextLines()
+            if (lines != 0) session.pointer(flingX, flingY, lines, scroll, momentum = true)
+            if (scroll.gliding) postOnAnimation(this)
         }
     }
 

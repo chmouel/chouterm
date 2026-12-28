@@ -200,7 +200,8 @@ impl Terminal {
         }
     }
 
-    pub fn scroll(&mut self, delta: i32) -> Result<()> {
+    // Whether the viewport can keep moving in the same direction.
+    pub fn scroll(&mut self, delta: i32) -> Result<bool> {
         let behavior = GhosttyTerminalScrollViewport {
             tag: if delta == 0 {
                 GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
@@ -211,7 +212,16 @@ impl Terminal {
                 delta: delta as isize,
             },
         };
-        unsafe { check(ghostty_terminal_scroll_viewport(self.term, behavior)) }
+        unsafe { check(ghostty_terminal_scroll_viewport(self.term, behavior))? };
+        if delta == 0 {
+            return Ok(false);
+        }
+        let bar = self.viewport()?;
+        Ok(if delta < 0 {
+            bar.offset > 0
+        } else {
+            bar.offset + bar.len < bar.total
+        })
     }
 
     pub fn key(&mut self, key: GhosttyKey, mods: u16, text: &[u8], base: u32) -> Result<Vec<u8>> {
@@ -482,6 +492,18 @@ mod tests {
         );
         t.write(b"\x1b[0 q");
         assert_eq!(t.frame(true).unwrap()[5], GHOSTTY_CURSOR_STYLE_BAR as i32);
+    }
+
+    #[test]
+    fn momentum_stops_at_each_scrollback_edge() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        t.write(b"a\r\nb\r\nc\r\nd\r\ne\r\nf");
+        assert!(t.scroll(-1).unwrap());
+        assert!(!t.scroll(-3).unwrap());
+        assert!(t.scroll(1).unwrap());
+        assert!(!t.scroll(3).unwrap());
+        t.write(b"\x1b[?1049h");
+        assert!(!t.scroll(-1).unwrap());
     }
 
     #[test]

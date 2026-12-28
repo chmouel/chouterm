@@ -321,20 +321,25 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
-    fun pointer(x: Int, y: Int, lines: Int, localTap: (() -> Unit)? = null) {
+    fun pointer(x: Int, y: Int, lines: Int, scroll: TerminalScroll? = null, momentum: Boolean = false,
+        localTap: (() -> Unit)? = null) {
         val channel = layout.value?.channel
+        if (scroll != null && scroll.channel != (channel ?: 0L)) return
         val remote = canInput
         worker.post {
             val size = grid ?: return@post
             if (closed || screen == null || channel != layout.value?.channel) return@post
+            if (scroll?.stopped == true || momentum && (!canInput || scroll?.atEdge == true)) return@post
             val bytes = if (remote && canInput) TerminalNative.mouse(
                 x.coerceIn(0, size.cols * size.cellWidth - 1),
                 y.coerceIn(0, size.rows * size.cellHeight - 1), lines,
             ) else null
+            if (scroll != null && !scroll.accepts(bytes != null)) return@post
             when {
                 bytes != null -> send(bytes)
                 lines != 0 -> {
-                    TerminalNative.scroll(lines)
+                    val more = TerminalNative.scroll(lines)
+                    scroll?.scrolled(lines, more)
                     invalidate()
                 }
                 localTap != null -> main.post { if (channel == layout.value?.channel) localTap() }

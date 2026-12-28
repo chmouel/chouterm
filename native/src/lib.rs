@@ -167,8 +167,10 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_scroll(
     mut env: JNIEnv,
     _: JObject,
     delta: jint,
-) {
-    with_terminal(&mut env, |t| t.scroll(delta));
+) -> jboolean {
+    with_terminal(&mut env, |t| t.scroll(delta))
+        .unwrap_or(false)
+        .into()
 }
 
 #[unsafe(no_mangle)]

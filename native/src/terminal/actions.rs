@@ -257,7 +257,7 @@ impl Terminal {
         }
     }
 
-    fn viewport(&self) -> Result<GhosttyTerminalScrollbar> {
+    pub(super) fn viewport(&self) -> Result<GhosttyTerminalScrollbar> {
         let mut bar = GhosttyTerminalScrollbar::default();
         unsafe {
             check(ghostty_terminal_get(
