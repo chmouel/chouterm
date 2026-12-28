@@ -5,8 +5,8 @@
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:pathData="M0,0H108V108H0Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="36" android:startY="16" android:endX="68" android:endY="91"
-                android:startColor="#293F62" android:endColor="#10152D" android:type="linear" />
+            <gradient android:startX="20" android:startY="10" android:endX="88" android:endY="100"
+                android:startColor="#2A1840" android:endColor="#0D0818" android:type="linear" />
         </aapt:attr>
     </path>
 </vector>
