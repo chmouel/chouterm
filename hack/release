@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Publish dated Android builds from main on GitHub."""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = "chmouel/chouterm"
+SHIPPING = ("app", "native", "hack/build-native", "gradle", "gradlew",
+            "gradlew.bat", "*.gradle.kts", "gradle.properties")
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def plan(tags, today, nightly, scheduled):
+    builds = {}
+    for tag in tags:
+        match = re.fullmatch(r"v(\d{8})(?:\.([1-9]\d?))?(?:-nightly)?", tag)
+        if match:
+            builds[(match[1], int(match[2] or 1))] = tag
+    day, number = max(builds, default=("", 0))
+    if scheduled and builds:
+        diff = subprocess.run(["git", "diff", "--quiet", builds[day, number], "HEAD", "--", *SHIPPING])
+        if diff.returncode == 0:
+            return None
+        if diff.returncode != 1:
+            diff.check_returncode()
+    sequence = number + 1 if day == today else 1
+    if day > today or sequence > 99:
+        raise SystemExit("Cannot allocate a higher Android version code today.")
+    version = today + (f".{sequence}" if sequence > 1 else "") + ("-nightly" if nightly else "")
+    return version, f"{today}{sequence:02d}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nightly", action="store_true", help="publish a GitHub prerelease")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="build and sign locally without publishing")
+    mode.add_argument("--plan", action="store_true", help="print the workflow version and code")
+    args = parser.parse_args()
+    os.chdir(Path(__file__).resolve().parents[1])
+    if args.plan or args.dry_run:
+        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        result = plan(output("git", "tag", "--list", "v*").splitlines(), today,
+                      args.nightly, args.plan and os.getenv("GITHUB_EVENT_NAME") == "schedule")
+        if result is None:
+            print("No changes to ship.", file=sys.stderr)
+            return
+        version, code = result
+        print(f"version={version}\ncode={code}", flush=True)
+        if args.dry_run:
+            subprocess.run(["make", "check", "release-apk",
+                            f"GRADLE=./gradlew --no-configuration-cache -PchoutermVersion={version} -PchoutermCode={code}"],
+                           check=True)
+            subprocess.run(["hack/sign-apk", version, code], check=True)
+        return
+
+    if output("git", "status", "--porcelain") or output("git", "branch", "--show-current") != "main":
+        parser.error("run from a clean main branch")
+    remote = output("gh", "api", f"repos/{REPO}/commits/main", "--jq", ".sha")
+    if remote != output("git", "rev-parse", "HEAD"):
+        parser.error("local main and GitHub main differ")
+    channel = "nightly" if args.nightly else "release"
+    url = output("gh", "workflow", "run", "nightly.yml", "--repo", REPO,
+                 "--ref", "main", "-f", f"channel={channel}")
+    print(url, flush=True)
+    run = re.search(r"/actions/runs/(\d+)", url)
+    if run:
+        os.execvp("gh", ["gh", "run", "watch", run[1], "--repo", REPO, "--exit-status"])
+
+
+if __name__ == "__main__":
+    main()

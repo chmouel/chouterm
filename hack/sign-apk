@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+version=${1:?expected version name}
+code=${2:?expected Android version code}
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
+tools="$sdk/build-tools/37.0.0"
+unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+name="chouterm-v$version.apk"
+cert=394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c6650a94
+
+info=$("$tools/aapt2" dump badging "$unsigned")
+[[ $info == "package: name='com.chmouel.chouterm' versionCode='$code' versionName='$version' "* &&
+    $info != *application-debuggable* ]] || { echo "Unexpected APK metadata." >&2; exit 1; }
+for abi in arm64-v8a x86_64; do
+    unzip -tq "$unsigned" "lib/$abi/libchouterm.so"
+done
+"$tools/zipalign" -c -P 16 4 "$unsigned"
+
+umask 077
+tmp=$(mktemp -d)
+trap 'if [[ -f "$tmp/release.p12" ]]; then unlink "$tmp/release.p12"; fi; rmdir "$tmp"' EXIT
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    printf '%s' "${CHOUTERM_KEYSTORE_BASE64:?}" | base64 -d > "$tmp/release.p12"
+    password=${CHOUTERM_KEYSTORE_PASSWORD:?}
+    alias=${CHOUTERM_KEY_ALIAS:?}
+    unset CHOUTERM_KEYSTORE_BASE64 CHOUTERM_KEYSTORE_PASSWORD CHOUTERM_KEY_ALIAS
+else
+    pass show android/liseur.keystore.p12 | base64 -d > "$tmp/release.p12"
+    password=$(pass show android/liseur.keystore-password)
+    alias=$(pass show android/liseur.keystore-alias)
+fi
+mkdir -p build/release
+printf '%s\n%s\n' "$password" "$password" | "$tools/apksigner" sign \
+    --ks "$tmp/release.p12" --ks-key-alias "$alias" --ks-pass stdin --key-pass stdin \
+    --v4-signing-enabled false --out "build/release/$name" "$unsigned" >/dev/null
+unset password
+cd build/release
+report=$("$tools/apksigner" verify --verbose --print-certs "$name")
+digests=$(sed -nE 's/^(V[0-9.]+ Signer:|Signer #[0-9]+) certificate SHA-256 digest: //p' <<<"$report" | sort -u)
+if [[ $digests != "$cert" ]] || ! grep -Fxq "Number of signers: 1" <<<"$report"; then
+    echo "Wrong ChouTerm signing certificate." >&2
+    exit 1
+fi
+sha256sum "$name" | tee "$name.sha256"

@@ -23,7 +23,7 @@ export PHONE
 ADB_PHONE := $(ADB) -s "$$PHONE"
 ADB_EMULATOR := $(ADB) -s "$(SERIAL)"
 
-.PHONY: help build optimized release-apk bundle test test-phone lint check clean phone install run logcat emulator run-bg run-emulator stop
+.PHONY: help build optimized release nightly release-apk bundle test test-phone test-release lint check clean phone install run logcat emulator run-bg run-emulator stop
 
 help:
 	@printf '%s\n' \
@@ -38,7 +38,9 @@ help:
 		'make stop           Stop the emulator' \
 		'make test / lint    Run local tests or Android lint' \
 		'make check          Run tests, lint and both local builds' \
-		'make release-apk    Build the release APK' \
+		'make release        Publish a dated release from main on GitHub' \
+		'make nightly        Force a signed GitHub nightly from main' \
+		'make release-apk    Build the unsigned release APK' \
 		'make bundle         Build the release AAB' \
 		'make clean          Remove build outputs'
 
@@ -47,6 +49,12 @@ build:
 
 optimized:
 	$(GRADLE) assembleOptimized
+
+release:
+	./hack/release
+
+nightly:
+	./hack/release --nightly
 
 release-apk:
 	$(GRADLE) assembleRelease
@@ -61,13 +69,16 @@ test-phone:
 test-native:
 	hack/build-native test
 
-test: test-phone test-native
+test-release:
+	hack/test-release
+
+test: test-phone test-native test-release
 	$(GRADLE) testDebugUnitTest
 
 lint:
 	$(GRADLE) lintDebug
 
-check: test-phone test-native
+check: test-phone test-native test-release
 	$(GRADLE) testDebugUnitTest lintDebug assembleDebug assembleOptimized
 
 clean:

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from contextlib import chdir
+
+plan = runpy.run_path(str(Path(__file__).with_name("release")))["plan"]
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_channels_share_a_daily_counter(self):
+        day = "20261228"
+        self.assertEqual(plan([], day, False, False), (day, "2026122801"))
+        tags = ["v20261228", "v20261227.8-nightly", "unrelated"]
+        self.assertEqual(plan(tags, day, True, False), ("20261228.2-nightly", "2026122802"))
+        tags.extend(["v20261228.10-nightly", "v20261228.9"])
+        self.assertEqual(plan(tags, day, False, False), ("20261228.11", "2026122811"))
+        self.assertEqual(plan(tags, "20261229", True, False), ("20261229-nightly", "2026122901"))
+        with self.assertRaises(SystemExit):
+            plan(["v20261228.99"], day, True, False)
+        with self.assertRaises(SystemExit):
+            plan(tags, "20261227", False, False)
+
+    def test_schedule_skips_docs_but_includes_native_changes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                subprocess.run(["git", "-C", repo, *args], check=True)
+
+            git("init", "-q")
+            git("config", "commit.gpgsign", "false")
+            git("config", "tag.gpgsign", "false")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.org")
+            git("commit", "-qm", "base", "--allow-empty")
+            git("tag", "v20261227.2-nightly")
+            for path, should_build in [("README.md", False), ("native/src/lib.rs", True)]:
+                file = Path(repo, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("changed")
+                git("add", path)
+                git("commit", "-qm", "update")
+                with chdir(repo):
+                    result = plan(["v20261227.2-nightly"], "20261228", True, True)
+                self.assertEqual(result is not None, should_build)
+
+
+if __name__ == "__main__":
+    unittest.main()

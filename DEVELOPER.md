@@ -38,11 +38,28 @@ with its original pane. Use an isolated Herdr session and test files.
 Uploads require SFTP, `id -u` and a user-owned `/tmp/s` without group
 or public write access. ChouTerm creates the directory if needed.
 
-## Release files
+## GitHub releases
 
-`make release-apk` and `make bundle` build release artifacts.
-Release signing and automated publishing are not configured.
-Verify signing, version codes and update behavior before distribution.
+Run `make release` or `./hack/release` on a clean, up-to-date `main` to
+publish a signed APK and its SHA-256 checksum. `make nightly` forces a
+prerelease. Both commands use the GitHub CLI. The scheduled job checks
+for app and build changes at 03:17 UTC each day.
+
+The first build of a UTC day uses the date. A release tagged `v20261228`
+could be followed by `v20261228.2-nightly` and then `v20261228.3`.
+Both channels share one counter. Android version codes append the
+two-digit build number to the date, starting at 01. GitHub tags point
+to the source commit. The workflow supplies the version to Gradle.
+
+`make release-apk` builds an unsigned APK. To test signing locally, fetch
+the tags and run `./hack/release --dry-run`. This runs the checks and
+uses the signing key in `pass` to write the APK and checksum under
+`build/release/`. It leaves GitHub and the phone untouched.
+
+Only the publishing job uses the `release` environment on GitHub.
+It reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
+`CHOUTERM_KEY_ALIAS`. The signing script checks the package, version,
+native libraries and signing certificate before upload.
 
 The Android listing lives in [fastlane/metadata/android/en-US](fastlane/metadata/android/en-US).
 The README uses the same three screenshot files. Use demo sessions for

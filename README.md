@@ -3,6 +3,7 @@
 </p>
 <h1 align="center">ChouTerm</h1>
 <p align="center">An SSH terminal for Android</p>
+<p align="center"><a href="https://github.com/chmouel/chouterm/releases/latest">Download for Android 8 or newer</a> · <a href="https://github.com/chmouel/chouterm/releases">All builds and nightlies</a></p>
 
 Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/herdr-core), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
 

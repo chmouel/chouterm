@@ -1,0 +1,125 @@
+name: Android releases
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Build even when the app has not changed
+        type: choice
+        options: [nightly, release]
+        default: nightly
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      code: ${{ steps.plan.outputs.code }}
+      artifact: unsigned-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the next UTC build number
+        id: plan
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+        run: |
+          args=(--plan)
+          if [[ $CHANNEL == nightly ]]; then args+=(--nightly); fi
+          hack/release "${args[@]}" >> "$GITHUB_OUTPUT"
+          if [[ ! -s "$GITHUB_OUTPUT" ]]; then
+            echo "No app changes since the last build." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: steps.plan.outputs.version
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - if: steps.plan.outputs.version
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Install Android and native toolchains
+        if: steps.plan.outputs.version
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          curl -fsSL --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+
+      - name: Test, lint and build
+        if: steps.plan.outputs.version
+        env:
+          ORG_GRADLE_PROJECT_choutermVersion: ${{ steps.plan.outputs.version }}
+          ORG_GRADLE_PROJECT_choutermCode: ${{ steps.plan.outputs.code }}
+        run: |
+          make test-phone test-release test-native
+          ./gradlew --no-configuration-cache testDebugUnitTest lintRelease assembleRelease
+
+      - if: steps.plan.outputs.version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: needs.build.outputs.version
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CODE: ${{ needs.build.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: app/build/outputs/apk/release
+      - name: Install Android signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+
+      - name: Sign and verify
+        env:
+          CHOUTERM_KEYSTORE_BASE64: ${{ secrets.CHOUTERM_KEYSTORE_BASE64 }}
+          CHOUTERM_KEYSTORE_PASSWORD: ${{ secrets.CHOUTERM_KEYSTORE_PASSWORD }}
+          CHOUTERM_KEY_ALIAS: ${{ secrets.CHOUTERM_KEY_ALIAS }}
+        run: hack/sign-apk "$VERSION" "$CODE"
+
+      - name: Publish on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="build/release/chouterm-v$VERSION.apk"
+          flags=(--latest)
+          if [[ $VERSION == *-nightly ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "v$VERSION" "$apk" "$apk.sha256" "${flags[@]}" \
+            --target "$GITHUB_SHA" --title "ChouTerm $VERSION" \
+            --notes "Android 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
