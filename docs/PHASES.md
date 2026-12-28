@@ -3,10 +3,10 @@
 ## Current handoff
 
 **Phase 3 is complete.** Use Hosts to add an SSH profile or change terminal
-settings. Long-press an SSH tab to open another shell, move the tab or
-close it. Closing the last tab opens the host picker. A cold start opens
-a fresh shell on the last trusted host if one is selected. Key-based
-connections prompt for biometrics.
+settings. Hold and drag an SSH tab to reorder it. Release without dragging
+to open another shell or close the tab. Closing the last tab opens the
+host picker. A cold start opens a fresh shell on the last trusted host
+if one is selected. Key-based connections prompt for biometrics.
 
 **Next step** — Start Phase 4 with the Herdr Core design review. Keep the
 remaining physical keyboard and alternate-screen checks open. No personal SSH credentials were used for device tests.
