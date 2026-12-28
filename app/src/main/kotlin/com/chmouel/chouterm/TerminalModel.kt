@@ -175,7 +175,10 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 error.value = "No other live agents"
                 return
             }
-            else -> return session.coreAction(action, layout)
+            else -> {
+                session.coreAction(action, layout)
+                return
+            }
         }
         if (target != focus) session.selectPane(target, layout)
     }

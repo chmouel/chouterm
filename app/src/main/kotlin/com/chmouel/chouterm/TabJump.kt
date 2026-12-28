@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -20,12 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -80,6 +85,20 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                             Spacer(Modifier.width(7.dp))
                             Text(core.host.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                    if (session === core && layout?.shared == true && layout.focus != null) {
+                        Spacer(Modifier.width(4.dp))
+                        CreateMenu(session, layout) { action, name ->
+                            if (session === model.selected.value && session in model.tabs.value &&
+                                session.coreAction(action, layout, name)) dismiss()
+                        }
+                    } else if (!session.host.core && session.canInput) {
+                        IconButton(onClick = {
+                            if (session === model.selected.value && session.canInput) {
+                                dismiss()
+                                model.navigate(session, "new_tab")
+                            }
+                        }) { Glyph(R.drawable.ic_add, "New SSH shell") }
                     }
                 }
                 JumpSearch(query, if (layout == null) "Search shells" else "Search workspaces, tabs, agents")
@@ -160,6 +179,54 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (String, String?) -> Unit) {
+    var menu by remember(session, layout.channel, layout.version) { mutableStateOf(false) }
+    var naming by remember(session, layout.channel, layout.focus) { mutableStateOf(false) }
+    Box {
+        FilledTonalIconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_add, "Create") }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { KeyIcon(terminal, null) },
+                onClick = {
+                    menu = false
+                    create("new_tab", null)
+                })
+            DropdownMenuItem(text = { Text("New workspace") }, leadingIcon = { KeyIcon(stack, null) },
+                onClick = {
+                    menu = false
+                    naming = true
+                })
+        }
+    }
+    if (naming) {
+        var name by remember { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
+        fun submit() {
+            if (naming && name.isNotBlank()) create("new_workspace", name.trim())
+        }
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            icon = { KeyIcon(stack, null, 24.dp) },
+            title = { Text("New workspace") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Open a shell in the current directory on ${session.host.name}.")
+                    OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
+                        Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        label = { Text("Workspace name") })
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                }
+            },
+            confirmButton = {
+                Button(enabled = name.isNotBlank(), onClick = { submit() }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } }
+        )
     }
 }
 

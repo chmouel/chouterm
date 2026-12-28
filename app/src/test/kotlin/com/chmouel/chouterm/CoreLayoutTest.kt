@@ -21,6 +21,15 @@ class CoreLayoutTest {
     """.trimIndent()
     private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
 
+    @Test fun creationIgnoresPresentationChangesButRejectsStaleSources() {
+        val renamed = layout.spaces.first().copy(title = "Updated")
+        assertTrue(layout.sameActionSource(layout.copy(spaces = listOf(renamed))))
+        assertFalse(layout.sameActionSource(layout.copy(spaces = listOf(renamed.copy(shared = false)))))
+        assertFalse(layout.sameActionSource(layout.copy(version = 5)))
+        assertFalse(layout.sameActionSource(layout.copy(channel = 10)))
+        assertFalse(layout.sameActionSource(layout.copy(focus = layout.nextAgent(1))))
+    }
+
     @Test fun railStaysLocalWhileAgentShortcutsCrossWorkspaces() {
         assertEquals(listOf("Tests"), layout.tabs.map { it.title })
         assertEquals("t2", layout.nextAgent(1)?.terminal)

@@ -241,6 +241,28 @@ impl Layout {
             .or_else(|| self.resolve(desktop, true))
     }
 
+    pub fn add_workspace(
+        &self,
+        doc: &Document,
+        id: &str,
+        name: &str,
+        tab: Value,
+    ) -> Option<DocSetParams> {
+        use herdr_protocol::hc::edits::{Change, Edit};
+        if !self.shared() || self.version != doc.version {
+            return None;
+        }
+        let edit = Edit {
+            key: document_key(),
+            change: Change::AddSpace {
+                id: id.into(),
+                name: name.into(),
+                tab,
+            },
+        };
+        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
+    }
+
     pub fn insert_tab(
         &self,
         doc: &Document,
@@ -327,6 +349,31 @@ mod tests {
         assert_eq!(new.value["spaces"][1]["tabs"][0]["extra"], 42);
         assert_eq!(new.value["spaces"][1]["tabs"][1]["id"], "new");
         assert!(layout.insert_tab(doc, "missing", json!({})).is_none());
+    }
+
+    #[test]
+    fn new_workspace_preserves_the_document_and_requires_a_fresh_revision() {
+        let (snapshot, docs, hint) = fixture();
+        let mut layout = Layout::read(&snapshot, &docs, &hint.space, true).unwrap();
+        let doc = docs.get(&document_key()).unwrap();
+        let tab = herdr_protocol::hc::edits::terminal_tab("new", "", "p", "t5");
+        let write = layout
+            .add_workspace(doc, "dev", "Dev tools", tab.clone())
+            .unwrap();
+        assert_eq!(
+            write.value["spaces"][2],
+            json!({"id":"dev","name":"Dev tools","tabs":[tab]})
+        );
+        assert_eq!(write.value["spaces"][1], doc.value["spaces"][1]);
+        assert_eq!(write.value["extra"], doc.value["extra"]);
+        assert_eq!(layout.space, "work");
+        assert!(
+            layout
+                .add_workspace(doc, "work", "Duplicate", tab.clone())
+                .is_none()
+        );
+        layout.version += 1;
+        assert!(layout.add_workspace(doc, "dev", "Dev tools", tab).is_none());
     }
 
     #[test]

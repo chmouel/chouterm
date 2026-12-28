@@ -2,11 +2,10 @@
 
 ## Current handoff
 
-**Phase 5 and 6 navigation.** TG now switches workspaces, panes, agents
-and SSH shells. Next check TG and agent status changes on a real Herdr
-workspace. Moving tabs between workspaces and creation actions are
-still open. Keep the hardware
-checks in Phases 4.1, 5 and 5.1 open, including screen-off battery use.
+**Phase 5 and 6 navigation.** Check TG creation on the optimized ARM64
+phone build. Next implement moving tabs between workspaces. Keep the
+agent status and other hardware checks open, including screen-off
+battery use.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -336,7 +335,14 @@ overlapping activities and stale notification actions.
   mobile pane for this connection, falling back to the first live pane.
   Agent rows show reported status with blocked agents first.
 - [x] Persist searchable snippets with a title, command and optional Enter.
-- [ ] Add creation actions to TG.
+- [x] Create a tab or named workspace from TG in a shared Herdr
+  workspace. Start one shell in the source directory and focus it
+  locally. In plain SSH, open another shell on the same host.
+  On the API 36 debug emulator, cancellation left the layout unchanged.
+  Gboard Done created one workspace after a concurrent desktop rename,
+  preserving the draft, rename and desktop selection. Verified new tabs
+  and a second SSH shell. `make check` passed (35 JVM and 23 Rust tests).
+  Gemini 4 Neon approved the final build changes with no findings.
 
 - [ ] Verify OSC 133 Copy last output with the in-place selection fallback
   for missing or expired markers. Test search, external links and pinch-to-zoom.

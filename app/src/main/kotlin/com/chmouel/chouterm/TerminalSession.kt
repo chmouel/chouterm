@@ -147,12 +147,12 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         return layout.target(tab, pane)
     }
 
-    fun coreAction(action: String, current: CoreLayout) {
-        if (!canInput || layout.value != current) return
+    fun coreAction(action: String, current: CoreLayout, name: String? = null): Boolean {
+        if (!canInput || !current.sameActionSource(layout.value)) return false
         val command = org.json.JSONObject().put("action", action).put("channel", current.channel)
-            .put("version", current.version).put("nonce", java.util.UUID.randomUUID().toString()).toString()
-        showKeyboard = action == "new_tab"
-        switchTarget(command)
+            .put("version", current.version).put("name", name).put("nonce", java.util.UUID.randomUUID().toString()).toString()
+        showKeyboard = action == "new_tab" || action == "new_workspace"
+        return switchTarget(command)
     }
 
     fun selectPane(target: CoreFocus, source: CoreLayout): Boolean {

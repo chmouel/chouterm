@@ -102,6 +102,7 @@ pub enum Selection {
         channel: u32,
         version: u64,
         nonce: String,
+        name: Option<String>,
     },
     Move {
         from: String,
@@ -411,12 +412,17 @@ impl Viewer {
         Ok(())
     }
 
-    async fn new_tab<S: AsyncRead + AsyncWrite + Unpin>(
+    async fn create_shell<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
         nonce: &str,
+        workspace: Option<&str>,
     ) -> Result<()> {
-        self.notice = Some("Cannot create a tab in this workspace");
+        self.notice = Some(if workspace.is_some() {
+            "Cannot create workspace"
+        } else {
+            "Cannot create a tab in this workspace"
+        });
         let Some(focus) = &self.focus else {
             return Ok(());
         };
@@ -446,6 +452,7 @@ impl Viewer {
         };
         self.notice = Some("Shell created but layout changed. Check Herdr before retrying.");
         let address = created.address.clone();
+        let created_ms = created.created_ms;
         self.snapshot.insert_created(
             serde_json::from_value(serde_json::to_value(created).map_err(|_| Failure::Core)?)
                 .map_err(|_| Failure::Core)?,
@@ -453,10 +460,18 @@ impl Viewer {
         let tab_id = format!("chouterm-tab-{nonce}");
         let node = format!("chouterm-pane-{nonce}");
         let tab = herdr_protocol::hc::edits::terminal_tab(&tab_id, "", &node, &address);
+        let space = if workspace.is_some() {
+            format!("chouterm-space-{nonce}")
+        } else {
+            self.layout.space.clone()
+        };
         let Some(params) = self
             .docs
             .get(&document_key())
-            .and_then(|d| self.layout.insert_tab(d, &after, tab))
+            .and_then(|doc| match workspace {
+                Some(name) => self.layout.add_workspace(doc, &space, name, tab),
+                None => self.layout.insert_tab(doc, &after, tab),
+            })
         else {
             return Ok(());
         };
@@ -468,19 +483,19 @@ impl Viewer {
         }
         self.fetch(link).await?;
         self.reload_layout(link).await?;
-        let hint = Focus {
-            space: self.layout.space.clone(),
+        let target = Focus {
+            space,
             tab: tab_id,
             pane: node,
-            ..Default::default()
+            terminal: address,
+            created: created_ms,
         };
-        if let Some(target) = self
-            .layout
-            .resolve(&hint, false)
-            .filter(|f| f.terminal == address)
-        {
-            self.notice = None;
+        if self.layout.switch(&target) {
             self.attach(link, target).await?;
+            self.notice = self
+                .focus
+                .is_none()
+                .then_some("Shell created but unavailable");
         }
         Ok(())
     }
@@ -673,11 +688,22 @@ impl Viewer {
                     channel,
                     version,
                     nonce,
+                    name,
                 })) => {
                     if channel != self.channel || channel == 0 || version != self.layout.version {
                         self.notice = Some("Layout changed. Shortcut cancelled.");
                     } else if action == "new_tab" {
-                        self.new_tab(link, &nonce).await?;
+                        self.create_shell(link, &nonce, None).await?;
+                    } else if action == "new_workspace" {
+                        if let Some(name) = name.as_deref().map(str::trim).filter(|n| {
+                            !n.is_empty()
+                                && n.chars().count() <= 160
+                                && !n.chars().any(char::is_control)
+                        }) {
+                            self.create_shell(link, &nonce, Some(name)).await?;
+                        } else {
+                            self.notice = Some("Invalid workspace name");
+                        }
                     } else {
                         self.notice = Some("Unknown shortcut");
                     }

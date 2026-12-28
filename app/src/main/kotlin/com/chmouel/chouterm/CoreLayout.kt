@@ -42,6 +42,9 @@ internal data class CoreLayout(
     private val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
+
+    fun sameActionSource(other: CoreLayout?) = other != null && channel == other.channel &&
+        version == other.version && space == other.space && focus == other.focus && shared == other.shared
     fun target(tab: CoreTab, pane: CorePane) = CoreFocus(space, tab.id, pane.id, pane.terminal, pane.created)
 
     fun nextAgent(step: Int): CoreFocus? {
