@@ -59,6 +59,7 @@ for abi in "$@"; do
     cd "$root/native"
     export CARGO_TARGET_DIR="$work/cargo"
     linker="$toolchain/${target}26-clang"
+    export "CC_${target//-/_}=$linker" "AR_${target//-/_}=$toolchain/llvm-ar"
     flags="-C linker=$linker -C link-arg=-Wl,-z,max-page-size=16384"
     export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$toolchain/../sysroot --target=${target}26"
     GHOSTTY_DIR="$work/$abi" RUSTFLAGS="$flags" \

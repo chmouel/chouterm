@@ -2,12 +2,14 @@
 
 ## Current handoff
 
-**Phase 2 is in progress.** The local terminal renders Ghostty output. Try
+**Phase 3 is in progress.** The SSH transport works in Rust loopback tests.
+Android still opens the local Ghostty terminal. Try
 `report` for a cursor position reply, `alt` for the alternate screen and
 `stress` for a 20,000-line replay. There is no remote shell yet.
 
-**Next step** — Start the plain SSH transport and host verification tests.
-Keep the remaining physical input and rotation checks open.
+**Next step** — Connect the SSH transport to Android. Confirm a new host key
+before authentication and bind each shell to its own terminal worker.
+Keep the remaining physical keyboard and alternate-screen checks open.
 Try `copy` for an OSC 52 offer. Tap a link to inspect its destination or
 long press for paste, selection and copy actions.
 
@@ -52,8 +54,11 @@ independently of SSH.
   ARM64 phone with the optimized APK. The default JetBrains Mono Nerd Font
   Mono (Nerd Fonts v3.5.1) shows folder and branch icons in single cells.
   Regular, bold, italic and bold italic are bundled with the OFL.
-- [ ] Check alternate screen and scrolling on the phone. Test hardware and soft input,
-  terminal replies, rotation and IME resizing with grid and cell dimensions.
+- [x] Verify rotation on the API 37 phone with the optimized APK.
+- [ ] Recheck phone scrollback with the keyboard hidden. On the API 36
+  emulator, dragging after `stress` moved through history in both IME states.
+- [ ] Check alternate screen, hardware input, cursor reports and grid and cell
+  dimensions during IME resize on the phone.
 - [x] Replay heavy output and record frame responsiveness. On the API 36
   x86_64 debug emulator, a 20,000-line replay recorded 3 janky frames out
   of 201 and a 26 ms 95th percentile in `dumpsys gfxinfo`. In a second run
@@ -88,9 +93,15 @@ buffer. Incremental tests cover scrolling and alternate-screen changes.
 
 ## 3. Use a plain SSH shell
 
-- [ ] Implement SSH with Rust, Tokio and russh. Save named, colour-coded
-  hosts, usernames and ports. Test password and key authentication, failures,
-  first-use fingerprint confirmation and changed host keys.
+- [x] Test the Rust transport with a local russh server. Unknown and changed
+  fingerprints stopped before authentication. Password and ephemeral key
+  login, rejected credentials, rejected PTYs, two shells, resizing and
+  closing one channel passed. `make check`, Clippy and ShellCheck passed.
+  The transport review by `google/gemini-4-neon` approved in one round.
+  Failed PTY and shell requests close their channel. Tests also cover
+  encrypted Ed25519 keys, RSA and incorrect passphrases.
+- [ ] Save named, colour-coded hosts, usernames and ports. Verify host key
+  confirmation and authentication on Android.
 - [ ] Open the last active terminal when possible. Keep hosts and settings
   reachable. Use DataStore for preferences including font, size, colour
   scheme, cursor and scrollback. Keep credentials encrypted separately.

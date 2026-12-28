@@ -8,6 +8,7 @@
 mod vt {
     include!(concat!(env!("OUT_DIR"), "/vt.rs"));
 }
+pub mod ssh;
 mod terminal;
 
 use jni::{
