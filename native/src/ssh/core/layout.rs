@@ -184,18 +184,22 @@ impl Layout {
         self.current().is_some_and(|s| s.shared)
     }
 
-    pub fn switch(&mut self, target: &Focus) -> bool {
+    pub fn contains(&self, target: &Focus) -> bool {
         let Some(space) = self.spaces.iter().find(|s| s.id == target.space) else {
             return false;
         };
-        if !space.tabs.iter().any(|t| {
+        space.tabs.iter().any(|t| {
             t.id == target.tab
                 && t.panes.iter().any(|p| {
                     p.id == target.pane
                         && p.terminal == target.terminal
                         && p.created == target.created
                 })
-        }) {
+        })
+    }
+
+    pub fn switch(&mut self, target: &Focus) -> bool {
+        if !self.contains(target) {
             return false;
         }
         self.space.clone_from(&target.space);

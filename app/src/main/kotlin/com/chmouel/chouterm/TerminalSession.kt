@@ -179,17 +179,30 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
+    private val idleSettings = mutableMapOf<Long, Pair<Grid?, Appearance?>>()
+
     private fun receive(bytes: ByteArray) {
         if (!host.core) return output(bytes)
         if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
+        if (bytes[0].toInt() == 2) return TerminalNative.idleOutput(bytes)
         val next = try { CoreLayout.decode(bytes) } catch (_: Exception) { return end() }
-        val changed = next.channel != layout.value?.channel
+        val previous = layout.value?.channel ?: 0L
+        val changed = next.channel != previous
         if (next.notice != null || next.focus == null) showKeyboard = false
+        val cached = idleSettings.remove(next.channel)
+        for (id in idleSettings.keys - next.idle) {
+            TerminalNative.dropPane(id)
+            idleSettings.remove(id)
+        }
+        if (changed) {
+            val keep = previous in next.idle
+            if (keep) idleSettings[previous] = grid to appearance
+            TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
+            if (cached?.first != grid) grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
+            if (cached?.second != appearance) appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
+        }
         layout.value = next
         if (changed) {
-            TerminalNative.close()
-            grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
-            appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
             full = true
             invalidate()
             switching = false
@@ -309,12 +322,13 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
                 scheduled = false
                 return@postDelayed
             }
+            val channel = layout.value?.channel
             val frame = TerminalFrame(TerminalNative.frame(full), TerminalNative.clipboard())
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.
             main.post {
-                draw(frame)
+                if (channel == layout.value?.channel) draw(frame)
                 worker.post {
                     scheduled = false
                     scheduleFrame()

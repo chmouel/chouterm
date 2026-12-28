@@ -3,8 +3,9 @@
 ## Current handoff
 
 **Phase 5 and 6 navigation.** TG now switches workspaces, panes, agents
-and SSH shells. Next check TG on a real Herdr workspace. Moving tabs
-between spaces and creation actions are still open. Keep the hardware
+and SSH shells. Check TG and switching back to Codex on a real Herdr
+workspace with the optimized phone build. Moving tabs between spaces
+and creation actions are still open. Keep the hardware
 checks in Phases 4.1, 5 and 5.1 open, including screen-off battery use.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
@@ -160,6 +161,14 @@ Block input if the chosen terminal disappears until another is selected.
 - [x] Discover spaces, tabs and panes. Bound output and send keystrokes as
   attachment DATA. Test shared layout edits alongside desktop changes,
   including unknown document fields and independent mobile focus.
+- [x] Keep three recent panes attached per connection alongside the
+  active pane. An API 36 debug emulator sharing a test PTY with a desktop
+  viewer received background output and preserved scrollback across
+  switches without resizing the PTY. Opening a fifth pane released the
+  oldest one. Returning to an evicted pane can still trigger a redraw.
+  `make check` passed (34 JVM and 22 Rust tests). Gemini 4 Neon approved
+  in two rounds after fixes for simultaneous attach and close events
+  and removal of stale panes after layout changes.
 - [x] Test missing terminals, network loss and suspend/resume, including a
   reconnect completed during suspension. Verify focused-first recovery and
   no duplicate input or mutations. Exercise Claude Code and Codex remotely.

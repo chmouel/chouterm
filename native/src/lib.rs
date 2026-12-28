@@ -14,13 +14,14 @@ mod terminal;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject},
-    sys::{jboolean, jbyteArray, jint, jintArray, jstring},
+    sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring},
 };
-use std::{cell::RefCell, ffi::CStr, ptr::null_mut};
+use std::{cell::RefCell, collections::HashMap, ffi::CStr, ptr::null_mut};
 use terminal::Terminal;
 
 // Each session has a dedicated HandlerThread. No pointers cross JNI.
 thread_local! {
+    static IDLE: RefCell<HashMap<u32, Terminal>> = RefCell::new(HashMap::new());
     static SESSION: RefCell<Option<Terminal>> = const { RefCell::new(None) };
 }
 
@@ -98,6 +99,66 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_write(
             t.write(&bytes);
             Ok(())
         });
+    }
+}
+
+fn switch_pane(previous: u32, next: u32) {
+    SESSION.with_borrow_mut(|slot| {
+        IDLE.with_borrow_mut(|idle| {
+            if let Some(mut old) = slot.take()
+                && previous != 0
+            {
+                old.selection = None;
+                old.clipboard();
+                idle.insert(previous, old);
+            }
+            *slot = idle.remove(&next);
+        });
+    });
+}
+
+fn idle_output(packet: &[u8]) {
+    let Some((id, bytes)) = packet.split_at_checked(5) else {
+        return;
+    };
+    let channel = u32::from_le_bytes(id[1..].try_into().unwrap());
+    IDLE.with_borrow_mut(|idle| {
+        if let Some(t) = idle.get_mut(&channel) {
+            t.write(bytes);
+            // Background output must never trigger foreground actions.
+            let _ = t.replies();
+            t.clipboard();
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_switchPane(
+    _: JNIEnv,
+    _: JObject,
+    previous: jlong,
+    next: jlong,
+) {
+    switch_pane(previous as u32, next as u32);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_dropPane(
+    _: JNIEnv,
+    _: JObject,
+    channel: jlong,
+) {
+    IDLE.with_borrow_mut(|idle| idle.remove(&(channel as u32)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_idleOutput(
+    env: JNIEnv,
+    _: JObject,
+    data: JByteArray,
+) {
+    if let Ok(packet) = env.convert_byte_array(data) {
+        idle_output(&packet);
     }
 }
 
@@ -182,6 +243,7 @@ fn int_array(env: &JNIEnv, data: &[i32]) -> jintArray {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_close(_: JNIEnv, _: JObject) {
     SESSION.with_borrow_mut(|slot| *slot = None);
+    IDLE.with_borrow_mut(HashMap::clear);
 }
 
 #[unsafe(no_mangle)]
@@ -309,4 +371,35 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_configure(
     with_terminal(&mut env, |t| {
         t.configure(light != 0, cursor as u32, lines as usize)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_preserves_live_pane_state_without_forwarding_hidden_actions() {
+        let mut a = Terminal::new(10, 4).unwrap();
+        a.write(b"a\r\nb\r\nc\r\nd");
+        SESSION.with_borrow_mut(|slot| *slot = Some(a));
+        switch_pane(7, 9);
+        let mut b = Terminal::new(10, 4).unwrap();
+        b.write(b"B");
+        SESSION.with_borrow_mut(|slot| *slot = Some(b));
+        idle_output(b"\x02\x07\0\0\0\r\ne\x1b[6n\x1b]52;c;SGk=\x07");
+        switch_pane(9, 7);
+        SESSION.with_borrow_mut(|slot| {
+            let t = slot.as_mut().unwrap();
+            assert_eq!(t.frame(true).unwrap()[12], b'b' as i32);
+            t.scroll(-1).unwrap();
+            assert_eq!(t.frame(true).unwrap()[12], b'a' as i32);
+            assert!(t.clipboard().is_none());
+            assert!(t.replies().unwrap().is_empty());
+        });
+        switch_pane(0, 9);
+        assert!(IDLE.with_borrow(|idle| idle.is_empty()));
+        SESSION.with_borrow_mut(|slot| {
+            assert_eq!(slot.take().unwrap().frame(true).unwrap()[12], b'B' as i32)
+        });
+    }
 }

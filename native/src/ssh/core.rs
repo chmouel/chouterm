@@ -239,13 +239,42 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         }
         Ok(())
     }
+    // A close can arrive alongside an RPC reply before the next drain.
+    async fn focus(&mut self, channel: u32, focused: bool) -> Result<bool> {
+        match self
+            .session
+            .channel_frame(channel, Kind::Focus, vec![u8::from(focused)])
+        {
+            Ok(frame) => {
+                self.write(&frame).await?;
+                Ok(true)
+            }
+            Err(herdr_protocol::hc::Error::UnknownChannel(_)) => {
+                self.detach(channel).await?;
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn frame(&mut self, channel: u32, kind: Kind, bytes: Vec<u8>) -> Result<()> {
         let frame = self.session.channel_frame(channel, kind, bytes)?;
         self.write(&frame).await
     }
 }
 
+// Keep recent PTYs at their phone geometry. Reattaching can make a TUI
+// reflow and repaint its entire transcript on every tab switch.
+const MAX_IDLE: usize = 3;
+
+struct IdlePane {
+    focus: Focus,
+    channel: u32,
+    size: Geometry,
+}
+
 struct Viewer {
+    idle: Vec<IdlePane>,
     events: u32,
     decoder: Decoder,
     snapshot: Snapshot,
@@ -277,6 +306,7 @@ impl Viewer {
         let events = sub.channel.ok_or(Failure::Core)?;
         link.session.claim_channel(events)?;
         let mut viewer = Self {
+            idle: Vec::new(),
             events,
             decoder: Decoder::default(),
             snapshot: Snapshot::new(*sub)?,
@@ -326,9 +356,43 @@ impl Viewer {
         link: &mut Link<S>,
         target: Focus,
     ) -> Result<()> {
-        link.detach(self.channel).await?;
+        if self.focus.as_ref() == Some(&target) {
+            return Ok(());
+        }
+        let cached = self
+            .idle
+            .iter()
+            .position(|p| p.focus == target)
+            .map(|i| self.idle.remove(i));
+        if let Some(focus) = self.focus.take()
+            && link.focus(self.channel, false).await?
+        {
+            self.idle.push(IdlePane {
+                focus,
+                channel: self.channel,
+                size: self.size,
+            });
+            if self.idle.len() > MAX_IDLE {
+                link.detach(self.idle.remove(0).channel).await?;
+            }
+        }
         self.channel = 0;
-        self.focus = None;
+        if let Some(pane) = cached {
+            if !link.focus(pane.channel, true).await? {
+                return Ok(());
+            }
+            self.channel = pane.channel;
+            self.focus = Some(target);
+            if pane.size.columns != self.size.columns
+                || pane.size.rows != self.size.rows
+                || pane.size.cell != self.size.cell
+            {
+                for (kind, data) in self.size.updates()? {
+                    link.frame(self.channel, kind, data).await?;
+                }
+            }
+            return Ok(());
+        }
         if let Some(Response::TerminalAttach(attached)) = link
             .call(self.size.attach(target.terminal.clone(), false))
             .await?
@@ -339,8 +403,10 @@ impl Viewer {
                 return Err(Failure::Core);
             }
             link.session.claim_channel(attached.channel)?;
-            self.channel = attached.channel;
-            self.focus = Some(target);
+            if link.focus(attached.channel, true).await? {
+                self.channel = attached.channel;
+                self.focus = Some(target);
+            }
         }
         Ok(())
     }
@@ -401,7 +467,7 @@ impl Viewer {
             return Ok(());
         }
         self.fetch(link).await?;
-        self.layout = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+        self.reload_layout(link).await?;
         let hint = Focus {
             space: self.layout.space.clone(),
             tab: tab_id,
@@ -422,6 +488,7 @@ impl Viewer {
     async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>) -> Result<()> {
         let mut packet = vec![0];
         let mut metadata = json!({
+            "idle": self.idle.iter().map(|p| p.channel).collect::<Vec<_>>(),
             "layout": self.layout, "focus": self.focus,
             "channel": self.channel, "notice": self.notice.take()
         });
@@ -464,6 +531,12 @@ impl Viewer {
                         .iter()
                         .any(|(key, _)| key == &document_key());
                 changed |= updates.terminals;
+                for i in (0..self.idle.len()).rev() {
+                    if updates.restarted.contains(&self.idle[i].focus.terminal) {
+                        link.detach(self.idle.remove(i).channel).await?;
+                        detached = true;
+                    }
+                }
                 if self
                     .focus
                     .as_ref()
@@ -481,10 +554,24 @@ impl Viewer {
         if fetch {
             self.fetch(link).await?;
         }
-        if !fetch && !changed {
+        if !fetch && !changed && !detached {
             return Ok(false);
         }
+        Ok(self.reload_layout(link).await? || detached)
+    }
+
+    async fn reload_layout<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+    ) -> Result<bool> {
+        let mut detached = false;
         let next = Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
+        for i in (0..self.idle.len()).rev() {
+            if !next.contains(&self.idle[i].focus) {
+                link.detach(self.idle.remove(i).channel).await?;
+                detached = true;
+            }
+        }
         if self
             .focus
             .as_ref()
@@ -514,20 +601,33 @@ impl Viewer {
                 self.publish(&tx).await?;
                 dirty = false;
             }
-            if self.channel != 0 {
-                for item in link.session.take_channel(self.channel)? {
+            for channel in std::iter::once(self.channel)
+                .chain(self.idle.iter().map(|p| p.channel))
+                .filter(|&c| c != 0)
+                .collect::<Vec<_>>()
+            {
+                for item in link.session.take_channel(channel)? {
                     match item {
                         StreamItem::Data(bytes) => {
-                            let mut packet = Vec::with_capacity(bytes.len() + 1);
-                            packet.push(1);
+                            let mut packet = Vec::with_capacity(bytes.len() + 5);
+                            if channel == self.channel {
+                                packet.push(1);
+                            } else {
+                                packet.push(2);
+                                packet.extend_from_slice(&channel.to_le_bytes());
+                            }
                             packet.extend_from_slice(&bytes);
                             tx.send(packet).await.map_err(|_| Failure::Transport)?;
-                            link.credit(self.channel, bytes.len()).await?;
+                            link.credit(channel, bytes.len()).await?;
                         }
                         StreamItem::Closed(_) => {
-                            link.detach(self.channel).await?;
-                            self.channel = 0;
-                            self.focus = None;
+                            link.detach(channel).await?;
+                            if channel == self.channel {
+                                self.channel = 0;
+                                self.focus = None;
+                            } else {
+                                self.idle.retain(|p| p.channel != channel);
+                            }
                             self.publish(&tx).await?;
                             break;
                         }
@@ -596,23 +696,66 @@ impl Viewer {
                             self.notice = Some("Layout changed. Move cancelled.");
                         }
                         self.fetch(link).await?;
-                        self.layout =
-                            Layout::read(&self.snapshot, &self.docs, &self.layout.space, false)?;
-                        if self
-                            .focus
-                            .as_ref()
-                            .is_some_and(|f| self.layout.resolve(f, false).is_none())
-                        {
-                            link.detach(self.channel).await?;
-                            self.channel = 0;
-                            self.focus = None;
-                        }
+                        self.reload_layout(link).await?;
                     } else {
                         self.notice = Some("Layout changed. Move cancelled.");
                     }
                     dirty = true;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use herdr_protocol::hc::{generated::METHODS, wire::Frame};
+
+    #[tokio::test]
+    async fn close_with_attach_reply_only_retires_that_channel() {
+        let (stream, _peer) = tokio::io::duplex(1024);
+        let mut link = Link {
+            stream,
+            session: Session::default(),
+        };
+        let hello = json!({"jsonrpc":"2.0","id":0,"result":{
+            "generation":1,"version":"0.1.22","framed":true,
+            "core":{"id":"a","name":"test"},"methods":METHODS,"features":[]
+        }});
+        link.session
+            .receive(format!("{hello}\n").as_bytes())
+            .unwrap();
+        for channel in [7, 8] {
+            let terminal = format!("t{channel}");
+            let request = Geometry::new(80, 24, [8, 16])
+                .unwrap()
+                .attach(terminal.clone(), false);
+            let (id, _) = link.session.request(request).unwrap();
+            let reply = json!({"jsonrpc":"2.0","id":id,"result":{"channel":channel,
+                "terminal":{"address":terminal,"labels":{},"argv":["sh"],"cwd":"/tmp",
+                    "state":"live","created_ms":1,"screen":"exact","cols":80,"rows":24}}});
+            let mut packet = Frame {
+                channel: 0,
+                kind: Kind::Data,
+                payload: reply.to_string().into_bytes(),
+            }
+            .encode()
+            .unwrap();
+            if channel == 7 {
+                packet.extend(
+                    Frame {
+                        channel,
+                        kind: Kind::Close,
+                        payload: vec![],
+                    }
+                    .encode()
+                    .unwrap(),
+                );
+            }
+            link.session.receive(&packet).unwrap();
+            link.session.claim_channel(channel).unwrap();
+            assert_eq!(link.focus(channel, true).await.unwrap(), channel == 8);
         }
     }
 }

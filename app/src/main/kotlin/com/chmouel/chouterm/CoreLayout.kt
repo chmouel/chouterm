@@ -37,6 +37,7 @@ internal data class CoreLayout(
     val focus: CoreFocus?,
     val channel: Long,
     val notice: String?,
+    val idle: List<Long> = emptyList(),
 ) {
     private val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
@@ -77,8 +78,10 @@ internal data class CoreLayout(
             val focus = root.optJSONObject("focus")?.let {
                 CoreFocus(it.getString("space"), it.getString("tab"), it.getString("pane"), it.getString("terminal"), it.getLong("created"))
             }
+            val idle = root.getJSONArray("idle")
             return CoreLayout(layout.getString("space"), layout.getLong("version"), spaces,
-                focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") })
+                focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") },
+                List(idle.length()) { idle.getLong(it) })
         }
     }
 }

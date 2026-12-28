@@ -8,6 +8,9 @@ internal object TerminalNative {
     external fun version(): String
     external fun resize(cols: Int, rows: Int, width: Int, height: Int)
     external fun configure(light: Boolean, cursor: Int, lines: Int)
+    external fun switchPane(previous: Long, next: Long)
+    external fun dropPane(channel: Long)
+    external fun idleOutput(packet: ByteArray)
     external fun write(data: ByteArray)
     external fun mouse(x: Int, y: Int, lines: Int): ByteArray?
     external fun scroll(delta: Int)
