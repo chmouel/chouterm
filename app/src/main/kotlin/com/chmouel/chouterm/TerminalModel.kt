@@ -1,0 +1,108 @@
+package com.chmouel.chouterm
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class TerminalModel(app: Application) : AndroidViewModel(app) {
+    private val store = Hosts(app)
+    private val saves = Channel<Library>(Channel.CONFLATED)
+    val library = MutableStateFlow(Library())
+    val tabs = MutableStateFlow(listOf(TerminalSession()))
+    val selected = MutableStateFlow(tabs.value.first())
+    val error = MutableStateFlow<String?>(null)
+    val loaded = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch {
+            val saved = try { store.load() } catch (_: Exception) {
+                error.value = "Could not read hosts. Saved data was left untouched."
+                return@launch
+            }
+            library.value = saved
+            loaded.value = true
+            saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it) }
+            for (value in saves) {
+                try { store.save(value) } catch (_: Exception) {
+                    error.value = "Changes could not be saved to this device."
+                }
+            }
+        }
+    }
+
+    private fun update(value: Library) {
+        library.value = value
+        saves.trySend(value)
+    }
+
+    fun style(value: Appearance) = update(library.value.copy(appearance = value))
+
+    suspend fun save(profile: Profile, password: String, key: String): Profile? {
+        val existing = library.value.hosts.find { it.id == profile.id }
+        val host = try {
+            if (existing != null && existing.identity.contentEquals(profile.identity) &&
+                password.isEmpty() && key.isEmpty()) profile.copy(encrypted = existing.encrypted)
+            else withContext(Dispatchers.IO) { Credentials.seal(profile, password, key) }
+        } catch (_: Exception) {
+            error.value = "Could not encrypt credentials"
+            return null
+        }
+        val current = library.value
+        val pin = current.hosts.firstOrNull { it.endpoint == host.endpoint && it.fingerprint.isNotEmpty() }
+        val saved = host.copy(fingerprint = pin?.fingerprint.orEmpty())
+        update(current.copy(hosts = current.hosts.filterNot { it.id == saved.id } + saved))
+        return saved
+    }
+
+    fun delete(host: Profile) {
+        val current = library.value
+        tabs.value.filter { it.host?.id == host.id }.forEach(::close)
+        update(library.value.copy(hosts = current.hosts - host))
+    }
+
+    fun select(session: TerminalSession) {
+        selected.value = session
+        val id = session.host?.id.orEmpty()
+        if (library.value.last != id) update(library.value.copy(last = id))
+    }
+
+    fun open(host: Profile) {
+        val sibling = tabs.value.firstOrNull { it.host == host && it.state.value == ShellState.Active }
+        val session = TerminalSession(host, sibling?.id ?: 0)
+        tabs.value += session
+        select(session)
+    }
+
+    fun close(session: TerminalSession) {
+        if (session.host == null) return
+        val index = tabs.value.indexOf(session)
+        if (index < 0) return
+        tabs.value -= session
+        if (selected.value == session) select(tabs.value[(index - 1).coerceAtLeast(0)])
+        session.close()
+    }
+
+    fun trust(session: TerminalSession, fingerprint: String) {
+        val host = session.host ?: return
+        if (selected.value != session || session.state.value != ShellState.Trust(fingerprint)) return
+        val current = library.value
+        val same = current.hosts.filter { it.endpoint == host.endpoint }
+        if (host !in same || same.any { it.fingerprint.isNotEmpty() && it.fingerprint != fingerprint }) {
+            close(session)
+            error.value = "Host changed. Open the saved host again."
+            return
+        }
+        update(current.copy(hosts = current.hosts.map {
+            if (it.endpoint == host.endpoint) it.copy(fingerprint = fingerprint) else it
+        }))
+        close(session)
+        open(host.copy(fingerprint = fingerprint))
+    }
+
+    override fun onCleared() = tabs.value.forEach { it.close() }
+}

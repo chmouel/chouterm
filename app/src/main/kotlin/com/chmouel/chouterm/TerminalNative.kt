@@ -7,6 +7,7 @@ internal object TerminalNative {
 
     external fun version(): String
     external fun resize(cols: Int, rows: Int, width: Int, height: Int)
+    external fun configure(light: Boolean, cursor: Int, lines: Int)
     external fun write(data: ByteArray)
     external fun scroll(delta: Int)
     external fun key(key: Int, mods: Int, text: ByteArray, base: Int): ByteArray

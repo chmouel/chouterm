@@ -93,28 +93,51 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
                 actions::prompt as *const c_void,
             ))?;
-            let bg = GhosttyColorRgb {
-                r: 16,
-                g: 19,
-                b: 24,
-            };
-            let fg = GhosttyColorRgb {
-                r: 223,
-                g: 231,
-                b: 239,
-            };
+        }
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
+        Ok(t)
+    }
+
+    pub fn configure(
+        &mut self,
+        light: bool,
+        cursor: GhosttyCursorStyle,
+        history: usize,
+    ) -> Result<()> {
+        let dark = GhosttyColorRgb {
+            r: 16,
+            g: 19,
+            b: 24,
+        };
+        let pale = GhosttyColorRgb {
+            r: 223,
+            g: 231,
+            b: 239,
+        };
+        let (bg, fg) = if light { (pale, dark) } else { (dark, pale) };
+        unsafe {
             check(ghostty_terminal_set(
-                t.term,
+                self.term,
                 GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
                 (&raw const bg).cast(),
             ))?;
             check(ghostty_terminal_set(
-                t.term,
+                self.term,
                 GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
                 (&raw const fg).cast(),
             ))?;
+            check(ghostty_terminal_set(
+                self.term,
+                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
+                (&raw const history).cast(),
+            ))?;
+            check(ghostty_terminal_set(
+                self.term,
+                GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
+                (&raw const cursor).cast(),
+            ))?;
         }
-        Ok(t)
+        Ok(())
     }
 
     pub fn resize(&mut self, cols: u16, lines: u16, width: u32, height: u32) -> Result<()> {
@@ -407,6 +430,21 @@ mod tests {
         );
         assert_eq!(t.key(GHOSTTY_KEY_C, 2, b"c", 99).unwrap(), b"\x03");
         assert_eq!(t.key(0, 0, "文".as_bytes(), 0).unwrap(), "文".as_bytes());
+    }
+
+    #[test]
+    fn theme_changes_preserve_pending_sequences_and_explicit_cursor() {
+        let mut t = Terminal::new(16, 5).unwrap();
+        t.write(b"\x1b[4 q\x1b]2;long");
+        t.configure(true, GHOSTTY_CURSOR_STYLE_BAR, 1000).unwrap();
+        t.write(b" title\x07");
+        assert_eq!(t.metadata(true).unwrap(), "long title");
+        assert_eq!(
+            t.frame(true).unwrap()[5],
+            GHOSTTY_CURSOR_STYLE_UNDERLINE as i32
+        );
+        t.write(b"\x1b[0 q");
+        assert_eq!(t.frame(true).unwrap()[5], GHOSTTY_CURSOR_STYLE_BAR as i32);
     }
 
     #[test]

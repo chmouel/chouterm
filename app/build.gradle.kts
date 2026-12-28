@@ -96,6 +96,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.datastore)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     implementation(platform(libs.compose.bom))

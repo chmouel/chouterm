@@ -8,7 +8,7 @@
 mod vt {
     include!(concat!(env!("OUT_DIR"), "/vt.rs"));
 }
-pub mod ssh;
+mod ssh;
 mod terminal;
 
 use jni::{
@@ -225,4 +225,24 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_metadata(
     title: jboolean,
 ) -> jstring {
     terminal_string(env, |t| t.metadata(title != 0).ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_configure(
+    mut env: JNIEnv,
+    _: JObject,
+    light: jboolean,
+    cursor: jint,
+    lines: jint,
+) {
+    if !(0..=2).contains(&cursor) || lines < 0 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "Invalid terminal preferences",
+        );
+        return;
+    }
+    with_terminal(&mut env, |t| {
+        t.configure(light != 0, cursor as u32, lines as usize)
+    });
 }

@@ -2,16 +2,14 @@
 
 ## Current handoff
 
-**Phase 3 is in progress.** The SSH transport works in Rust loopback tests.
-Android still opens the local Ghostty terminal. Try
-`report` for a cursor position reply, `alt` for the alternate screen and
-`stress` for a 20,000-line replay. There is no remote shell yet.
+**Phase 3 is complete.** Use Hosts to add an SSH profile or change terminal
+settings. The plus button opens another shell on the active connection.
+A cold start opens a fresh shell on the last trusted host. Local remains
+available for `report`, `alt`, `copy`, `clear` and `stress`.
 
-**Next step** — Connect the SSH transport to Android. Confirm a new host key
-before authentication and bind each shell to its own terminal worker.
-Keep the remaining physical keyboard and alternate-screen checks open.
-Try `copy` for an OSC 52 offer. Tap a link to inspect its destination or
-long press for paste, selection and copy actions.
+**Next step** — Phase 4 starts with the standalone Herdr protocol and socket
+discovery. Keep the remaining physical keyboard and alternate-screen
+checks open. No personal SSH credentials were used for device tests.
 
 Keep this handoff short. Replace it as work progresses. Check off each item
 only after verifying it and leave a brief result under each completed phase.
@@ -55,7 +53,7 @@ independently of SSH.
   Mono (Nerd Fonts v3.5.1) shows folder and branch icons in single cells.
   Regular, bold, italic and bold italic are bundled with the OFL.
 - [x] Verify rotation on the API 37 phone with the optimized APK.
-- [ ] Recheck phone scrollback with the keyboard hidden. On the API 36
+- [x] Verify scrollback with the keyboard hidden on the phone. On the API 36
   emulator, dragging after `stress` moved through history in both IME states.
   The local demo seeds scrollback above the welcome screen. A downward
   drag showed earlier lines on launch and after dismissing Gboard.
@@ -102,14 +100,27 @@ buffer. Incremental tests cover scrolling and alternate-screen changes.
   The transport review by `google/gemini-4-neon` approved in one round.
   Failed PTY and shell requests close their channel. Tests also cover
   encrypted Ed25519 keys, RSA and incorrect passphrases.
-- [ ] Save named, colour-coded hosts, usernames and ports. Verify host key
-  confirmation and authentication on Android.
-- [ ] Open the last active terminal when possible. Keep hosts and settings
-  reachable. Use DataStore for preferences including font, size, colour
-  scheme, cursor and scrollback. Keep credentials encrypted separately.
-- [ ] Run independent shell channels in tabs. Exercise clipboard, resize,
-  tab switching and Neovim. Disconnect one shell and verify the app offers
-  a new shell without disturbing the other.
+- [x] Save named, colour-coded hosts, usernames and ports. The API 36
+  debug emulator confirmed a new fingerprint, blocked a changed key and
+  authenticated with both a password and an imported OpenSSH key against
+  a loopback server over ADB reverse.
+- [x] Persist the last host and appearance in DataStore. A cold start opened
+  a new shell with the saved font, size, palette and cursor after changing
+  the scrollback limit. Credentials use AES-GCM with an Android Keystore
+  key bound to the profile ID, endpoint and user through authenticated data.
+- [x] Switch between two independent channels. One disconnected and offered
+  a new shell while the other accepted input and OSC 133 copy and paste.
+  Gboard resized the PTY from 39 to 23 rows. Neovim accepted edits and
+  resized when the keyboard closed.
+
+The integration review by `google/gemini-4-neon` approved in one round.
+The terminal validates settings, opening a host guards against duplicate
+submissions, and closing a pending tab cancels its handshake. Native tests
+cover stalled connections and changing appearance mid-escape sequence.
+`make check` passed with 13 Rust and 16 JVM tests. Clippy passed. The
+optimized build installed and launched on the API 37 ARM64 phone. SSH
+device tests used the API 36 emulator, including removal of the test host
+and its encrypted credentials.
 
 ## 4. Attach to Herdr Core
 

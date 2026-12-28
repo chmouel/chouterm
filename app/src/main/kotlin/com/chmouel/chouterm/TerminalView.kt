@@ -14,10 +14,12 @@ import android.view.inputmethod.InputMethodManager
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal class TerminalView(context: Context, private val session: TerminalSession) : View(context) {
+internal class TerminalView(context: Context, private val session: TerminalSession, private val style: Appearance) : View(context) {
     private val density = resources.displayMetrics.density
     // Ghostty uses the two low style bits for bold and italic.
-    private val faces = arrayOf(
+    private val faces = if (style.systemFont) Array(4) {
+        android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, it)
+    } else arrayOf(
         resources.getFont(R.font.jetbrains_mono_nerd_regular),
         resources.getFont(R.font.jetbrains_mono_nerd_bold),
         resources.getFont(R.font.jetbrains_mono_nerd_italic),
@@ -25,7 +27,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
     )
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = faces[0]
-        textSize = 14f * density
+        textSize = this@TerminalView.style.size * density
     }
     private val fill = Paint()
     private val cellWidth = ink.measureText("M").roundToInt()
@@ -84,7 +86,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
             }
         }
         drawFrame = draw
-        session.attach(size, draw)
+        session.attach(size, style, draw)
     }
 
     private fun disconnect() {
@@ -207,7 +209,7 @@ internal class TerminalView(context: Context, private val session: TerminalSessi
         retireEditor()
         info.configureTerminal(session.suggestions)
         val input = TerminalEditor(
-            this, { isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
+            this, { session.active && isFocused && hasWindowFocus() && drawFrame != null }, session::edit,
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
             actions::paste, ::restartEditor,
         )

@@ -1,3 +1,4 @@
+mod android;
 #[cfg(test)]
 mod tests;
 use russh::{

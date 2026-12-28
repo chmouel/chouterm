@@ -7,18 +7,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.ViewModel
-
-internal class TerminalModel : ViewModel() {
-    val session = TerminalSession()
-    override fun onCleared() = session.close()
-}
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<TerminalModel>()
@@ -27,11 +29,89 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
-            AndroidView(
-                factory = { TerminalView(it, model.session) },
-                modifier = Modifier.fillMaxSize().background(Color(0xff101318))
-                    .safeDrawingPadding().imePadding(),
-            )
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xff70debd),
+                surface = Color(0xff151a21), background = Color(0xff101318))) {
+                Workspace(model)
+            }
         }
     }
+}
+
+@Composable
+private fun Workspace(model: TerminalModel) {
+    val library by model.library.collectAsState()
+    val loaded by model.loaded.collectAsState()
+    val tabs by model.tabs.collectAsState()
+    val current by model.selected.collectAsState()
+    val status by key(current.id) { current.state.collectAsState() }
+    val error by model.error.collectAsState()
+    var hosts by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var closing by remember(current) { mutableStateOf(false) }
+    val rail = rememberLazyListState()
+    LaunchedEffect(current) { rail.scrollToItem(tabs.indexOf(current).coerceAtLeast(0)) }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .safeDrawingPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { hosts = true }, enabled = loaded) { Text("Hosts") }
+            LazyRow(Modifier.weight(1f), state = rail) {
+                itemsIndexed(tabs, key = { _, tab -> tab.id }) { index, tab ->
+                    val color = tab.host?.let { hostColors[it.color] } ?: Color(0xff70debd)
+                    Column(Modifier.clickable { model.select(tab) }.height(44.dp).widthIn(64.dp, 150.dp),
+                        verticalArrangement = Arrangement.Center) {
+                        Text(tab.host?.let { "$index  ${it.name}" } ?: "Local",
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            color = if (current == tab) color else color.copy(alpha = .65f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        if (current == tab) Box(Modifier.padding(start = 10.dp).size(28.dp, 2.dp).background(color))
+                    }
+                }
+            }
+            TextButton(onClick = { current.host?.let { model.open(it) } ?: run { hosts = true } },
+                enabled = loaded && status == ShellState.Active, modifier = Modifier.width(48.dp)) {
+                Text("+", style = MaterialTheme.typography.titleLarge)
+            }
+            if (current.host != null) TextButton(onClick = { closing = true }, modifier = Modifier.width(48.dp)) {
+                Text("×", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        when (val state = status) {
+            ShellState.Connecting -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    val host = current.host ?: return@TextButton
+                    model.close(current)
+                    model.open(host)
+                }) { Text("New shell") }
+            }
+            else -> Unit
+        }
+        key(current.id, library.appearance) {
+            val session = current
+            AndroidView(factory = { TerminalView(it, session, library.appearance) },
+                modifier = Modifier.fillMaxSize().clipToBounds())
+        }
+    }
+    if (hosts) HostPicker(model, library, { hosts = false }, { hosts = false; settings = true })
+    if (settings) Settings(library.appearance, model::style) { settings = false }
+    val trust = status as? ShellState.Trust
+    if (trust != null && current.host != null && !hosts && !settings) {
+        val session = current
+        Confirm("Trust this SSH host?", "${session.host?.endpoint}\n\n${trust.fingerprint}\n\nVerify this fingerprint with the server owner before connecting.",
+            "Trust and connect", { model.close(session) }) { model.trust(session, trust.fingerprint) }
+    }
+    if (closing) Confirm("Close shell?", "This ends the selected SSH session.", "Close",
+        { closing = false }) { model.close(current) }
+    error?.let { message ->
+        AlertDialog(onDismissRequest = { model.error.value = null }, text = { Text(message) },
+            confirmButton = { TextButton(onClick = { model.error.value = null }) { Text("OK") } })
+    }
+}
+
+@Composable
+internal fun Confirm(title: String, text: String, label: String, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = confirm) { Text(label) } },
+        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } })
 }
