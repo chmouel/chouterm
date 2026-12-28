@@ -266,7 +266,7 @@ mod tests {
         let mut t = Terminal::new(10, 4).unwrap();
         t.write("\u{10EEEE}\u{305}\u{305}x".as_bytes());
         let f = t.frame(true).unwrap();
-        assert_eq!(&f[8..12][3..], &[0]);
-        assert_eq!(&f[12..17][3..], &[1, 'x' as i32]);
+        assert_eq!(f[12], 0);
+        assert_eq!(&f[16..18], &[1, 'x' as i32]);
     }
 }
