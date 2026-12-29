@@ -29,6 +29,7 @@ internal data class Profile(
     val keyId: String = "",
     val core: Boolean = false,
     val focus: String = "",
+    val collapsedWorkspaces: Set<String> = emptySet(),
 ) {
     val endpoint get() = "$address:$port"
     val identity get() = JSONArray(listOf(id, address, port, user)).toString().toByteArray()
@@ -60,6 +61,12 @@ internal data class Library(
         require(hosts.none { it.keyId == key.id })
         return copy(keys = keys - key)
     }
+
+    fun toggleWorkspace(hostId: String, spaceId: String) = copy(hosts = hosts.map { host ->
+        if (host.id != hostId) return@map host
+        val collapsed = host.collapsedWorkspaces
+        host.copy(collapsedWorkspaces = if (spaceId in collapsed) collapsed - spaceId else collapsed + spaceId)
+    })
 }
 
 private val Context.settings by preferencesDataStore("terminal")
@@ -72,9 +79,11 @@ internal class Hosts(private val context: Context) {
         val rows = data.getJSONArray("hosts")
         val hosts = List(rows.length()) {
             val row = rows.getJSONObject(it)
+            val collapsed = row.optJSONArray("collapsedWorkspaces") ?: JSONArray()
             Profile(row.getString("name"), row.getString("address"), row.getInt("port"),
                 row.getString("user"), row.getInt("color").coerceIn(hostColors.indices), row.getString("encrypted"),
-                row.getString("pin"), row.getString("id"), row.optString("keyId"), row.optBoolean("core"), row.optString("focus"))
+                row.getString("pin"), row.getString("id"), row.optString("keyId"), row.optBoolean("core"), row.optString("focus"),
+                buildSet { for (i in 0 until collapsed.length()) add(collapsed.getString(i)) })
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
         val snippets = data.optJSONArray("snippets") ?: JSONArray()
@@ -102,7 +111,8 @@ internal class Hosts(private val context: Context) {
             rows.put(JSONObject().put("id", host.id).put("name", host.name).put("address", host.address)
                 .put("port", host.port).put("user", host.user).put("color", host.color)
                 .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId)
-                .put("core", host.core).put("focus", host.focus))
+                .put("core", host.core).put("focus", host.focus)
+                .put("collapsedWorkspaces", JSONArray(host.collapsedWorkspaces)))
         }
         val keys = JSONArray()
         for (key in library.keys) {

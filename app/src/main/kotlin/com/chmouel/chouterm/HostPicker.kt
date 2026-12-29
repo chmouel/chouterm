@@ -207,6 +207,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
                     port = port.toInt(), user = user.trim(), color = color,
                     core = core, focus = if (same && core) host.focus else "",
+                    collapsedWorkspaces = if (same && core) host.collapsedWorkspaces else emptySet(),
                     keyId = if (useKey) keyId else ""), password)
             }
         }) {

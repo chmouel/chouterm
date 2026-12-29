@@ -50,7 +50,8 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
     val query = rememberTextFieldState()
     val filter = query.text.toString().trim()
     var agents by remember { mutableStateOf(false) }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    val library by model.library.collectAsState()
+    val collapsed = library.hosts.find { it.id == core?.host?.id }?.collapsedWorkspaces.orEmpty()
     val spaces = remember(layout) { layout?.spaces.orEmpty().sortedByDescending { it.id == layout?.space } }
     val all = remember(spaces) { spaces.flatMap { it.destinations } }
     val workers = remember(all) { all.filter { it.pane.agent != null }.sortedByDescending { it.pane.status == "blocked" } }
@@ -147,9 +148,11 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                         for (space in spaces) {
                             val active = session === core && layout.space == space.id
                             val resume = space.resume(if (active) current else core.lastFocus[space.id])
-                            val show = expanded[space.id] == true
+                            val show = space.id !in collapsed
                             item(key = "space:" + space.id) {
-                                WorkspaceRow(space, resume, active, show, { jump(resume) }) { expanded[space.id] = !show }
+                                WorkspaceRow(space, resume, active, show, { jump(resume) }) {
+                                    model.toggleWorkspace(core.host.id, space.id)
+                                }
                             }
                             if (show) {
                                 items(space.destinations, key = { "pane:" + it.focus.encode() }) { item ->

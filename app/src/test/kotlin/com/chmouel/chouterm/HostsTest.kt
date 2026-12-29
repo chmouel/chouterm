@@ -81,6 +81,21 @@ class HostsTest {
         assertNotEquals(layout.focus, layout.target(tab, tab.panes.first()))
     }
 
+    @Test fun workspaceExpansionIsRememberedPerHost() = runBlocking {
+        val first = host.copy(core = true)
+        val second = first.copy(id = "second")
+        val library = Library(hosts = listOf(first, second))
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        assertTrue(first.collapsedWorkspaces.isEmpty())
+        store.save(library.toggleWorkspace(first.id, "work").toggleWorkspace(first.id, "logs"))
+        val saved = store.load()
+        assertEquals(setOf("work", "logs"), saved.hosts.first().collapsedWorkspaces)
+        assertTrue(saved.hosts.last().collapsedWorkspaces.isEmpty())
+        store.save(saved.toggleWorkspace(first.id, "work"))
+        assertEquals(setOf("logs"), store.load().hosts.first().collapsedWorkspaces)
+        store.save(Library())
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
