@@ -63,6 +63,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -353,7 +354,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
                     ) { model.navigate(session, it) }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = AbsoluteAlignment.TopRight) {
                     AndroidView(factory = { view },
                         update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
                         modifier = Modifier.fillMaxSize())
@@ -576,7 +577,7 @@ internal fun WorkspaceName(space: CoreSpace, accent: Color) {
     }
     if (visible) {
         val shape = RoundedCornerShape(50)
-        Row(Modifier.padding(horizontal = 24.dp).widthIn(max = 420.dp).graphicsLayer { alpha = opacity.value }
+        Row(Modifier.padding(12.dp).widthIn(max = 420.dp).graphicsLayer { alpha = opacity.value }
             .background(Color(0xff101318).copy(alpha = .82f), shape)
             .border(1.dp, accent.copy(alpha = .52f), shape)
             .padding(horizontal = 18.dp, vertical = 10.dp),
