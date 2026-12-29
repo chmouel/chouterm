@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -46,10 +47,12 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, v
 internal data class Slot(val row: Int, val index: Int)
 
 @Composable
-internal fun KeyboardGrid(layout: KeyboardLayout, modifier: Modifier, content: @Composable (Slot, ToolbarKey) -> Unit) {
+internal fun KeyboardGrid(layout: KeyboardLayout, modifier: Modifier,
+    widths: MutableMap<Int, Int>? = null, content: @Composable (Slot, ToolbarKey) -> Unit) {
     Row(modifier.padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         layout.columns().forEachIndexed { index, (top, bottom) ->
-            Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val measure = if (widths == null) Modifier else Modifier.onSizeChanged { widths[index] = it.width }
+            Column(measure.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (top == null) Spacer(Modifier.height(layout.size.height.dp)) else content(Slot(0, index), top)
                 if (bottom == null) Spacer(Modifier.height(layout.size.height.dp)) else content(Slot(1, index), bottom)
             }

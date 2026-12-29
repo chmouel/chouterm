@@ -29,7 +29,7 @@ internal val keyLabels = mapOf("keyboard" to "⌨", "esc" to "Esc", "tab" to "Ta
     "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "autocomplete" to "Lock",
     "snippets" to "✂", "copy_output" to "Out", "backspace" to "⌫", "home" to "Home", "end" to "End",
     "arrow_up" to "↑", "arrow_down" to "↓", "arrow_left" to "←", "arrow_right" to "→",
-    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "PF") +
+    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "Prefix") +
     (1..12).associate { "f$it" to "F$it" } + symbols
 
 internal data class KeyboardLayout(
@@ -44,8 +44,11 @@ internal data class KeyboardLayout(
         val config = "{\n  \"prefix\": " + JSONObject.quote(prefix)
         val rows = ",\n  \"rows\": " + json() + "\n}"
         val keys = ",\n  \"bindings\": " + JSONObject(bindings).toString(2).replace("\n", "\n  ")
-        return if (bindings == defaultBindings && config.length + keys.length + rows.length > 65536) config + rows
-            else config + keys + rows
+        val sizing = ",\n  \"size\": " + JSONObject.quote(size.name)
+        val includeKeys = bindings != defaultBindings || config.length + sizing.length + keys.length + rows.length <= 65536
+        val body = if (includeKeys) keys + rows else rows
+        // Previously saved layouts may already use the full limit. Hosts also stores the size separately.
+        return if (config.length + sizing.length + body.length <= 65536) config + sizing + body else config + body
     }
 
     fun columns() = List(maxOf(rows[0].size, rows[1].size)) { rows[0].getOrNull(it) to rows[1].getOrNull(it) }
@@ -61,6 +64,7 @@ internal data class KeyboardLayout(
         fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "ctrl+b"): KeyboardLayout {
             require(json.length <= 65536) { "Layout exceeds 64 KiB" }
             var resolved = prefix
+            var keySize = size
             var bindings = defaultBindings
             val rows = JsonReader(StringReader(json)).use { reader ->
                 val result = if (reader.peek() == JsonToken.BEGIN_OBJECT) {
@@ -75,6 +79,7 @@ internal data class KeyboardLayout(
                                 require(reader.peek() == JsonToken.STRING) { "Prefix must be a string" }
                                 resolved = reader.nextString()
                             }
+                            "size" -> keySize = KeySize.valueOf(reader.nextString())
                             "bindings" -> bindings = readBindings(reader)
                             "rows" -> keys = readRows(reader)
                             else -> error("Unknown field $name")
@@ -88,7 +93,7 @@ internal data class KeyboardLayout(
             }
             require(resolved.isNotEmpty() && resolved.length <= 32) { "Enter a prefix of 1–32 characters" }
             prefixBytes(resolved)
-            val layout = KeyboardLayout(rows, size, resolved, bindings)
+            val layout = KeyboardLayout(rows, keySize, resolved, bindings)
             require(layout.configJson().length <= 65536) { "Encoded layout exceeds 64 KiB" }
             return layout
         }

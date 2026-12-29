@@ -66,7 +66,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             }, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Section("Input")
-            Link("Keyboard", "Key rows, size and Herdr prefix") { page = "keyboard" }
+            Link("Keyboard", "Keys, shortcuts and terminal prefix") { page = "keyboard" }
             Link("Snippets", when (val n = library.snippets.size) { 0 -> "None saved"; 1 -> "1 saved"; else -> "$n saved" }) {
                 page = "snippets"
             }
@@ -81,7 +81,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         }
     }
     when (page) {
-        "keyboard" -> KeyboardEditor(library.keyboard, model::keyboard) { page = "" }
+        "keyboard" -> KeyboardEditor(library, model.selected.collectAsState().value?.host, model::keyboard) { page = "" }
         "snippets" -> Snippets(library.snippets, model::snippets, null) { page = "" }
         "backup" -> BackupPage(model, library, saveFile) { page = "" }
         "keys" -> KeyList(model, library) { page = "" }

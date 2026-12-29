@@ -6,6 +6,7 @@ import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -28,15 +29,16 @@ internal sealed interface ShellState {
 }
 
 internal data class InputTarget(val session: TerminalSession, val epoch: Long, val channel: Long) {
-    fun current() = session.canInput && session.inputEpoch.get() == epoch && (session.layout.value?.channel ?: 0L) == channel
+    fun current() = session.canInput && session.inputEpoch.value == epoch && (session.layout.value?.channel ?: 0L) == channel
     fun current(model: TerminalModel) = model.selected.value === session && current()
 }
 
 internal class TerminalSession(val host: Profile, private val share: Long = 0, private val resume: String = "") : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
-    val inputEpoch = AtomicLong()
-    fun inputTarget() = InputTarget(this, inputEpoch.get(), layout.value?.channel ?: 0L)
+    val inputEpoch = MutableStateFlow(0L)
+    fun invalidateInput() = inputEpoch.update { it + 1 }
+    fun inputTarget() = InputTarget(this, inputEpoch.value, layout.value?.channel ?: 0L)
     val uploads = MutableStateFlow<List<UploadedFile>>(emptyList())
     val layout = MutableStateFlow<CoreLayout?>(null)
     @Volatile private var switching = false
@@ -234,7 +236,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             idleSettings.remove(id)
         }
         if (changed) {
-            inputEpoch.incrementAndGet()
+            invalidateInput()
             val keep = previous in next.idle
             if (keep) idleSettings[previous] = grid to appearance
             TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
@@ -301,7 +303,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     suspend fun encodeUpload(text: String, epoch: Long): ByteArray? {
         val result = CompletableDeferred<ByteArray?>()
         if (!worker.post {
-            result.complete(if (canInput && grid != null && epoch == inputEpoch.get())
+            result.complete(if (canInput && grid != null && epoch == inputEpoch.value)
                 TerminalNative.paste(text.toByteArray()) else null)
         }) return null
         return withTimeoutOrNull(3000) { result.await() }

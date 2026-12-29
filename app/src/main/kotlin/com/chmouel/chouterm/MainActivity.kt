@@ -314,7 +314,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     update = { it.bind(core?.channel ?: 0L, showing) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 val view = terminal
-                if (view != null && status == ShellState.Active) key(core?.channel, session.inputEpoch.get()) {
+                if (view != null && status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
                     val target = remember { session.inputTarget() }
                     LaunchedEffect(view) {
                         if ((session.showKeyboard || view.keyboardVisible) && (!session.host.core || focused != null)) {
@@ -419,7 +419,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
-    if (keyboardSettings && loaded) KeyboardEditor(library.keyboard, model::keyboard) { keyboardSettings = false }
+    if (keyboardSettings && loaded) KeyboardEditor(library, current?.host, model::keyboard) { keyboardSettings = false }
     // Keep the result registered even if rotation closes the settings dialog.
     val backupFile = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"), model::writeBackup)

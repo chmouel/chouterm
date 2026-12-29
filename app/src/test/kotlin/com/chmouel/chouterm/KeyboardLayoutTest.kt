@@ -44,6 +44,15 @@ class KeyboardLayoutTest {
         for (icon in keyboardIcons) assertNotNull(icon, keyIcon(icon))
     }
 
+    @Test fun longImportedPrefixMacroSurvivesAppearanceChanges() {
+        val sequence = "prefix+" + "a".repeat(90)
+        val layout = KeyboardLayout.parse("""[[{"send":"$sequence","label":"custom"}],[]]""")
+        for (icon in listOf(null, "play")) {
+            val changed = layout.changeRows { it[0][0] = it[0][0].copy(label = null, icon = icon) }
+            assertEquals(changed, KeyboardLayout.parse(changed.configJson()))
+        }
+    }
+
     @Test fun invalidInputIsRejected() {
         for (invalid in listOf("[]", "[[],[],[]]", """[["nope"],[]]""", """[[{"label":"x"}],[]]""",
             """[[{"label":"x","send":"hello","action":"space.next"}],[]]""",
@@ -110,6 +119,7 @@ class KeyboardLayoutTest {
         val snippet = Snippet(title = "Status", command = "git status\r\n")
         assertEquals("git status\r", snippet.payload())
         assertEquals("ls", snippet.copy(command = "ls", sendEnter = false).payload())
+        assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
         val library = Library(keyboard = layout, snippets = listOf(snippet))
         val store = Hosts(RuntimeEnvironment.getApplication())
         store.save(library)

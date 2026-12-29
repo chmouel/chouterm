@@ -7,19 +7,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -40,17 +33,110 @@ internal fun KeyboardPage(title: String, dismiss: () -> Unit, buttons: @Composab
 }
 
 @Composable
-internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> Unit, dismiss: () -> Unit) {
+internal fun KeyboardEditor(library: Library, host: Profile?, save: (KeyboardLayout) -> Unit, dismiss: () -> Unit) {
+    val initial = library.keyboard
+    val snippets = library.snippets
+    val accent = host?.let { hostColors[it.color] } ?: MaterialTheme.colorScheme.primary
+    var layout by remember { mutableStateOf(initial) }
+    val history = remember { mutableStateListOf<KeyboardLayout>() }
+    var editing by remember { mutableStateOf<Slot?>(null) }
+    var settings by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    var row by remember { mutableIntStateOf(0) }
+    val oversized = remember(layout) { layout.configJson().length > 65536 }
+    fun close() {
+        if (layout == initial) dismiss() else discard = true
+    }
+    fun change(next: KeyboardLayout) {
+        if (layout != next) {
+            history.add(layout)
+            layout = next
+        }
+        editing = null
+    }
+    FullScreen(::close) {
+        Page("Keyboard", ::close, R.drawable.ic_close, large = false, actions = {
+            TextButton(enabled = history.isNotEmpty(), onClick = { layout = history.removeAt(history.lastIndex) }) { Text("Undo") }
+            IconButton(onClick = { settings = true }) { Glyph(R.drawable.ic_settings, "Keyboard options") }
+            TextButton(enabled = !oversized, onClick = { save(layout); dismiss() }) { Text("Save") }
+        }) {
+            Text("Shared across all hosts", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    KeyboardPreview(layout, snippets, accent, { editing = it }, ::change)
+                }
+                Column(Modifier.padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (r in 0..1) {
+                        val count = layout.rows[r].size
+                        Box(Modifier.height(layout.size.height.dp).background(MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.shapes.small).clickable(enabled = count < 100, onClickLabel = "Add key to row ${r + 1}") {
+                            row = r
+                            editing = Slot(r, count)
+                        }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(if (count < 100) "+ Add key" else "Row full", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                    }
+                }
+            }
+            Text("Tap a key to edit it. Hold and drag to move it within or between rows.",
+                Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (oversized) Text("Layout exceeds 64 KiB. Remove keys or shorten text before saving.",
+                Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            HorizontalDivider()
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                for (r in 0..1) SegmentedButton(row == r, { row = r }, SegmentedButtonDefaults.itemShape(r, 2)) {
+                    Text("Row ${r + 1}")
+                }
+            }
+            if (layout.rows[row].isEmpty()) Text("This row is empty.", Modifier.padding(16.dp))
+            layout.rows[row].forEachIndexed { index, item ->
+                val missing = item.missing(snippets)
+                val available = host?.core != false || item.action !is KeyAction.Herdr || item.action.supportsSsh
+                Row(Modifier.fillMaxWidth().clickable { editing = Slot(row, index) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    KeyFace(item, layout.size, snippets, accent, Modifier.widthIn(max = 112.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.action.description(snippets), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (missing || !available) Text(if (missing) "Choose a replacement" else "Requires Herdr Core",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Glyph(R.drawable.ic_chevron_right, null)
+                }
+            }
+        }
+    }
+    if (discard) Confirm("Discard keyboard changes?", "Your saved layout will stay as it is.", "Discard",
+        { discard = false }, dismiss)
+    if (settings) KeyboardOptions(layout, { settings = false }) {
+        change(it)
+        settings = false
+    }
+    editing?.let { at ->
+        val original = layout.rows[at.row].getOrNull(at.index)
+        KeySheet(original, layout, snippets, accent, host?.core != false, layout.rows[at.row].size < 100,
+            dismiss = { editing = null },
+            remove = { change(layout.changeRows { it[at.row].removeAt(at.index) }) },
+            duplicate = { value -> change(layout.changeRows { it[at.row].add(at.index + 1, value) }) },
+        ) { value ->
+            change(layout.changeRows {
+                if (original == null) it[at.row].add(value) else it[at.row][at.index] = value
+            })
+        }
+    }
+}
+
+@Composable
+private fun KeyboardOptions(initial: KeyboardLayout, dismiss: () -> Unit, apply: (KeyboardLayout) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var layout by remember { mutableStateOf(initial) }
     var prefix by remember { mutableStateOf(encodeKeys(initial.prefix)) }
     var json by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var row by remember { mutableIntStateOf(0) }
-    var slot by remember { mutableStateOf<Slot?>(null) }
-    var macro by remember { mutableStateOf<ToolbarKey?>(null) }
-    var editing by remember { mutableStateOf<Slot?>(null) }
+    var discard by remember { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -79,57 +165,28 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
         error = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "Invalid layout" else "Invalid JSON"
         null
     }
-    fun select(next: Slot?) {
-        slot = next
-        if (next != null) row = next.row
+    fun close() {
+        if (layout != initial || prefix != encodeKeys(initial.prefix) || (json != null && json != layout.configJson()))
+            discard = true else dismiss()
     }
-    fun change(next: Slot?, operation: (List<MutableList<ToolbarKey>>) -> Unit) {
-        val rows = layout.rows.map { it.toMutableList() }
-        operation(rows)
-        layout = layout.copy(rows = rows)
-        select(next)
-        error = null
-    }
-    fun add(key: ToolbarKey) {
-        val index = slot?.let { it.index + 1 } ?: layout.rows[row].size
-        change(Slot(row, index)) { it[row].add(index, key) }
-    }
-    fun swap(from: Slot, to: Slot) {
-        change(to) { rows ->
-            val old = rows[from.row][from.index]
-            rows[from.row][from.index] = rows[to.row][to.index]
-            rows[to.row][to.index] = old
-        }
-    }
-    KeyboardPage("Keyboard", dismiss, {
-        TextButton(onClick = { validated()?.let { save(it); dismiss() } }) { Text("Save") }
-    }, close = true) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(json == null, { validated()?.let {
-                layout = it
-                prefix = encodeKeys(it.prefix)
-                select(null)
-                json = null
-            } }, { Text("Visual") })
-            FilterChip(json != null, { if (json == null) validated()?.let { json = it.configJson() } }, { Text("JSON") })
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                layout = KeyboardLayout.default
-                prefix = layout.prefix
-                json = null
-                select(null)
-                error = null
-            }) { Text("Reset") }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Size", Modifier.weight(1f))
-            KeySize.entries.forEach { size ->
-                FilterChip(layout.size == size, { layout = layout.copy(size = size) }, { Text(size.label) })
-            }
-        }
+    KeyboardPage(if (json == null) "Keyboard options" else "Layout JSON", ::close, {
+        TextButton(onClick = { validated()?.let(apply) }) { Text("Apply") }
+    }) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (json != null) {
-            Text("Paste a Whipit layout or import a file. Switch to Visual to preview before saving.")
+        if (json == null) {
+            Text("Key size", style = MaterialTheme.typography.titleMedium)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                KeySize.entries.forEachIndexed { index, size ->
+                    SegmentedButton(layout.size == size, { layout = layout.copy(size = size) },
+                        SegmentedButtonDefaults.itemShape(index, KeySize.entries.size)) { Text(size.label) }
+                }
+            }
+            OutlinedTextField(prefix, { prefix = it; error = null }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Terminal prefix") },
+                supportingText = { Text("The prefix key opens Commands in Herdr and sends this sequence over SSH.") })
+            TextButton(onClick = { validated()?.let { layout = it; json = it.configJson() } }) { Text("Import or export JSON") }
+            TextButton(onClick = { apply(KeyboardLayout.default) }) { Text("Reset to defaults", color = MaterialTheme.colorScheme.error) }
+        } else {
             Row {
                 TextButton(onClick = { importer.launch("*/*") }) { Text("Import JSON") }
                 TextButton(onClick = {
@@ -138,125 +195,9 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
                 }) { Text("Copy JSON") }
             }
             OutlinedTextField(json.orEmpty(), { json = it; error = null }, Modifier.fillMaxWidth(),
-                minLines = 10, maxLines = 18, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                minLines = 8, maxLines = 18, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 label = { Text("Layout JSON") })
-            Text("""Herdr command  {"label":"WK","action":"space.prev"}""", style = MaterialTheme.typography.bodySmall)
-            Text("""Terminal keys  {"label":"WK","send":"prefix+k"}""", style = MaterialTheme.typography.bodySmall)
-        } else {
-            OutlinedTextField(prefix, { prefix = it; error = null }, Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Terminal prefix") }, supportingText = { Text("PF opens Commands in Herdr Core. SSH and text macros send this prefix.") })
-            Text("Hold and drag to swap keys. Tap to edit or insert after a key.", style = MaterialTheme.typography.bodySmall)
-            EditableRows(layout, row, slot, { row = it; select(null) }, ::select, ::swap)
-            slot?.let { at ->
-                val key = layout.rows[at.row][at.index]
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (step in listOf(-1, 1)) {
-                        val to = at.copy(index = at.index + step)
-                        TextButton(enabled = to.index in layout.rows[at.row].indices, onClick = { swap(at, to) }) {
-                            Text(if (step < 0) "←" else "→")
-                        }
-                    }
-                    TextButton(onClick = {
-                        val to = Slot(1 - at.row, minOf(at.index, layout.rows[1 - at.row].size))
-                        change(to) { it[to.row].add(to.index, it[at.row].removeAt(at.index)) }
-                    }) { Text("Other row") }
-                    if (key.action is KeyAction.Literal || key.action is KeyAction.Herdr) TextButton(onClick = { editing = at; macro = key }) { Text("Edit") }
-                    TextButton(onClick = { change(null) { it[at.row].removeAt(at.index) } }) { Text("Remove") }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Add to row ${row + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { editing = null; macro = ToolbarKey(KeyAction.Literal("")) }) { Text("+ Macro") }
-            }
-            val groups = listOf("Controls" to keyLabels.keys.filter { it !in symbols },
-                "Navigation" to herdrActions.values.map { it.id }, "Symbols" to symbols.keys.toList())
-            for ((name, ids) in groups) {
-                Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ids.forEach { id ->
-                        val icon = keyIcon(id)
-                        AssistChip(onClick = { add(ToolbarKey(namedAction(id))) }, label = {
-                            if (icon == null) Text(keyLabels[id] ?: id)
-                            else KeyIcon(icon, id.replace('_', ' '))
-                        })
-                    }
-                }
-            }
-            Text("Macros", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (c in "CDZLAERW") AssistChip(onClick = { add(ToolbarKey(KeyAction.Literal((c.code - 64).toChar().toString()), "^$c")) },
-                    label = { Text("^$c") })
-            }
         }
     }
-    macro?.let { key ->
-        var label by remember { mutableStateOf(key.label.orEmpty()) }
-        var send by remember { mutableStateOf(encodeKeys((key.action as? KeyAction.Literal)?.text.orEmpty())) }
-        var command by remember { mutableStateOf((key.action as? KeyAction.Herdr)?.command) }
-        var choosing by remember { mutableStateOf(false) }
-        if (choosing) HerdrPalette({ choosing = false }) {
-            command = it
-            choosing = false
-        } else AlertDialog(onDismissRequest = { macro = null }, title = { Text("Macro") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(label, { label = it }, singleLine = true, label = { Text("Label") })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(command == null, { command = null }, { Text("Send text") })
-                    FilterChip(command != null, { choosing = true }, { Text("Herdr") })
-                }
-                val action = command
-                if (action == null) OutlinedTextField(send, { send = it }, label = { Text("Send") },
-                    supportingText = { Text("Examples  prefix+k   \\x1b[A   \\u0003") })
-                else OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(herdrActions.getValue(action).label)
-                }
-            }
-        }, confirmButton = {
-            Button(enabled = label.isNotBlank() && (command != null || send.isNotEmpty() && decodeKeys(send) != "prefix+"), onClick = {
-                val result = ToolbarKey(command?.let { KeyAction.Herdr(it) } ?: sentAction(decodeKeys(send)), label)
-                val at = editing
-                if (at == null) add(result) else change(at) { it[at.row][at.index] = result }
-                macro = null
-            }) { Text("Done") }
-        }, dismissButton = { TextButton(onClick = { macro = null }) { Text("Cancel") } })
-    }
-}
-
-@Composable
-private fun EditableRows(layout: KeyboardLayout, activeRow: Int, selected: Slot?, row: (Int) -> Unit,
-    select: (Slot?) -> Unit, swap: (Slot, Slot) -> Unit) {
-    val bounds = remember(layout) { mutableMapOf<Slot, Rect>() }
-    var target by remember(layout) { mutableStateOf<Slot?>(null) }
-    for ((r, keys) in layout.rows.withIndex()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { row(r) }, modifier = Modifier.width(44.dp)) {
-                Text("${r + 1}", color = if (r == activeRow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                keys.forEachIndexed { index, key ->
-                    val at = Slot(r, index)
-                    val active = at == target || at == selected
-                    val bg = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-                    Box(Modifier.onGloballyPositioned { bounds[at] = it.boundsInWindow() }
-                        .background(bg, MaterialTheme.shapes.small)
-                        .pointerInput(layout, at) {
-                            var point = Offset.Zero
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { point = (bounds[at]?.topLeft ?: Offset.Zero) + it; target = at },
-                                onDragCancel = { target = null },
-                                onDragEnd = { target?.let { swap(at, it) }; target = null },
-                            ) { change, distance ->
-                                change.consume()
-                                point += distance
-                                target = bounds.entries.firstOrNull { it.value.contains(point) }?.key
-                            }
-                        }.clickable { select(if (selected == at) null else at) }.padding(10.dp)) {
-                        val icon = key.action.suggestedIcon()?.let { keyIcon(it) }
-                        if (icon != null) KeyIcon(icon, key.action.description(emptyList()))
-                        else Text(key.label ?: key.suggestedLabel(emptyList()), maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-    }
+    if (discard) Confirm("Discard changes?", "Your keyboard draft will stay as it is.", "Discard", { discard = false }, dismiss)
 }

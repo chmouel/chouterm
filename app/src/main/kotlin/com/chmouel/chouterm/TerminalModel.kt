@@ -170,7 +170,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(session: TerminalSession?) {
-        if (selected.value !== session) selected.value?.inputEpoch?.incrementAndGet()
+        if (selected.value !== session) selected.value?.invalidateInput()
         selected.value = session
         val id = session?.host?.id.orEmpty()
         if (library.value.last != id) update(library.value.copy(last = id))

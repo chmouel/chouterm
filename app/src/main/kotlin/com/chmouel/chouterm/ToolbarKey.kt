@@ -83,7 +83,7 @@ internal data class ToolbarKey(val action: KeyAction, val label: String? = null,
         val data = JSONObject().put("label", label).put("icon", icon)
         return when (action) {
             is KeyAction.Control -> when {
-                action.id.startsWith("prefix+") && label != null -> data.put("send", action.id)
+                action.id.startsWith("prefix+") && (label != null || icon != null || action.id.length > 64) -> data.put("send", action.id)
                 label == null && icon == null -> action.id
                 else -> data.put("key", action.id)
             }

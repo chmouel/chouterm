@@ -41,9 +41,9 @@ ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Fon
 
 By default, opening the keyboard scrolls the prompt into view without resizing your shell. Full-screen apps like Vim resize to fit.
 
-Arrange two rows of shortcuts above the keyboard. Give a command its own key, save snippets you use often or import a layout as JSON.
+All your hosts share two rows of shortcuts above the keyboard. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. You can choose an icon or label for each key and share layouts as JSON.
 
-<kbd>TG</kbd> finds open shells, Herdr workspaces and running agents. <kbd>PF</kbd> opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
+The jump key finds open shells, Herdr workspaces and running agents. The prefix key opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
 
 ## Connections
 

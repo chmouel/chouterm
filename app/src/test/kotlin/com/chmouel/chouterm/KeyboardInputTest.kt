@@ -56,7 +56,7 @@ class KeyboardInputTest {
         assertTrue(target.current())
         session.layout.value = pane.copy(channel = 8)
         assertFalse(target.current())
-        session.inputEpoch.incrementAndGet()
+        session.invalidateInput()
         session.layout.value = pane
         assertFalse(target.current())
         val next = session.inputTarget()

@@ -74,7 +74,7 @@ internal fun HerdrPalette(dismiss: () -> Unit, layout: CoreLayout? = null,
                     IconButton(onClick = dismiss) { Glyph(R.drawable.ic_close, "Close") }
                     Text(if (layout == null) "Choose a command" else "Commands", Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    if (shortcuts) Text("PF", color = accent, fontWeight = FontWeight.Bold)
+                    if (shortcuts) KeyIcon(keyIcon("prefix")!!, "Prefix", 22.dp, accent)
                 }
                 BasicTextField(fieldState, Modifier.fillMaxWidth().padding(horizontal = 14.dp).focusRequester(focus)
                     .semantics { contentDescription = "Search commands" }
