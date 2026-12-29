@@ -408,7 +408,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         view.requestFocus()
                     }
                     if (herdrBar) {
-                        HerdrKeyBar(view.modifiers, view.locked, composing, ::toggleComposer,
+                        HerdrKeyBar(view.modifiers, view.locked, composing, accent, ::toggleComposer,
                             { press(KeyAction.Control("keyboard")) }, ::press, swipe)
                     } else Column(swipe) {
                         TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core, ::press)

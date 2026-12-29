@@ -107,13 +107,13 @@ private fun barAction(id: String): KeyAction = when {
 }
 
 @Composable
-internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggleCompose: () -> Unit,
-    keyboard: () -> Unit, action: (KeyAction) -> Unit, modifier: Modifier = Modifier) {
+internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent: Color,
+    toggleCompose: () -> Unit, keyboard: () -> Unit, action: (KeyAction) -> Unit, modifier: Modifier = Modifier) {
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val ink = if (dark) Color(0xffececee) else Color(0xff18191c)
     val surface = if (dark) Color(0xff1e1f23) else Color.White
     val divider = if (dark) Color(0xff27282c) else Color(0xffebebed)
-    val pill = Modifier.height(48.dp).clip(CircleShape).background(surface).border(1.dp, divider, CircleShape)
+    val pill = Modifier.height(48.dp).clip(CircleShape).background(surface).border(1.dp, accent, CircleShape)
     val visible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showEnter = !visible && !composing
     val buttonWidth = 38.dp

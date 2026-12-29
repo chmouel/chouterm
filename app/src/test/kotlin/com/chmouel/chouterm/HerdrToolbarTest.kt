@@ -40,7 +40,7 @@ class HerdrToolbarTest {
             activity.setContent {
                 val swipe = Modifier.padding(top = 220.dp).toolbarSwipe(alternate.value) { alternate.value = !alternate.value }
                 if (alternate.value) {
-                    HerdrKeyBar(0, 0, composing.value, { fail("Unexpected composer") }, { fail("Unexpected keyboard") },
+                    HerdrKeyBar(0, 0, composing.value, Color.Green, { fail("Unexpected composer") }, { fail("Unexpected keyboard") },
                         { actions.add(it) }, swipe)
                 } else Column(swipe) {
                     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
