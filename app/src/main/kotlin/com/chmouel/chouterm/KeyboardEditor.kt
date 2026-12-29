@@ -162,23 +162,23 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
                         val to = Slot(1 - at.row, minOf(at.index, layout.rows[1 - at.row].size))
                         change(to) { it[to.row].add(to.index, it[at.row].removeAt(at.index)) }
                     }) { Text("Other row") }
-                    if (key.id.isEmpty()) TextButton(onClick = { editing = at; macro = key }) { Text("Edit") }
+                    if (key.action is KeyAction.Literal || key.action is KeyAction.Herdr) TextButton(onClick = { editing = at; macro = key }) { Text("Edit") }
                     TextButton(onClick = { change(null) { it[at.row].removeAt(at.index) } }) { Text("Remove") }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Add to row ${row + 1}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { editing = null; macro = ToolbarKey("", "", "") }) { Text("+ Macro") }
+                TextButton(onClick = { editing = null; macro = ToolbarKey(KeyAction.Literal("")) }) { Text("+ Macro") }
             }
-            val groups = listOf("Controls" to keyLabels.keys.filter { it !in symbols && it !in actionLabels },
-                "Navigation" to actionLabels.keys.toList(), "Symbols" to symbols.keys.toList())
+            val groups = listOf("Controls" to keyLabels.keys.filter { it !in symbols },
+                "Navigation" to herdrActions.values.map { it.id }, "Symbols" to symbols.keys.toList())
             for ((name, ids) in groups) {
                 Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     ids.forEach { id ->
                         val icon = keyIcon(id)
-                        AssistChip(onClick = { add(ToolbarKey(id)) }, label = {
-                            if (icon == null) Text(keyLabels.getValue(id))
+                        AssistChip(onClick = { add(ToolbarKey(namedAction(id))) }, label = {
+                            if (icon == null) Text(keyLabels[id] ?: id)
                             else KeyIcon(icon, id.replace('_', ' '))
                         })
                     }
@@ -186,15 +186,15 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
             }
             Text("Macros", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (c in "CDZLAERW") AssistChip(onClick = { add(ToolbarKey("", "^$c", (c.code - 64).toChar().toString())) },
+                for (c in "CDZLAERW") AssistChip(onClick = { add(ToolbarKey(KeyAction.Literal((c.code - 64).toChar().toString()), "^$c")) },
                     label = { Text("^$c") })
             }
         }
     }
     macro?.let { key ->
-        var label by remember { mutableStateOf(key.label) }
-        var send by remember { mutableStateOf(encodeKeys(key.send.orEmpty())) }
-        var command by remember { mutableStateOf(key.action) }
+        var label by remember { mutableStateOf(key.label.orEmpty()) }
+        var send by remember { mutableStateOf(encodeKeys((key.action as? KeyAction.Literal)?.text.orEmpty())) }
+        var command by remember { mutableStateOf((key.action as? KeyAction.Herdr)?.command) }
         var choosing by remember { mutableStateOf(false) }
         if (choosing) HerdrPalette({ choosing = false }) {
             command = it
@@ -214,8 +214,8 @@ internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> U
                 }
             }
         }, confirmButton = {
-            Button(enabled = label.isNotBlank() && (command != null || send.isNotEmpty()), onClick = {
-                val result = ToolbarKey("", label, if (command == null) decodeKeys(send) else null, command)
+            Button(enabled = label.isNotBlank() && (command != null || send.isNotEmpty() && decodeKeys(send) != "prefix+"), onClick = {
+                val result = ToolbarKey(command?.let { KeyAction.Herdr(it) } ?: sentAction(decodeKeys(send)), label)
                 val at = editing
                 if (at == null) add(result) else change(at) { it[at.row][at.index] = result }
                 macro = null
@@ -253,9 +253,9 @@ private fun EditableRows(layout: KeyboardLayout, activeRow: Int, selected: Slot?
                                 target = bounds.entries.firstOrNull { it.value.contains(point) }?.key
                             }
                         }.clickable { select(if (selected == at) null else at) }.padding(10.dp)) {
-                        val icon = keyIcon(key.id)
-                        if (icon != null) KeyIcon(icon, key.id.replace('_', ' '))
-                        else Text(key.label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        val icon = key.action.suggestedIcon()?.let { keyIcon(it) }
+                        if (icon != null) KeyIcon(icon, key.action.description(emptyList()))
+                        else Text(key.label ?: key.suggestedLabel(emptyList()), maxLines = 1, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

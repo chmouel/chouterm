@@ -11,23 +11,46 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
 class KeyboardLayoutTest {
-    @Test fun whipitLayoutRoundTripsAndAlignsNavigation() {
+    @Test fun whipitLayoutRoundTripsWithoutRearrangingNavigation() {
         val layout = KeyboardLayout.default
         assertEquals(layout, KeyboardLayout.parse(layout.json()))
         val columns = layout.columns()
         assertEquals(13, columns.size)
-        assertEquals("arrow_up", columns[8].first?.id)
-        assertEquals("arrow_down", columns[8].second?.id)
-        assertEquals("\u0003", columns[10].second?.send)
+        assertEquals("arrow_up", columns[8].first?.control)
+        assertEquals("arrow_down", columns[8].second?.control)
+        assertEquals(KeyAction.Literal("\u0003"), columns[10].second?.action)
         assertEquals("\u0060", symbols["sym_backtick"])
         val mixed = KeyboardLayout.parse("""[["esc","arrow_up","tab","end"],["snippets"]]""")
-        assertEquals(listOf("esc", "arrow_up", "end", "tab"), mixed.columns().map { it.first?.id })
+        assertEquals(listOf("esc", "arrow_up", "tab", "end"), mixed.columns().map { it.first?.control })
+    }
+
+    @Test fun allActionsAndAppearancesRoundTrip() {
+        val layout = KeyboardLayout.parse("""[
+            [{"key":"esc","label":"戻る 🌍"},{"action":"tab.new","icon":"star"},{"text":"prefix+x"}],
+            [{"snippet":"id"},{"shortcut":["ctrl+x","ctrl+f","shift+alt+arrow_up"]},"prev_workspace"]
+        ]""")
+        assertEquals("戻る 🌍", layout.rows.first()[0].label)
+        assertEquals("star", layout.rows.first()[1].icon)
+        assertEquals(KeyAction.Literal("prefix+x"), layout.rows.first()[2].action)
+        assertEquals(KeyAction.LinkedSnippet("id"), layout.rows.last()[0].action)
+        assertEquals(KeyAction.Shortcut(listOf(KeyStep("x", 2), KeyStep("f", 2), KeyStep("arrow_up", 5))),
+            layout.rows.last()[1].action)
+        assertEquals(KeyAction.Herdr("space.prev"), layout.rows.last()[2].action)
+        assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
+        for (command in herdrActions.keys) {
+            val key = ToolbarKey(KeyAction.Herdr(command))
+            assertEquals(key, KeyboardLayout.parse("""[["${key.json()}"],[]]""").rows[0].single())
+        }
+        for (icon in keyboardIcons) assertNotNull(icon, keyIcon(icon))
     }
 
     @Test fun invalidInputIsRejected() {
         for (invalid in listOf("[]", "[[],[],[]]", """[["nope"],[]]""", """[[{"label":"x"}],[]]""",
             """[[{"label":"x","send":"hello","action":"space.next"}],[]]""",
             """[[{"label":"x","action":"machine.exec"}],[]]""",
+            """[[{"icon":"unknown","key":"esc"}],[]]""", """[[{"shortcut":[]}],[]]""",
+            """[[{"shortcut":["ctrl+paste"]}],[]]""", """[[{"snippet":"","icon":"star"}],[]]""",
+            """[[{"shortcut":["ctrl+ctrl+x"]}],[]]""", """[[{"key":"esc","key":"tab"}],[]]""",
             """{"bindings":{"prefix+k":"tab.next","prefix+k":"tab.prev"},"rows":[[],[]]}""",
             """{"bindings":{"prefix+k":"mod.open:unknown"},"rows":[[],[]]}""",
             """{"bindings":{"prefix+":"tab.next"},"rows":[[],[]]}""",
@@ -42,11 +65,11 @@ class KeyboardLayoutTest {
             "rows":[["prefix",{"label":"WK","action":"space.prev"}],[{"label":"P","send":"prefix+k"}]]
         }""")
         val macro = config.rows.first().last()
-        assertNull(macro.send)
-        assertEquals("prev_workspace", herdrActions.getValue(macro.action!!).id)
+        assertEquals("WK", macro.label)
+        assertEquals("prev_workspace", (macro.action as KeyAction.Herdr).entry.id)
         assertEquals("tab.prev", config.bindings[prefixBinding("k")])
         assertEquals("space.next", config.bindings[prefixBinding("X")])
-        assertEquals("\u0060k", prefixSequence(config.rows.last().first().send!!, config.prefix))
+        assertEquals("\u0060k", prefixSequence(config.rows.last().first().control!!, config.prefix))
         assertEquals(config, KeyboardLayout.parse(config.configJson()))
     }
 
@@ -60,13 +83,13 @@ class KeyboardLayoutTest {
     }
 
     @Test fun standalonePrefixKeyUsesTheConfiguredPrefix() {
-        val key = KeyboardLayout.default.rows.last().single { it.id == "prefix" }
-        assertEquals("PF", key.label)
+        val key = KeyboardLayout.default.rows.last().single { it.control == "prefix" }
+        assertEquals("prefix", key.action.suggestedIcon())
         assertEquals("\u0002", prefixBytes(KeyboardLayout.default.prefix))
         val custom = KeyboardLayout.parse("""{"prefix":"`","rows":[["prefix"],["sym_backtick"]]}""")
         assertEquals(key, custom.rows.first().single())
         assertEquals("`", prefixBytes(custom.prefix))
-        assertEquals("`", custom.rows.last().single().label)
+        assertEquals("`", custom.rows.last().single().suggestedLabel(emptyList()))
     }
 
     @Test fun escapeSequencesAndPrefixes() {
@@ -82,7 +105,7 @@ class KeyboardLayoutTest {
     }
 
     @Test fun snippetsAndKeyboardPersist() = runBlocking {
-        val layout = KeyboardLayout.parse("""[["prefix+k"],[{"label":"WK","action":"space.prev"}]]""", KeySize.Compact, "\u0002")
+        val layout = KeyboardLayout.parse("""[["prefix+k",{"snippet":"id"},{"key":"esc","icon":"star"}],[{"label":"WK","action":"space.prev"},{"shortcut":["ctrl+x","ctrl+f"]}]]""", KeySize.Compact, "\u0002")
             .copy(bindings = mapOf("prefix+z" to "tab.new"))
         val snippet = Snippet(title = "Status", command = "git status\r\n")
         assertEquals("git status\r", snippet.payload())

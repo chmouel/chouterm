@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-internal val modifierBits = mapOf("ctrl" to 2, "shift" to 1, "alt" to 4)
 private val repeating = setOf("backspace", "delete", "pgup", "pgdn", "arrow_left", "arrow_right", "arrow_up", "arrow_down")
 
 @Composable
@@ -46,12 +45,16 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent
             Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (key in listOf(top, bottom)) {
                     if (key == null) Spacer(Modifier.height(size.height.dp)) else {
-                        val bit = modifierBits[key.id] ?: 0
-                        val active = view.modifiers and bit != 0 || (key.id == "autocomplete" && !view.suggestions)
+                        val bit = modifierBits[key.control] ?: 0
+                        val active = view.modifiers and bit != 0 || (key.control == "autocomplete" && !view.suggestions)
                         KeyButton(key, size, ink, active, view.locked and bit != 0) {
-                            if (key.action != null) action(key.action)
-                            else if (key.id in actionLabels || key.id == "snippets" || key.id == "prefix") action(key.id)
-                            else view.press(key, layout.prefix)
+                            when (val act = key.action) {
+                                is KeyAction.Herdr -> action(if (act.supportsSsh) act.entry.id else act.command)
+                                is KeyAction.Control -> if (act.id == "snippets" || act.id == "prefix") action(act.id)
+                                    else view.press(act.id, layout.prefix)
+                                is KeyAction.Literal -> view.sendMacro(act.text)
+                                else -> Unit
+                            }
                         }
                     }
                 }
@@ -66,7 +69,7 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolea
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
     var repeated by remember(key) { mutableStateOf(false) }
-    if (key.id in repeating) {
+    if (key.control in repeating) {
         LaunchedEffect(source) {
             source.interactions.collect { if (it is PressInteraction.Cancel) repeated = false }
         }
@@ -83,7 +86,7 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolea
         }
     }
     val tint = if (pressed) lerp(ink, MaterialTheme.colorScheme.onSurface, .3f) else ink
-    val title = if (key.id.isEmpty()) key.label else key.id.replace('_', ' ')
+    val title = key.action.description(emptyList())
     Box(Modifier.fillMaxWidth().widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(size.radius.dp))
         .drawBehind {
@@ -100,13 +103,14 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolea
             if (!repeated) click()
             repeated = false
         }.padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
-        val icon = keyIcon(key.id, active)
+        val icon = (key.icon ?: key.action.suggestedIcon().takeIf { key.label == null })?.let { keyIcon(it, active) }
         if (icon != null) {
             KeyIcon(icon, null, (size.symbol + 3).dp, tint)
             return@Box
         }
-        val font = if (key.label.length == 1) size.symbol.sp else size.font.sp
-        Text(key.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = font, lineHeight = font,
+        val label = key.label ?: key.suggestedLabel(emptyList())
+        val font = if (label.length == 1) size.symbol.sp else size.font.sp
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = font, lineHeight = font,
             color = tint)
     }
 }

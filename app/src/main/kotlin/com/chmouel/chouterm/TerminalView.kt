@@ -366,10 +366,9 @@ internal class TerminalView(
         session.raw(text)
     }
 
-    fun press(key: ToolbarKey, prefix: String) {
+    fun press(id: String, prefix: String) {
         if (!acceptsInput()) return
         beginInput()
-        val id = key.id
         val bit = modifierBits[id]
         if (bit != null) {
             restartEditor()
@@ -385,7 +384,7 @@ internal class TerminalView(
             id == "paste" -> actions.paste()
             id == "copy_output" -> actions.lastOutput()
             id == "autocomplete" -> toggleSuggestions()
-            key.send != null || id.startsWith("prefix+") -> sendMacro(prefixSequence(key.send ?: id, prefix))
+            id.startsWith("prefix+") -> sendMacro(prefixSequence(id, prefix))
             else -> {
                 restartEditor()
                 val text = symbols[id]

@@ -25,26 +25,12 @@ internal val keyCodes = mapOf("esc" to 120, "tab" to 64, "enter" to 58, "backspa
     "arrow_down" to 75, "arrow_up" to 78, "arrow_right" to 77, "insert" to 72, "delete" to 68) +
     (1..12).associate { "f$it" to 120 + it }
 
-internal val actionLabels = mapOf("new_tab" to "TC", "prev_tab" to "TP", "next_tab" to "TN",
-    "next_pane" to "TO", "goto" to "TG", "next_agent" to "JP", "prev_agent" to "JA",
-    "next_workspace" to "WJ", "prev_workspace" to "WK")
-
 internal val keyLabels = mapOf("keyboard" to "⌨", "esc" to "Esc", "tab" to "Tab", "enter" to "↵",
     "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "autocomplete" to "Lock",
     "snippets" to "✂", "copy_output" to "Out", "backspace" to "⌫", "home" to "Home", "end" to "End",
     "arrow_up" to "↑", "arrow_down" to "↓", "arrow_left" to "←", "arrow_right" to "→",
     "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "PF") +
-    (1..12).associate { "f$it" to "F$it" } + actionLabels + symbols
-
-internal data class ToolbarKey(val id: String, val label: String = keyLabels[id] ?: id,
-    val send: String? = null, val action: String? = null) {
-    fun json(): Any = if (id.isNotEmpty()) id else JSONObject().put("label", label)
-        .put(if (action != null) "action" else "send", action ?: send)
-}
-
-private val navTop = listOf("home", "arrow_up", "end", "pgup")
-private val navBottom = listOf("arrow_left", "arrow_down", "arrow_right", "pgdn")
-private val navigation = navTop + navBottom
+    (1..12).associate { "f$it" to "F$it" } + symbols
 
 internal data class KeyboardLayout(
     val rows: List<List<ToolbarKey>>,
@@ -62,23 +48,14 @@ internal data class KeyboardLayout(
             else config + keys + rows
     }
 
-    fun columns(): List<Pair<ToolbarKey?, ToolbarKey?>> {
-        val present = rows.flatten().associateBy { it.id }
-        fun pair(a: List<ToolbarKey>, b: List<ToolbarKey>) =
-            List(maxOf(a.size, b.size)) { a.getOrNull(it) to b.getOrNull(it) }
-        val left = rows.map { row -> row.takeWhile { it.id !in navigation } }
-        val right = rows.mapIndexed { i, row -> row.drop(left[i].size).filter { it.id !in navigation } }
-        val nav = navTop.zip(navBottom).map { (a, b) -> present[a] to present[b] }
-            .filter { it.first != null || it.second != null }
-        return pair(left[0], left[1]) + nav + pair(right[0], right[1])
-    }
+    fun columns() = List(maxOf(rows[0].size, rows[1].size)) { rows[0].getOrNull(it) to rows[1].getOrNull(it) }
 
     companion object {
         val default = KeyboardLayout(listOf(
-            "keyboard esc tab shift sym_slash sym_dash autocomplete home arrow_up end".split(" ").map(::ToolbarKey) +
-                listOf(ToolbarKey("", "^D", "\u0004"), ToolbarKey("backspace"), ToolbarKey("alt")),
-            "enter ctrl new_tab prev_tab next_tab prefix goto arrow_left arrow_down arrow_right".split(" ").map(::ToolbarKey) +
-                listOf(ToolbarKey("", "^C", "\u0003"), ToolbarKey("snippets"), ToolbarKey("paste")),
+            "keyboard esc tab shift sym_slash sym_dash autocomplete home arrow_up end".split(" ").map { ToolbarKey(namedAction(it)) } +
+                listOf(ToolbarKey(KeyAction.Literal("\u0004"), "^D"), ToolbarKey(namedAction("backspace")), ToolbarKey(namedAction("alt"))),
+            "enter ctrl new_tab prev_tab next_tab prefix goto arrow_left arrow_down arrow_right".split(" ").map { ToolbarKey(namedAction(it)) } +
+                listOf(ToolbarKey(KeyAction.Literal("\u0003"), "^C"), ToolbarKey(namedAction("snippets")), ToolbarKey(namedAction("paste"))),
         ))
 
         fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "ctrl+b"): KeyboardLayout {
@@ -129,6 +106,58 @@ internal data class KeyboardLayout(
             reader.endObject()
         }
 
+        private fun readKey(reader: JsonReader): ToolbarKey {
+            if (reader.peek() == JsonToken.STRING) return ToolbarKey(namedAction(reader.nextString()))
+            reader.beginObject()
+            var label: String? = null
+            var icon: String? = null
+            var action: KeyAction? = null
+            while (reader.hasNext()) {
+                val name = reader.nextName()
+                if (name == "shortcut") {
+                    require(action == null) { "Expected one action" }
+                    reader.beginArray()
+                    val steps = mutableListOf<KeyStep>()
+                    while (reader.hasNext()) {
+                        require(reader.peek() == JsonToken.STRING && steps.size < 64) { "Expected up to 64 shortcut steps" }
+                        steps.add(KeyStep.parse(reader.nextString()))
+                    }
+                    reader.endArray()
+                    require(steps.isNotEmpty()) { "Empty shortcut" }
+                    action = KeyAction.Shortcut(steps)
+                    continue
+                }
+                require(reader.peek() == JsonToken.STRING) { "Expected a string for $name" }
+                val value = reader.nextString()
+                when (name) {
+                    "label" -> {
+                        require(label == null && icon == null && value.isNotBlank() && value.length <= 64) { "Invalid or duplicate label" }
+                        label = value
+                    }
+                    "icon" -> {
+                        require(icon == null && label == null && value in keyboardIcons) { "Invalid or duplicate icon" }
+                        icon = value
+                    }
+                    else -> {
+                        require(action == null && value.isNotEmpty()) { "Expected one action" }
+                        action = when (name) {
+                            "key" -> namedAction(value)
+                            "send" -> sentAction(value)
+                            "text" -> KeyAction.Literal(value)
+                            "snippet" -> KeyAction.LinkedSnippet(value)
+                            "action" -> {
+                                require(value in herdrActions) { "Unsupported Herdr action $value" }
+                                KeyAction.Herdr(value)
+                            }
+                            else -> throw IllegalArgumentException("Unknown field $name")
+                        }
+                    }
+                }
+            }
+            reader.endObject()
+            return ToolbarKey(requireNotNull(action) { "Missing action" }, label, icon)
+        }
+
         private fun readRows(reader: JsonReader): List<List<ToolbarKey>> {
             reader.beginArray()
             val parsed = List(2) { row ->
@@ -138,30 +167,10 @@ internal data class KeyboardLayout(
                 while (reader.hasNext()) {
                     val where = "Row ${row + 1}, key ${keys.size + 1}"
                     require(keys.size < 100) { "Up to 100 keys per row" }
-                    if (reader.peek() == JsonToken.STRING) {
-                        val id = reader.nextString()
-                        require(id.length <= 64) { "$where — key name exceeds 64 characters" }
-                        require(id in keyLabels || (id.startsWith("prefix+") && id.length > 7)) { "$where — unknown key $id" }
-                        keys.add(ToolbarKey(id))
-                    } else {
-                        require(reader.peek() == JsonToken.BEGIN_OBJECT) { "$where — expected a key or macro" }
-                        reader.beginObject()
-                        val fields = mutableMapOf<String, String>()
-                        while (reader.hasNext()) {
-                            val name = reader.nextName()
-                            require(reader.peek() == JsonToken.STRING && name in listOf("label", "send", "action") && name !in fields)
-                                { "$where — expected label and either send or action" }
-                            fields[name] = reader.nextString()
-                        }
-                        reader.endObject()
-                        val label = fields["label"].orEmpty()
-                        require(label.length <= 64) { "$where — label exceeds 64 characters" }
-                        val send = fields["send"]
-                        val action = fields["action"]
-                        require(label.isNotBlank() && fields.size == 2) { "$where — use a label and either send or action" }
-                        if (action != null) require(action in herdrActions) { "$where — unsupported Herdr action $action" }
-                        else require(!send.isNullOrEmpty() && send != "prefix+") { "$where — missing sequence" }
-                        keys.add(ToolbarKey("", label, send, action))
+                    try {
+                        keys.add(readKey(reader))
+                    } catch (e: IllegalArgumentException) {
+                        throw IllegalArgumentException("$where — ${e.message}", e)
                     }
                 }
                 reader.endArray()
