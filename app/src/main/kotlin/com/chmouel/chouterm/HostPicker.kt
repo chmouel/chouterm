@@ -83,6 +83,14 @@ internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, d
     }
 }
 
+@Composable
+internal fun List<TerminalSession>.connectedHostIds(): Set<String> = buildSet {
+    for (session in this@connectedHostIds) {
+        val state = key(session.id) { session.state.collectAsState().value }
+        if (state == ShellState.Active) add(session.host.id)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HostList(model: TerminalModel, library: Library, root: Boolean, open: (Profile) -> Unit,
@@ -98,8 +106,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
             icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Add host") })
     }) {
         if (library.hosts.isEmpty()) EmptyHosts(add)
-        val connected = sessions.filter { key(it.id) { it.state.collectAsState().value == ShellState.Active } }
-            .map { it.host.id }.toSet()
+        val connected = sessions.connectedHostIds()
         library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
             val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }

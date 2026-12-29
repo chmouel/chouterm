@@ -1,7 +1,11 @@
 package com.chmouel.chouterm
 
 import android.app.Activity
+import android.os.Looper
 import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.SideEffect
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,12 +13,14 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
+import java.time.Duration
 
 @Implements(TerminalSession::class, isInAndroidSdk = false)
 internal class TestSession {
@@ -74,6 +80,30 @@ class HostSwitchTest {
         assertSame(b, model.library.value.startupHost)
         model.delete(b)
         assertEquals("", model.library.value.autoConnect)
+    }
+
+    @Test fun connectedHostsCountShellsOnceAndTrackBackgroundDisconnects() {
+        val background = open(first)
+        background.state.value = ShellState.Connecting
+        open(ssh)
+        open(ssh)
+        val sessions = model.tabs.value
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            var connected = emptySet<String>()
+            controller.get().setContent {
+                val ids = sessions.connectedHostIds()
+                SideEffect { connected = ids }
+            }
+            fun assertConnected(vararg hosts: Profile) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                assertEquals(hosts.map { it.id }.toSet(), connected)
+            }
+            assertConnected(ssh)
+            background.state.value = ShellState.Active
+            assertConnected(ssh, first)
+            background.state.value = ShellState.Ended("Gone")
+            assertConnected(ssh)
+        }
     }
 
     @Test fun changingAPictureKeepsAllShellsAndTheirInputTargets() {

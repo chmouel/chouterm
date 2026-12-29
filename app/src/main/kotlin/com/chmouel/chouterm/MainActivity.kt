@@ -198,7 +198,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
-            if (current != null && library.hosts.size > 1) {
+            if (current != null && sessions.connectedHostIds().size > 1) {
                 val host = library.hosts.find { it.id == current.host.id } ?: current.host
                 IconButton(onClick = { hosts = true }, modifier = Modifier.size(tabHeight)) {
                     Box(Modifier.clearAndSetSemantics { contentDescription = "Switch host, currently ${host.name}" }) {
