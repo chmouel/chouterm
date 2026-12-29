@@ -49,6 +49,12 @@ internal data class VaultKey(
     val source: String = id, val askPassphrase: Boolean = false,
 )
 
+internal enum class KeyboardBar {
+    Custom, Herdr;
+
+    val other get() = if (this == Custom) Herdr else Custom
+}
+
 internal data class Library(
     val hosts: List<Profile> = emptyList(),
     val last: String = "",
@@ -56,6 +62,8 @@ internal data class Library(
     val keys: List<VaultKey> = emptyList(),
     val keyboard: KeyboardLayout = KeyboardLayout.default,
     val snippets: List<Snippet> = emptyList(),
+    val primaryKeyboard: KeyboardBar = KeyboardBar.Custom,
+    val secondaryEnabled: Boolean = true,
 ) {
     fun withoutKey(key: VaultKey): Library {
         require(hosts.none { it.keyId == key.id })
@@ -102,7 +110,8 @@ internal class Hosts(private val context: Context) {
         }, keyboard, List(snippets.length()) {
             val row = snippets.getJSONObject(it)
             Snippet(row.getString("id"), row.getString("title"), row.getString("command"), row.getBoolean("sendEnter"))
-        })
+        }, KeyboardBar.entries.find { it.name == data.optString("primaryKeyboard") } ?: KeyboardBar.Custom,
+            data.optBoolean("secondaryEnabled", true))
     }
 
     suspend fun save(library: Library) {
@@ -124,6 +133,7 @@ internal class Hosts(private val context: Context) {
         })
         val value = with(library.appearance) {
             JSONObject().put("hosts", rows).put("keys", keys).put("last", library.last)
+                .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("systemFont", systemFont).put("size", size).put("light", light)

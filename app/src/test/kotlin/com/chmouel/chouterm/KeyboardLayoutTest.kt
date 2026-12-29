@@ -122,7 +122,12 @@ class KeyboardLayoutTest {
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
         val library = Library(keyboard = layout, snippets = listOf(snippet))
         val store = Hosts(RuntimeEnvironment.getApplication())
-        store.save(library)
-        assertEquals(library, store.load())
+        assertEquals(KeyboardBar.Custom, library.primaryKeyboard)
+        assertTrue(library.secondaryEnabled)
+        for (primary in KeyboardBar.entries) for (enabled in listOf(false, true)) {
+            val settings = library.copy(primaryKeyboard = primary, secondaryEnabled = enabled)
+            store.save(settings)
+            assertEquals(settings, store.load())
+        }
     }
 }

@@ -177,7 +177,15 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
-    var herdrBar by rememberSaveable { mutableStateOf(false) }
+    val primary = library.primaryKeyboard
+    val hasCustomKeys = library.keyboard.rows.any { it.isNotEmpty() }
+    val canSwitch = library.secondaryEnabled && hasCustomKeys
+    var activeBar by rememberSaveable(primary, canSwitch) { mutableStateOf(primary) }
+    val herdrBar = when {
+        canSwitch -> activeBar == KeyboardBar.Herdr
+        !hasCustomKeys && library.secondaryEnabled -> true
+        else -> primary == KeyboardBar.Herdr
+    }
     var keyboardSettings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
@@ -389,8 +397,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                         LaunchedEffect(Unit) { if (view.keyboardVisible) focus.requestFocus() }
                     }
-                    val swipe = Modifier.toolbarSwipe(herdrBar) {
-                        herdrBar = !herdrBar
+                    val swipe = if (!canSwitch) Modifier else Modifier.toolbarSwipe(herdrBar) {
+                        activeBar = activeBar.other
                         view.requestFocus()
                     }
                     if (herdrBar) {

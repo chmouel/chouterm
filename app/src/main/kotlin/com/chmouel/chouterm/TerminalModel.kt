@@ -72,6 +72,9 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
 
+    fun keyboardBars(primary: KeyboardBar, secondaryEnabled: Boolean) =
+        update(library.value.copy(primaryKeyboard = primary, secondaryEnabled = secondaryEnabled))
+
     fun keyboard(value: KeyboardLayout) = update(library.value.copy(keyboard = value))
 
     fun toggleWorkspace(hostId: String, spaceId: String) = update(library.value.toggleWorkspace(hostId, spaceId))

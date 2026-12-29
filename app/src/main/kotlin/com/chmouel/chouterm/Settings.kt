@@ -66,7 +66,17 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             }, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Section("Input")
-            Link("Keyboard", "Keys, shortcuts and terminal prefix") { page = "keyboard" }
+            val primary = library.primaryKeyboard
+            Choice("Primary keyboard", KeyboardBar.entries.map { it.name }, primary.ordinal) {
+                model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
+            }
+            Choice("Secondary keyboard", listOf(primary.other.name, "Off"), if (library.secondaryEnabled) 0 else 1) {
+                model.keyboardBars(primary, it == 0)
+            }
+            if (library.secondaryEnabled) Text("Swipe down on the shortcut bar to switch keyboards.",
+                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Link("Custom keyboard", "Keys, shortcuts and terminal prefix") { page = "keyboard" }
             Link("Snippets", when (val n = library.snippets.size) { 0 -> "None saved"; 1 -> "1 saved"; else -> "$n saved" }) {
                 page = "snippets"
             }
