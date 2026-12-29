@@ -5,9 +5,9 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,13 +69,14 @@ internal fun KeyboardEditor(library: Library, host: Profile?, save: (KeyboardLay
                 Column(Modifier.padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (r in 0..1) {
                         val count = layout.rows[r].size
-                        Box(Modifier.height(layout.size.height.dp).background(MaterialTheme.colorScheme.secondaryContainer,
-                            MaterialTheme.shapes.small).clickable(enabled = count < 100, onClickLabel = "Add key to row ${r + 1}") {
-                            row = r
-                            editing = Slot(r, count)
-                        }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                            Text(if (count < 100) "+ Add key" else "Row full", style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        FilledTonalIconButton(
+                            onClick = { row = r; editing = Slot(r, count) },
+                            modifier = Modifier.height(layout.size.height.dp).wrapContentHeight().size(34.dp, 22.dp),
+                            enabled = count < 100,
+                            shape = CircleShape,
+                        ) {
+                            Glyph(R.drawable.ic_add, if (count < 100) "Add key to row ${r + 1}" else "Row ${r + 1} full",
+                                Modifier.size(18.dp))
                         }
                     }
                 }
