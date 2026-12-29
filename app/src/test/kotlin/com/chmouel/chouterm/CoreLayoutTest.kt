@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], manifest = Config.NONE)
 class CoreLayoutTest {
     private val packet = """
-        {"idle":[],"channel":9,"focus":{"space":"a","tab":"tests","pane":"one","terminal":"t1","created":3},
+        {"idle":[],"canCreateWorkspace":true,"channel":9,"focus":{"space":"a","tab":"tests","pane":"one","terminal":"t1","created":3},
         "layout":{"space":"a","version":4,"spaces":[
           {"id":"empty","title":"Empty","shared":true,"tabs":[]},
           {"id":"a","title":"Work","shared":true,"tabs":[{"id":"tests","title":"Tests","panes":[

@@ -82,7 +82,7 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                         Spacer(Modifier.width(7.dp))
                         Text(session.host.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (layout?.shared == true && layout.focus != null) {
+                    if (layout?.canCreateWorkspace == true) {
                         Spacer(Modifier.width(4.dp))
                         CreateMenu(session, layout) { action, name ->
                             if (session === model.selected.value && session in model.tabs.value &&
@@ -186,9 +186,12 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
 @Composable
 private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (String, String?) -> Unit) {
     var menu by remember(session, layout.channel, layout.version) { mutableStateOf(false) }
-    var naming by remember(session, layout.channel, layout.focus) { mutableStateOf(false) }
+    var naming by remember(session, layout.channel, layout.version) { mutableStateOf(false) }
+    val canAddTab = layout.shared && layout.focus != null
     Box {
-        FilledTonalIconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_add, "Create") }
+        FilledTonalIconButton(onClick = { if (canAddTab) menu = true else naming = true }) {
+            Glyph(R.drawable.ic_add, if (canAddTab) "Create" else "New workspace")
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { KeyIcon(terminal, null) },
                 onClick = {
@@ -202,11 +205,11 @@ private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (St
                 })
         }
     }
-    if (naming) NewWorkspace(session, { naming = false }) { create("new_workspace", it) }
+    if (naming) NewWorkspace(session.host.name, layout, { naming = false }) { create("new_workspace", it) }
 }
 
 @Composable
-internal fun NewWorkspace(session: TerminalSession, dismiss: () -> Unit, create: (String) -> Unit) {
+internal fun NewWorkspace(host: String, layout: CoreLayout, dismiss: () -> Unit, create: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     fun submit() {
@@ -218,7 +221,8 @@ internal fun NewWorkspace(session: TerminalSession, dismiss: () -> Unit, create:
         title = { Text("New workspace") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Open a shell in the current directory on ${session.host.name}.")
+                Text(if (layout.focus == null) "Open a shell on $host."
+                    else "Open a shell in the current directory on $host.")
                 OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
                     Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

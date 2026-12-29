@@ -141,12 +141,10 @@ impl Drop for Core {
 
 impl Core {
     pub async fn open(connection: &Connection, size: PtySize, resume: &str) -> Result<Self> {
-        let (initial, focus) = match resume.strip_prefix("fresh:") {
-            Some(fallback) => (true, fallback),
-            None => (false, resume),
-        };
-        let saved = serde_json::from_str::<Focus>(focus).ok();
-        let hint = if initial {
+        let fresh = resume.strip_prefix("fresh:");
+        let startup = resume.strip_prefix("startup:");
+        let saved = serde_json::from_str::<Focus>(fresh.or(startup).unwrap_or(resume)).ok();
+        let hint = if fresh.is_some() {
             let cmd = endpoint::posix_command(
                 r#"head -c 262145 "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app/view.json" 2>/dev/null"#,
             );
@@ -158,7 +156,7 @@ impl Core {
                 .or_else(|| saved.clone())
                 .or_else(|| Some(Focus::default()))
         } else {
-            None
+            startup.map(|_| saved.clone().unwrap_or_default())
         };
         let channel = timeout(DEADLINE, connect(connection))
             .await
@@ -167,6 +165,7 @@ impl Core {
             stream: channel.into_stream(),
             session: Session::default(),
         };
+        let initial = hint.is_some();
         let mut viewer = timeout(DEADLINE, Viewer::new(&mut link, size, saved, hint))
             .await
             .map_err(|_| Failure::Timeout)??;
@@ -444,6 +443,12 @@ impl Viewer {
             .is_some_and(|doc| self.layout.can_start_first(doc))
     }
 
+    fn can_create_workspace(&self) -> bool {
+        self.docs
+            .get(&document_key())
+            .is_some_and(|doc| self.layout.can_add_workspace(doc))
+    }
+
     async fn start_first<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
@@ -453,7 +458,7 @@ impl Viewer {
         self.fetch(link).await?;
         self.refresh(link).await?;
         if self.can_start_first() {
-            self.create_shell(link, "", Some("Home"), home).await?;
+            self.create_shell(link, None, Some("Home"), home).await?;
             if self.focus.is_some() {
                 return Ok(());
             }
@@ -474,7 +479,7 @@ impl Viewer {
     async fn create_shell<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
-        nonce: &str,
+        nonce: Option<&str>,
         workspace: Option<&str>,
         home: Option<String>,
     ) -> Result<()> {
@@ -483,21 +488,23 @@ impl Viewer {
         } else {
             "Cannot create a tab in this workspace"
         });
-        let first = self.focus.is_none();
+        if workspace.is_some() && !self.can_create_workspace() {
+            return Ok(());
+        }
         let (after, cwd) = match &self.focus {
-            Some(focus) if self.layout.shared() => {
+            Some(focus) if workspace.is_some() || self.layout.shared() => {
                 let Some(source) = self.snapshot.terminal(&focus.terminal) else {
                     return Ok(());
                 };
                 (focus.tab.clone(), Some(source.cwd.clone()))
             }
-            None if workspace.is_some() && self.can_start_first() => (String::new(), home),
+            None if workspace.is_some() => (String::new(), home),
             _ => return Ok(()),
         };
         let request = Request::terminal_run(herdr_protocol::hc::generated::TerminalRunParams {
             cwd,
-            // Core enforces unique live names even if two phones connect together.
-            name: first.then(|| "home".into()),
+            // Only automatic startup needs a unique live name across concurrent clients.
+            name: nonce.is_none().then(|| "home".into()),
             keep: Some(true),
             wait: Some(false),
             env: Some(
@@ -511,7 +518,7 @@ impl Viewer {
             ..Default::default()
         });
         let Some(Response::TerminalRun(created)) = link.call(request).await? else {
-            if first {
+            if nonce.is_none() {
                 self.notice = None;
             }
             return Ok(());
@@ -524,11 +531,7 @@ impl Viewer {
             serde_json::from_value(serde_json::to_value(created).map_err(|_| Failure::Core)?)
                 .map_err(|_| Failure::Core)?,
         )?;
-        let nonce = if first {
-            format!("first-{address}-{created_ms}")
-        } else {
-            nonce.to_owned()
-        };
+        let nonce = nonce.map_or_else(|| format!("first-{address}-{created_ms}"), str::to_owned);
         let tab_id = format!("chouterm-tab-{nonce}");
         let node = format!("chouterm-pane-{nonce}");
         let tab = herdr_protocol::hc::edits::terminal_tab(&tab_id, "", &node, &address);
@@ -541,10 +544,13 @@ impl Viewer {
             .docs
             .get(&document_key())
             .and_then(|doc| match workspace {
-                Some(name) => {
-                    self.layout
-                        .add_workspace(doc, &space, name, tab, first.then_some(folder))
-                }
+                Some(name) => self.layout.add_workspace(
+                    doc,
+                    &space,
+                    name,
+                    tab,
+                    self.focus.is_none().then_some(folder),
+                ),
                 None => self.layout.insert_tab(doc, &after, tab),
             })
         else {
@@ -580,6 +586,7 @@ impl Viewer {
         let mut metadata = json!({
             "idle": self.idle.iter().map(|p| p.channel).collect::<Vec<_>>(),
             "layout": self.layout, "focus": self.focus,
+            "canCreateWorkspace": self.can_create_workspace(),
             "channel": self.channel, "notice": self.notice.take()
         });
         serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
@@ -894,17 +901,21 @@ impl Viewer {
                     nonce,
                     name,
                 })) => {
-                    if channel != self.channel || channel == 0 || version != self.layout.version {
+                    if channel != self.channel
+                        || version != self.layout.version
+                        || (channel == 0 && action != "new_workspace")
+                    {
                         self.notice = Some("Layout changed. Shortcut cancelled.");
                     } else if action == "new_tab" {
-                        self.create_shell(link, &nonce, None, None).await?;
+                        self.create_shell(link, Some(&nonce), None, None).await?;
                     } else if action == "new_workspace" {
                         if let Some(name) = name.as_deref().map(str::trim).filter(|n| {
                             !n.is_empty()
                                 && n.chars().count() <= 160
                                 && !n.chars().any(char::is_control)
                         }) {
-                            self.create_shell(link, &nonce, Some(name), None).await?;
+                            self.create_shell(link, Some(&nonce), Some(name), None)
+                                .await?;
                         } else {
                             self.notice = Some("Invalid workspace name");
                         }
@@ -1104,6 +1115,100 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(viewer.notice, Some("Only some panes closed."));
+        };
+        tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn create_workspace_without_a_pane_preserves_the_empty_desktop_space() {
+        let (stream, mut peer) = tokio::io::duplex(8192);
+        let mut link = Link {
+            stream,
+            session: Session::default(),
+        };
+        let server = async {
+            handshake(&mut peer).await;
+            let old = json!({"id":"old","tabs":[],"folder":"/old"});
+            let mut value = json!({"spaces":[old]});
+            let shell = json!({"address":"t2","labels":{},"argv":["sh"],"cwd":"/home/test",
+                "state":"live","created_ms":2,"screen":"exact","cols":80,"rows":24});
+            for step in 0..6 {
+                let request = next_request(&mut peer).await;
+                let (method, result) = match step {
+                    0 => (
+                        "events.subscribe",
+                        json!({"channel":1,"seq":0,"terminals":[]}),
+                    ),
+                    1 => ("doc.get", json!({"version":4,"value":value})),
+                    2 => ("terminal.run", shell.clone()),
+                    3 => {
+                        assert_eq!(request["params"]["version"], 4);
+                        value = request["params"]["value"].clone();
+                        assert_eq!(value["spaces"][0], old);
+                        assert_eq!(value["spaces"][1]["name"], "Dev");
+                        assert_eq!(value["spaces"][1]["folder"], "/home/test");
+                        ("doc.set", json!({"version":5}))
+                    }
+                    4 => ("doc.get", json!({"version":5,"value":value})),
+                    _ => ("terminal.attach", json!({"channel":2,"terminal":shell})),
+                };
+                assert_eq!(request["method"], method);
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                peer.write_all(
+                    &Frame {
+                        channel: 0,
+                        kind: Kind::Data,
+                        payload: reply.to_string().into_bytes(),
+                    }
+                    .encode()
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+        };
+        let client = async {
+            let size = PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            };
+            let mut viewer = Viewer::new(&mut link, size, Some(Focus::default()), None)
+                .await
+                .unwrap();
+            assert!(!viewer.can_start_first());
+            let (commands, rx) = mpsc::channel(4);
+            let (tx, mut output) = mpsc::channel(4);
+            let task = tokio::spawn(async move { viewer.run(&mut link, rx, tx).await });
+            let mut packet = async || {
+                let bytes = output.recv().await.unwrap();
+                serde_json::from_slice::<serde_json::Value>(&bytes[1..]).unwrap()
+            };
+            assert_eq!(packet().await["canCreateWorkspace"], true);
+            for (action, version) in [("new_tab", 4), ("new_workspace", 3), ("new_workspace", 4)] {
+                commands
+                    .send(Input::Select(Selection::Action {
+                        action: action.into(),
+                        version,
+                        channel: 0,
+                        nonce: "test".into(),
+                        name: Some("Dev".into()),
+                    }))
+                    .await
+                    .unwrap();
+                let result = packet().await;
+                if action == "new_workspace" && version == 4 {
+                    assert_eq!(result["channel"], 2);
+                    assert_eq!(result["focus"]["terminal"], "t2");
+                    assert!(result["notice"].is_null());
+                } else {
+                    assert_eq!(result["channel"], 0);
+                    assert!(result["notice"].is_string());
+                }
+            }
+            drop(commands);
+            task.await.unwrap().unwrap();
         };
         tokio::join!(client, server);
     }

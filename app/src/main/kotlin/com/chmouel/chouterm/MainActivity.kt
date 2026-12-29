@@ -180,6 +180,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
     var closingTab by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreTab?>(null) }
+    var naming by remember(current, core?.channel, core?.version, status) { mutableStateOf(false) }
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -339,7 +340,14 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 if (focused == null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (core.tabs.isEmpty()) "No live terminals" else "Select a tab to continue",
                         Modifier.weight(1f).padding(10.dp))
+                    if (core.canCreateWorkspace) {
+                        TextButton(onClick = { naming = true }) { Text("New workspace") }
+                    }
                     TextButton(onClick = { hosts = true }) { Text("Hosts") }
+                }
+                if (naming && core.canCreateWorkspace) NewWorkspace(current.host.name, core, { naming = false }) { name ->
+                    naming = false
+                    if (current === model.selected.value) current.coreAction("new_workspace", core, name)
                 }
             }
             key(current.id, library.appearance) {
@@ -372,7 +380,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     var snippets by remember { mutableStateOf(false) }
                     var palette by remember { mutableStateOf(false) }
-                    var naming by remember { mutableStateOf(false) }
                     val accent = hostColors[session.host.color]
                     fun execute(command: String) {
                         palette = false
@@ -387,7 +394,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             "snippets" -> snippets = true
                             "goto" -> jump = true
                             "search" -> searching = true
-                            "new_workspace" -> if (core?.shared == true) naming = true
+                            "new_workspace" -> if (core?.canCreateWorkspace == true) naming = true
                                 else model.error.value = "Create a workspace from a shared workspace"
                             "close_tab" -> if (core?.shared == true) closingTab = core.tabs.find { it.id == focused?.tab }
                                 else model.error.value = "This tab is not in a shared workspace"
@@ -406,6 +413,14 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (!composing) view.requestFocus()
                     }
                     fun press(action: KeyAction) {
+                        if (action is KeyAction.Herdr && core != null && focused == null) {
+                            if (session !== model.selected.value || !session.active || !core.sameActionSource(session.layout.value)) return
+                            when (action.entry.id) {
+                                "goto" -> jump = true
+                                "new_workspace" -> naming = core.canCreateWorkspace
+                            }
+                            return
+                        }
                         if (!target.current(model) || core?.channel != session.layout.value?.channel) return
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
@@ -449,10 +464,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core, ::press)
                     }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
-                    if (naming && core != null) NewWorkspace(session, { naming = false }) { name ->
-                        naming = false
-                        if (session === model.selected.value) session.coreAction("new_workspace", core, name)
-                    }
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(target, it.payload()) }) { snippets = false }
                 }
             }

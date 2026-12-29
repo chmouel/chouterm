@@ -39,6 +39,7 @@ internal data class CoreLayout(
     val notice: String?,
     val idle: List<Long> = emptyList(),
     private val emptySpaces: List<CoreSpace> = emptyList(),
+    val canCreateWorkspace: Boolean = false,
 ) {
     val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
@@ -47,7 +48,8 @@ internal data class CoreLayout(
     val moveTargets = if (shared) (spaces + emptySpaces).filter { it.shared && it.id != space } else emptyList()
 
     fun sameActionSource(other: CoreLayout?) = other != null && channel == other.channel &&
-        version == other.version && space == other.space && focus == other.focus && shared == other.shared
+        version == other.version && space == other.space && focus == other.focus && shared == other.shared &&
+        canCreateWorkspace == other.canCreateWorkspace
     fun target(tab: CoreTab, pane: CorePane) = CoreFocus(space, tab.id, pane.id, pane.terminal, pane.created)
 
     fun tabPane(tab: CoreTab, last: CoreFocus?): CorePane {
@@ -101,7 +103,7 @@ internal data class CoreLayout(
             val (live, empty) = spaces.partition { it.tabs.isNotEmpty() }
             return CoreLayout(layout.getString("space"), layout.getLong("version"), live,
                 focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") },
-                List(idle.length()) { idle.getLong(it) }, empty)
+                List(idle.length()) { idle.getLong(it) }, empty, root.getBoolean("canCreateWorkspace"))
         }
     }
 }

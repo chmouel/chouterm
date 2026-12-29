@@ -354,6 +354,13 @@ impl Layout {
             && (doc.value.is_null() || doc.value["spaces"].as_array().is_some_and(Vec::is_empty))
     }
 
+    // An explicit create can append alongside empty spaces and finished tabs.
+    pub fn can_add_workspace(&self, doc: &Document) -> bool {
+        self.version == doc.version
+            && (doc.value.is_null() || doc.value["spaces"].is_array())
+            && (self.shared() || !self.spaces.iter().any(|s| s.shared && !s.tabs.is_empty()))
+    }
+
     pub fn add_workspace(
         &self,
         doc: &Document,
@@ -363,7 +370,7 @@ impl Layout {
         folder: Option<String>,
     ) -> Option<DocSetParams> {
         use herdr_protocol::hc::edits::{Change, Edit};
-        if self.version != doc.version || !(self.shared() || self.can_start_first(doc)) {
+        if !self.can_add_workspace(doc) {
             return None;
         }
         let edit = Edit {
@@ -640,20 +647,16 @@ mod tests {
                 "t1"
             );
             assert_eq!(write.value["extra"], doc.value["extra"]);
-            assert!(
-                !Layout::read(&live, &docs, "", true)
-                    .unwrap()
-                    .can_start_first(&doc)
-            );
+            let virtual_space = Layout::read(&live, &docs, "", true).unwrap();
+            assert!(!virtual_space.can_start_first(&doc));
+            assert!(virtual_space.can_add_workspace(&doc));
             assert!(!layout.can_start_first(&Document { version: 4, ..doc }));
         }
         let layout = Layout::default();
-        for value in [
-            json!({}),
-            json!({"spaces":null}),
-            json!({"spaces":[{"id":"s","tabs":[]}]}),
-        ] {
-            assert!(!layout.can_start_first(&Document { value, version: 0 }));
+        for value in [json!({}), json!({"spaces":null})] {
+            let doc = Document { value, version: 0 };
+            assert!(!layout.can_start_first(&doc));
+            assert!(!layout.can_add_workspace(&doc));
         }
     }
 

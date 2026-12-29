@@ -43,6 +43,11 @@ internal class TestSession {
 
     @Implementation fun close() {}
     @Implementation fun stopTransport() {}
+    lateinit var selection: org.json.JSONObject
+    @Implementation fun switchTarget(command: String): Boolean {
+        selection = org.json.JSONObject(command)
+        return true
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -62,6 +67,29 @@ class HostSwitchTest {
                 CoreFocus("work", "tab", "pane", "shell", 1), 7, null)
             state.value = ShellState.Active
         }
+    }
+
+    @Test fun savedStartupCanCreateAWorkspaceWithoutEnablingTerminalInput() {
+        val saved = CoreFocus("old", "tab", "pane", "t1", 1).encode()
+        model.open(first, saved)
+        val session = model.selected.value!!
+        assertEquals("startup:$saved", session.coreFocus)
+        val packet = """{"idle":[],"canCreateWorkspace":true,"channel":0,"focus":null,
+            "layout":{"space":"old","version":4,"spaces":[{"id":"old","title":"Old","shared":true,"tabs":[]}]}}"""
+        val empty = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+        session.layout.value = empty
+        session.state.value = ShellState.Active
+        assertFalse(session.canInput)
+        assertFalse(session.coreAction("new_tab", empty))
+        assertFalse(session.coreAction("new_workspace", empty.copy(version = 3), "Dev"))
+        assertTrue(session.coreAction("new_workspace", empty, "Dev"))
+        val command = Shadow.extract<TestSession>(session).selection
+        assertEquals("new_workspace", command.getString("action"))
+        assertEquals("Dev", command.getString("name"))
+        assertEquals(0, command.getInt("channel"))
+        assertFalse(session.inputTarget().current())
+        session.state.value = ShellState.Ended("Disconnected")
+        assertFalse(session.coreAction("new_workspace", empty, "Dev"))
     }
 
     @Test fun networkReturnRestoresBothHostsInPlaceWithoutReusingInputTargets() {

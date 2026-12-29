@@ -45,7 +45,12 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     previous: CoreLayout? = null, private val attempt: Int = 0) : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
-    val coreFocus = if (host.core) resume.ifEmpty { "fresh:${host.focus}" } else null
+    val coreFocus = when {
+        !host.core -> null
+        resume.isEmpty() -> "fresh:${host.focus}"
+        previous == null -> "startup:$resume"
+        else -> resume
+    }
     val inputEpoch = MutableStateFlow(0L)
     fun invalidateInput() = inputEpoch.update { it + 1 }
     fun inputTarget() = InputTarget(this, inputEpoch.value, layout.value?.channel ?: 0L)
@@ -232,7 +237,10 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     fun target(layout: CoreLayout, tab: CoreTab) = layout.target(tab, tabPane(layout, tab))
 
     fun coreAction(action: String, current: CoreLayout, name: String? = null): Boolean {
-        if (!canInput || !current.sameActionSource(layout.value)) return false
+        if (!active || switching || !current.sameActionSource(layout.value)) return false
+        if (action == "new_workspace") {
+            if (!current.canCreateWorkspace) return false
+        } else if (!canInput) return false
         val command = org.json.JSONObject().put("action", action).put("channel", current.channel)
             .put("version", current.version).put("name", name).put("nonce", java.util.UUID.randomUUID().toString()).toString()
         showKeyboard = action == "new_tab" || action == "new_workspace"
