@@ -39,8 +39,6 @@ internal fun KeyboardPage(title: String, dismiss: () -> Unit, buttons: @Composab
     }
 }
 
-private data class Slot(val row: Int, val index: Int)
-
 @Composable
 internal fun KeyboardEditor(initial: KeyboardLayout, save: (KeyboardLayout) -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current

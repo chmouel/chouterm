@@ -30,7 +30,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
             if (uploads.pending.compareAndSet(request, null))
                 model.error.value = "Terminal changed. Choose the files again."
         } else if (target == null && state == ShellState.Active && session?.canInput == true) {
-            uploads.pending.compareAndSet(request, request.copy(target = session.uploadTarget()))
+            uploads.pending.compareAndSet(request, request.copy(target = session.inputTarget()))
         }
     }
     val context = LocalContext.current
@@ -46,7 +46,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
     var history by remember(session, layout?.channel) { mutableStateOf(false) }
     fun choose() {
         if (session?.canInput != true) return
-        uploads.pickerTarget = session.uploadTarget()
+        uploads.pickerTarget = session.inputTarget()
         picker.launch(arrayOf("*/*"))
     }
     if (target != null && target.current(model) && session === target.session && state == ShellState.Active) {

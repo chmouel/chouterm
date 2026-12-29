@@ -18,14 +18,7 @@ import kotlinx.coroutines.withContext
 
 internal data class UploadedFile(val name: String, val path: String)
 
-internal data class PendingUpload(val files: List<Uri>, val target: UploadTarget?)
-
-internal data class UploadTarget(val session: TerminalSession, val epoch: Long, val channel: Long) {
-    fun current(model: TerminalModel) = model.selected.value === session &&
-        session.canInput && session.uploadEpoch.get() == epoch && (session.layout.value?.channel ?: 0L) == channel
-}
-
-internal fun TerminalSession.uploadTarget() = UploadTarget(this, uploadEpoch.get(), layout.value?.channel ?: 0L)
+internal data class PendingUpload(val files: List<Uri>, val target: InputTarget?)
 
 internal fun remoteName(name: String): String {
     val extension = name.substringAfterLast('.', "").takeIf { it.matches(Regex("[a-zA-Z0-9]{1,12}")) }
@@ -52,7 +45,7 @@ internal fun sharedFiles(intent: Intent): List<Uri> {
 internal class Uploads(private val context: Context, private val model: TerminalModel, private val scope: CoroutineScope) {
     val pending = MutableStateFlow<PendingUpload?>(null)
     val status = MutableStateFlow<String?>(null)
-    var pickerTarget: UploadTarget? = null
+    var pickerTarget: InputTarget? = null
 
     fun receive(intent: Intent) {
         if (!intent.isFileShare()) return
@@ -60,7 +53,7 @@ internal class Uploads(private val context: Context, private val model: Terminal
         offer(files)
     }
 
-    fun offer(files: List<Uri>, target: UploadTarget? = model.selected.value?.takeIf { it.canInput }?.uploadTarget()) {
+    fun offer(files: List<Uri>, target: InputTarget? = model.selected.value?.takeIf { it.canInput }?.inputTarget()) {
         when {
             files.isEmpty() || files.any { it.scheme != "content" || it.authority.isNullOrEmpty() } ->
                 model.error.value = "Choose a file or image to upload."
@@ -76,7 +69,7 @@ internal class Uploads(private val context: Context, private val model: Terminal
         }?.takeIf { it.isNotBlank() } ?: "File"
     } catch (_: Exception) { "File" }
 
-    private fun sendFile(uri: Uri, target: UploadTarget, name: String): String? {
+    private fun sendFile(uri: Uri, target: InputTarget, name: String): String? {
         // Unlink before writing so even process death leaves no local copy.
         val temp = File.createTempFile("upload-", null, context.cacheDir)
         try {
@@ -100,7 +93,7 @@ internal class Uploads(private val context: Context, private val model: Terminal
         }
     }
 
-    fun start(files: List<Uri>, names: List<String>, target: UploadTarget) {
+    fun start(files: List<Uri>, names: List<String>, target: InputTarget) {
         if (files.isEmpty() || pending.value != PendingUpload(files, target) || status.value != null) return
         pending.value = null
         status.value = "Preparing upload…"

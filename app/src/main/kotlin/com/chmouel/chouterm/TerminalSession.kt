@@ -27,10 +27,16 @@ internal sealed interface ShellState {
     data class Ended(val message: String, val recover: Boolean = false) : ShellState
 }
 
+internal data class InputTarget(val session: TerminalSession, val epoch: Long, val channel: Long) {
+    fun current() = session.canInput && session.inputEpoch.get() == epoch && (session.layout.value?.channel ?: 0L) == channel
+    fun current(model: TerminalModel) = model.selected.value === session && current()
+}
+
 internal class TerminalSession(val host: Profile, private val share: Long = 0, private val resume: String = "") : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
-    val uploadEpoch = AtomicLong()
+    val inputEpoch = AtomicLong()
+    fun inputTarget() = InputTarget(this, inputEpoch.get(), layout.value?.channel ?: 0L)
     val uploads = MutableStateFlow<List<UploadedFile>>(emptyList())
     val layout = MutableStateFlow<CoreLayout?>(null)
     @Volatile private var switching = false
@@ -119,9 +125,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         reader?.interrupt()
     }
 
-    private fun send(bytes: ByteArray) {
+    private fun send(bytes: ByteArray, channel: Long = layout.value?.channel ?: 0L) {
         if (!active || bytes.isEmpty()) return
-        if (!SshNative.send(id, bytes, layout.value?.channel ?: 0L)) end()
+        if (!SshNative.send(id, bytes, channel)) end()
     }
 
     private fun resizeRemote(size: Grid) {
@@ -228,7 +234,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             idleSettings.remove(id)
         }
         if (changed) {
-            uploadEpoch.incrementAndGet()
+            inputEpoch.incrementAndGet()
             val keep = previous in next.idle
             if (keep) idleSettings[previous] = grid to appearance
             TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
@@ -248,19 +254,22 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         } else if (next.notice != null || next.focus == null) switching = false
     }
 
-    fun key(key: Int, mods: Int, text: String = "", base: Int = 0) =
-        input { TerminalNative.key(key, mods, text.toByteArray(), base) }
+    fun key(key: Int, mods: Int, text: String = "", base: Int = 0, target: InputTarget = inputTarget()) =
+        input(target) { TerminalNative.key(key, mods, text.toByteArray(), base) }
 
-    fun raw(text: String) = input { text.toByteArray() }
+    fun raw(target: InputTarget, text: String) = input(target) { text.toByteArray() }
 
-    private fun input(encode: () -> ByteArray) {
-        if (!canInput) return
-        val channel = layout.value?.channel
+    fun shortcut(target: InputTarget, shortcut: KeyAction.Shortcut) = input(target) {
+        shortcut.encode(TerminalNative::key)
+    }
+
+    private fun input(target: InputTarget, encode: () -> ByteArray) {
+        if (target.session !== this || !target.current()) return
         worker.post {
-            if (grid == null) return@post
-            if (!canInput || channel != layout.value?.channel) return@post
+            if (grid == null || !target.current()) return@post
             TerminalNative.scroll(0)
-            send(encode())
+            val bytes = encode()
+            if (target.current()) send(bytes, target.channel)
             invalidate()
         }
     }
@@ -292,7 +301,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     suspend fun encodeUpload(text: String, epoch: Long): ByteArray? {
         val result = CompletableDeferred<ByteArray?>()
         if (!worker.post {
-            result.complete(if (canInput && grid != null && epoch == uploadEpoch.get())
+            result.complete(if (canInput && grid != null && epoch == inputEpoch.get())
                 TerminalNative.paste(text.toByteArray()) else null)
         }) return null
         return withTimeoutOrNull(3000) { result.await() }

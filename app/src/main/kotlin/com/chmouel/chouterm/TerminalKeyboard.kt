@@ -31,40 +31,35 @@ import kotlinx.coroutines.delay
 private val repeating = setOf("backspace", "delete", "pgup", "pgdn", "arrow_left", "arrow_right", "arrow_up", "arrow_down")
 
 @Composable
-internal fun TerminalKeyboard(layout: KeyboardLayout, view: TerminalView, accent: Color, action: (String) -> Unit) {
-    val size = layout.size
-    val columns = remember(layout) { layout.columns() }
-    if (columns.isEmpty()) return
-    val background = MaterialTheme.colorScheme.surfaceContainerHigh
-    val ink = if (background.luminance() < .5f) accent else Color.Black.copy(alpha = .58f).compositeOver(accent)
+internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, view: TerminalView, accent: Color,
+    core: Boolean, action: (KeyAction) -> Unit) {
+    if (layout.rows.all { it.isEmpty() }) return
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        for ((top, bottom) in columns) {
+    KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
+        val bit = modifierBits[key.control] ?: 0
+        val active = view.modifiers and bit != 0 || (key.control == "autocomplete" && !view.suggestions)
+        val enabled = core || key.action !is KeyAction.Herdr || key.action.supportsSsh
+        KeyButton(key, layout.size, snippets, accent, active, view.locked and bit != 0, enabled) { action(key.action) }
+    }
+}
+
+internal data class Slot(val row: Int, val index: Int)
+
+@Composable
+internal fun KeyboardGrid(layout: KeyboardLayout, modifier: Modifier, content: @Composable (Slot, ToolbarKey) -> Unit) {
+    Row(modifier.padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        layout.columns().forEachIndexed { index, (top, bottom) ->
             Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (key in listOf(top, bottom)) {
-                    if (key == null) Spacer(Modifier.height(size.height.dp)) else {
-                        val bit = modifierBits[key.control] ?: 0
-                        val active = view.modifiers and bit != 0 || (key.control == "autocomplete" && !view.suggestions)
-                        KeyButton(key, size, ink, active, view.locked and bit != 0) {
-                            when (val act = key.action) {
-                                is KeyAction.Herdr -> action(if (act.supportsSsh) act.entry.id else act.command)
-                                is KeyAction.Control -> if (act.id == "snippets" || act.id == "prefix") action(act.id)
-                                    else view.press(act.id, layout.prefix)
-                                is KeyAction.Literal -> view.sendMacro(act.text)
-                                else -> Unit
-                            }
-                        }
-                    }
-                }
+                if (top == null) Spacer(Modifier.height(layout.size.height.dp)) else content(Slot(0, index), top)
+                if (bottom == null) Spacer(Modifier.height(layout.size.height.dp)) else content(Slot(1, index), bottom)
             }
         }
     }
 }
 
 @Composable
-private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolean, locked: Boolean, onClick: () -> Unit) {
+private fun KeyButton(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, accent: Color,
+    active: Boolean, locked: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val source = remember(key) { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
@@ -85,9 +80,28 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolea
             }
         }
     }
-    val tint = if (pressed) lerp(ink, MaterialTheme.colorScheme.onSurface, .3f) else ink
-    val title = key.action.description(emptyList())
-    Box(Modifier.fillMaxWidth().widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
+    KeyFace(key, size, snippets, accent, Modifier.fillMaxWidth()
+        .clickable(interactionSource = source, indication = null, enabled = enabled) {
+            if (!repeated) click()
+            repeated = false
+        }, active, locked, pressed, enabled)
+}
+
+@Composable
+internal fun KeyFace(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, accent: Color,
+    modifier: Modifier = Modifier, active: Boolean = false, locked: Boolean = false,
+    pressed: Boolean = false, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (colors.surfaceContainerHigh.luminance() < .5f) accent else Color.Black.copy(alpha = .58f).compositeOver(accent)
+    val missing = key.missing(snippets)
+    val tint = when {
+        missing -> colors.error
+        !enabled -> colors.onSurface.copy(alpha = .38f)
+        pressed -> lerp(ink, colors.onSurface, .3f)
+        else -> ink
+    }
+    val title = key.action.description(snippets)
+    Box(modifier.widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(size.radius.dp))
         .drawBehind {
             if (active) {
@@ -99,16 +113,13 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, ink: Color, active: Boolea
             }
         }
         .semantics { contentDescription = title }
-        .clickable(interactionSource = source, indication = null) {
-            if (!repeated) click()
-            repeated = false
-        }.padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
-        val icon = (key.icon ?: key.action.suggestedIcon().takeIf { key.label == null })?.let { keyIcon(it, active) }
+        .padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
+        val icon = if (missing || key.label != null) null else (key.icon ?: key.action.suggestedIcon())?.let { keyIcon(it, active) }
         if (icon != null) {
             KeyIcon(icon, null, (size.symbol + 3).dp, tint)
             return@Box
         }
-        val label = key.label ?: key.suggestedLabel(emptyList())
+        val label = if (missing) title else key.label ?: key.suggestedLabel(snippets)
         val font = if (label.length == 1) size.symbol.sp else size.font.sp
         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = font, lineHeight = font,
             color = tint)

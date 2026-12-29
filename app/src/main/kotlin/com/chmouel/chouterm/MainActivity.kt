@@ -314,7 +314,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     update = { it.bind(core?.channel ?: 0L, showing) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 val view = terminal
-                if (view != null && status == ShellState.Active) key(core?.channel) {
+                if (view != null && status == ShellState.Active) key(core?.channel, session.inputEpoch.get()) {
+                    val target = remember { session.inputTarget() }
                     LaunchedEffect(view) {
                         if ((session.showKeyboard || view.keyboardVisible) && (!session.host.core || focused != null)) {
                             session.showKeyboard = false
@@ -327,14 +328,14 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     val accent = hostColors[session.host.color]
                     fun execute(command: String) {
                         palette = false
-                        if (session !== model.selected.value || !session.canInput || core?.channel != session.layout.value?.channel) return
+                        if (!target.current(model) || core?.channel != session.layout.value?.channel) return
                         val herdr = herdrActions[command]
                         if (herdr != null && core == null) {
                             model.error.value = "This command requires Herdr Core"
                             return
                         }
                         when (val action = herdr?.id ?: command) {
-                            "prefix" -> if (core == null) view.sendMacro(prefixBytes(library.keyboard.prefix)) else palette = true
+                            "prefix" -> if (core == null) view.sendMacro(target, prefixBytes(library.keyboard.prefix)) else palette = true
                             "snippets" -> snippets = true
                             "goto" -> jump = true
                             "search" -> searching = true
@@ -347,13 +348,26 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             else -> model.navigate(session, action)
                         }
                     }
-                    TerminalKeyboard(library.keyboard, view, accent, ::execute)
+                    TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core) { action ->
+                        if (!target.current(model) || core?.channel != session.layout.value?.channel) return@TerminalKeyboard
+                        when (action) {
+                            is KeyAction.Control -> if (action.id == "snippets" || action.id == "prefix") execute(action.id)
+                                else view.press(target, action.id, library.keyboard.prefix)
+                            is KeyAction.Herdr -> execute(if (action.supportsSsh) action.entry.id else action.command)
+                            is KeyAction.Literal -> view.sendMacro(target, action.text)
+                            is KeyAction.Shortcut -> view.shortcut(target, action)
+                            is KeyAction.LinkedSnippet -> {
+                                val item = action.resolve(model.library.value.snippets)
+                                if (item == null) keyboardSettings = true else view.sendMacro(target, item.payload())
+                            }
+                        }
+                    }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
                     if (naming && core != null) NewWorkspace(session, { naming = false }) { name ->
                         naming = false
                         if (session === model.selected.value) session.coreAction("new_workspace", core, name)
                     }
-                    if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(it.payload()) }) { snippets = false }
+                    if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(target, it.payload()) }) { snippets = false }
                 }
             }
         }

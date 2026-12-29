@@ -343,7 +343,7 @@ internal class TerminalView(
         return consumed
     }
 
-    private fun modifiedText(value: String): Boolean {
+    private fun modifiedText(value: String, target: InputTarget = session.inputTarget()): Boolean {
         if (modifiers == 0 || !acceptsInput()) return false
         beginInput()
         val mods = takeMods()
@@ -354,20 +354,28 @@ internal class TerminalView(
             ' ' -> 63
             else -> 0
         }
-        session.key(code, mods, if (mods and 1 != 0) value.uppercase() else value, c.code)
+        session.key(code, mods, if (mods and 1 != 0) value.uppercase() else value, c.code, target)
         return true
     }
 
-    fun sendMacro(text: String) {
-        if (!acceptsInput()) return
+    fun sendMacro(target: InputTarget, text: String) {
+        if (!target.current() || !acceptsInput()) return
         beginInput()
         restartEditor()
         clearModifiers()
-        session.raw(text)
+        session.raw(target, text)
     }
 
-    fun press(id: String, prefix: String) {
-        if (!acceptsInput()) return
+    fun shortcut(target: InputTarget, action: KeyAction.Shortcut) {
+        if (!target.current() || !acceptsInput()) return
+        beginInput()
+        restartEditor()
+        clearModifiers()
+        session.shortcut(target, action)
+    }
+
+    fun press(target: InputTarget, id: String, prefix: String) {
+        if (!target.current() || !acceptsInput()) return
         beginInput()
         val bit = modifierBits[id]
         if (bit != null) {
@@ -384,13 +392,13 @@ internal class TerminalView(
             id == "paste" -> actions.paste()
             id == "copy_output" -> actions.lastOutput()
             id == "autocomplete" -> toggleSuggestions()
-            id.startsWith("prefix+") -> sendMacro(prefixSequence(id, prefix))
+            id.startsWith("prefix+") -> sendMacro(target, prefixSequence(id, prefix))
             else -> {
                 restartEditor()
                 val text = symbols[id]
                 if (text != null) {
-                    if (!modifiedText(text)) session.key(0, 0, text)
-                } else session.key(keyCodes.getValue(id), takeMods())
+                    if (!modifiedText(text, target)) session.key(0, 0, text, target = target)
+                } else session.key(keyCodes.getValue(id), takeMods(), target = target)
             }
         }
     }
@@ -444,7 +452,7 @@ internal class TerminalView(
             this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null },
             { beginInput(); session.edit(it) },
             { it.action != KeyEvent.ACTION_DOWN || onKeyDown(it.keyCode, it) },
-            actions::paste, ::restartEditor, ::modifiedText,
+            actions::paste, ::restartEditor, { modifiedText(it) },
         )
         editor = input
         return input.connection()

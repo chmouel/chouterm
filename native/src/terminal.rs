@@ -505,6 +505,19 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_steps_use_the_active_terminal_mode() {
+        let mut t = Terminal::new(30, 4).unwrap();
+        t.write(b"\x1b[?1h");
+        let batch = [
+            t.key(GHOSTTY_KEY_X, 2, b"x", 120).unwrap(),
+            t.key(GHOSTTY_KEY_F, 2, b"f", 102).unwrap(),
+            t.key(GHOSTTY_KEY_ARROW_UP, 0, b"", 0).unwrap(),
+        ]
+        .concat();
+        assert_eq!(batch, b"\x18\x06\x1bOA");
+    }
+
+    #[test]
     fn keyboard_modes_and_replies_belong_to_one_terminal() {
         let mut t = Terminal::new(30, 4).unwrap();
         let mut other = Terminal::new(30, 4).unwrap();
