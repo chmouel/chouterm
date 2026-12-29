@@ -5,7 +5,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -96,25 +95,17 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
         if (library.hosts.isNotEmpty()) ExtendedFloatingActionButton(onClick = add,
             icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Add host") })
     }) {
-        if (sessions.isNotEmpty()) {
-            Section("Open sessions")
-            sessions.forEach { session ->
-                val same = sessions.filter { it.host.id == session.host.id }
-                val name = if (same.size > 1) "${session.host.name} · ${same.indexOf(session) + 1}" else session.host.name
-                ListItem(headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(session.host.endpoint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { HostAvatar(session.host) },
-                    trailingContent = { if (session === selected) Glyph(R.drawable.ic_check, "Current") },
-                    modifier = Modifier.clickable { model.select(session); dismiss() })
-            }
-            Section("Saved hosts")
-        }
         if (library.hosts.isEmpty()) EmptyHosts(add)
         library.hosts.forEach { host ->
-            var menu by remember { mutableStateOf(false) }
+            val shells = sessions.filter { it.host.id == host.id }
+            val current = selected?.takeIf { it in shells }
+            var menu by remember(host.id) { mutableStateOf(false) }
             ListItem(headlineContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(host.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (current != null) Glyph(R.drawable.ic_check, "Current host", Modifier.padding(start = 6.dp).size(18.dp))
+                    else if (shells.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(9.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape).semantics { contentDescription = "Open" })
                     if (host.core) Surface(Modifier.padding(start = 8.dp), shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer) {
                         Text("Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -127,6 +118,16 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                 Box {
                     IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options for ${host.name}") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (shells.size > 1) shells.forEachIndexed { index, shell ->
+                            DropdownMenuItem(text = { Text("Shell ${index + 1}") },
+                                leadingIcon = { if (shell === current) Glyph(R.drawable.ic_check, "Current") },
+                                onClick = { menu = false; model.select(shell); dismiss() })
+                        }
+                        if (!host.core && shells.isNotEmpty()) {
+                            DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Glyph(R.drawable.ic_add, null) },
+                                onClick = { menu = false; open(host) })
+                            HorizontalDivider()
+                        }
                         DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Glyph(R.drawable.ic_edit, null) },
                             onClick = { menu = false; edit(host) })
                         DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
@@ -134,7 +135,12 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     }
                 }
             }, modifier = Modifier.combinedClickable(onLongClickLabel = "Host actions", onLongClick = { menu = true }) {
-                if (host.encrypted.isEmpty()) edit(host) else open(host)
+                val resume = current ?: shells.firstOrNull { it.active } ?: shells.firstOrNull()
+                when {
+                    resume != null -> { model.select(resume); dismiss() }
+                    host.encrypted.isEmpty() -> edit(host)
+                    else -> open(host)
+                }
             })
         }
         Spacer(Modifier.height(88.dp))
