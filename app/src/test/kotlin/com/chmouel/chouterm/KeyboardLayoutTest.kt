@@ -113,6 +113,16 @@ class KeyboardLayoutTest {
         assertEquals("\u001b\\\n", decodeKeys(encodeKeys("\u001b\\\n")))
     }
 
+    @Test fun microphoneIsSearchableAndCanBeSavedAsACustomKey() {
+        val action = KeyAction.Control("dictate")
+        for (query in listOf("mic", "voice", "dictate")) {
+            assertTrue(action in actionChoices(query, emptyMap(), emptyList()).getValue("Terminal"))
+        }
+        val layout = KeyboardLayout.parse("""[["dictate"],[]]""")
+        assertEquals(action, layout.rows.first().single().action)
+        assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
+    }
+
     @Test fun snippetsAndKeyboardPersist() = runBlocking {
         val layout = KeyboardLayout.parse("""[["prefix+k",{"snippet":"id"},{"key":"esc","icon":"star"}],[{"label":"WK","action":"space.prev"},{"shortcut":["ctrl+x","ctrl+f"]}]]""", KeySize.Compact, "\u0002")
             .copy(bindings = mapOf("prefix+z" to "tab.new"))

@@ -26,7 +26,7 @@ internal const val keyboardIcon = "M2 5H22V19H2Z M6 9H6.1 M10 9H10.1 M14 9H14.1 
 internal val iconGroups = mapOf(
     "Herdr" to listOf("goto", "prev_workspace", "next_workspace", "new_workspace", "prev_tab", "next_tab",
         "new_tab", "move_tab", "close_tab", "next_pane", "prev_agent", "next_agent", "agent", "search"),
-    "Terminal" to listOf("keyboard", "prefix", "shortcut", "autocomplete", "paste", "copy_output", "snippets",
+    "Terminal" to listOf("keyboard", "dictate", "prefix", "shortcut", "autocomplete", "paste", "copy_output", "snippets",
         "enter", "shift", "backspace", "delete", "text"),
     "Navigation" to listOf("home", "end", "arrow_left", "arrow_right", "arrow_up", "arrow_down", "pgup", "pgdn"),
     "Tools" to listOf("star", "folder", "code", "branch", "play", "stop", "refresh", "check"),
@@ -82,6 +82,7 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "backspace" -> "M2 12L8 5H22V19H8Z M12 9L18 15 M12 15L18 9"
     "delete" -> "M22 12L16 5H2V19H16Z M6 9L12 15 M6 15L12 9"
     "keyboard" -> keyboardIcon
+    "dictate" -> "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M5 11A7 7 0 0 0 19 11 M12 18V22"
     "autocomplete" -> lockBody + if (active) "M8 10V7A4 4 0 0 1 16 7V10" else "M8 10V7A4 4 0 0 1 16 7"
     "paste" -> "M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13"
     "copy_output" -> "M8 8H21V21H8Z M4 16H3V3H16V4"

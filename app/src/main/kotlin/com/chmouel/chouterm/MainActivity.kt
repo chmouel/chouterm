@@ -373,6 +373,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
                                 "snippets", "prefix" -> execute(action.id)
+                                "dictate" -> toggleComposer()
                                 "keyboard" -> if (!composing) view.press(target, action.id, library.keyboard.prefix)
                                     else if (view.keyboardVisible) keyboard?.hide() else {
                                         focus.requestFocus()
@@ -391,7 +392,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     val draft = remember { TextFieldState() }
                     if (composing) {
-                        MessageComposer(draft, focus, dictateOnOpen = false,
+                        MessageComposer(draft, focus, dictateOnOpen = !herdrBar,
                             attach = if (uploadStatus == null) ({ pickFile(it, target) }) else null) {
                             if (target.current(model) && view.submit(target, draft.text.toString())) draft.clearText()
                         }
