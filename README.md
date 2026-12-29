@@ -15,13 +15,11 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 ## Gestures
 
-| Gesture | What it does |
+![Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.](docs/herdr-gestures.webp)
+
+| Other gestures | What they do |
 | --- | --- |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
-| Swipe left or right | Switch tabs |
-| Swipe left or right with two fingers | Switch Herdr workspaces |
-| Swipe up or down with two fingers | Switch between connected hosts |
-| Double-tap the terminal | Show or hide the keyboard |
 | Swipe down on the shortcut bar | Switch between your two rows and the Herdr key bar |
 | Pinch | Change the font size |
 | Long-press text | Select text to copy or share |
