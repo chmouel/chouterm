@@ -54,6 +54,28 @@ class HostSwitchTest {
         }
     }
 
+    @Test fun autoConnectIsExplicitAndIndependentOfOpenSessions() {
+        val a = first.copy(fingerprint = "pin", encrypted = "sealed")
+        val b = ssh.copy(fingerprint = "other", encrypted = "sealed")
+        model.library.value = Library(hosts = listOf(a, b))
+        open(a)
+        assertNull(model.library.value.startupHost)
+        model.toggleAutoConnect(b.id)
+        assertSame(a, model.selected.value?.host)
+        assertSame(b, model.library.value.startupHost)
+        model.toggleAutoConnect(a.id)
+        open(b)
+        model.disconnectAll()
+        assertSame(a, model.library.value.startupHost)
+        model.toggleAutoConnect(a.id)
+        assertNull(model.library.value.startupHost)
+        model.toggleAutoConnect(b.id)
+        model.delete(a)
+        assertSame(b, model.library.value.startupHost)
+        model.delete(b)
+        assertEquals("", model.library.value.autoConnect)
+    }
+
     @Test fun changingAPictureKeepsAllShellsAndTheirInputTargets() {
         model.library.value = Library(hosts = listOf(ssh, first))
         val one = open(ssh)
@@ -83,7 +105,7 @@ class HostSwitchTest {
         model.open(second.copy(focus = "changed"))
         assertSame(b, model.selected.value)
         assertEquals(2, model.tabs.value.size)
-        assertEquals(second.id, model.library.value.last)
+        assertNull(model.library.value.startupHost)
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)

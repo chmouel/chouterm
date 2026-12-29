@@ -46,8 +46,8 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             library.value = saved
+            saved.startupHost?.let { open(it, it.focus) }
             loaded.value = true
-            saved.hosts.firstOrNull { it.id == saved.last && it.fingerprint.isNotBlank() }?.let { open(it, it.focus) }
             for (value in saves) {
                 try {
                     writes.withLock {
@@ -174,10 +174,21 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         update(current.copy(hosts = current.hosts.map { if (it.id == hostId) it.copy(avatar = value) else it }))
     }
 
+    fun toggleAutoConnect(hostId: String) {
+        val current = library.value
+        val next = when {
+            current.autoConnect == hostId -> ""
+            current.hosts.any { it.id == hostId && it.canAutoConnect } -> hostId
+            else -> return
+        }
+        update(current.copy(autoConnect = next))
+    }
+
     fun delete(host: Profile) {
         val current = library.value
-        tabs.value.filter { it.host.id == host.id }.forEach(::close)
-        update(library.value.copy(hosts = current.hosts - host))
+        tabs.value.onHost(host.id).forEach(::close)
+        update(current.copy(hosts = current.hosts.filterNot { it.id == host.id },
+            autoConnect = if (current.autoConnect == host.id) "" else current.autoConnect))
     }
 
     fun hostSession(id: String): TerminalSession? {
@@ -192,8 +203,6 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         if (selected.value !== session) selected.value?.invalidateInput()
         if (session != null) lastSelected[session.host.id] = session
         selected.value = session
-        val id = session?.host?.id.orEmpty()
-        if (library.value.last != id) update(library.value.copy(last = id))
     }
 
     fun rememberFocus(session: TerminalSession, focus: CoreFocus) {

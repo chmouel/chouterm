@@ -32,6 +32,7 @@ internal data class Profile(
     val collapsedWorkspaces: Set<String> = emptySet(),
     val avatar: String = "",
 ) {
+    val canAutoConnect get() = id.isNotBlank() && fingerprint.isNotBlank() && encrypted.isNotEmpty()
     val endpoint get() = "$address:$port"
     val identity get() = JSONArray(listOf(id, address, port, user)).toString().toByteArray()
 }
@@ -58,7 +59,7 @@ internal enum class KeyboardBar {
 
 internal data class Library(
     val hosts: List<Profile> = emptyList(),
-    val last: String = "",
+    val autoConnect: String = "",
     val appearance: Appearance = Appearance(),
     val keys: List<VaultKey> = emptyList(),
     val keyboard: KeyboardLayout = KeyboardLayout.default,
@@ -66,6 +67,8 @@ internal data class Library(
     val primaryKeyboard: KeyboardBar = KeyboardBar.Custom,
     val secondaryEnabled: Boolean = true,
 ) {
+    val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
+
     fun withoutKey(key: VaultKey): Library {
         require(hosts.none { it.keyId == key.id })
         return copy(keys = keys - key)
@@ -99,7 +102,7 @@ internal class Hosts(private val context: Context) {
         val keyboard = data.optString("keyboard").takeIf { it.isNotBlank() }?.let {
             KeyboardLayout.parse(it, KeySize.valueOf(data.getString("keySize")), data.getString("prefix"))
         } ?: KeyboardLayout.default
-        return Library(hosts, data.getString("last"), Appearance(
+        return Library(hosts, data.optString("autoConnect"), Appearance(
             data.getBoolean("systemFont"), data.getInt("size").coerceIn(9, 22), data.getBoolean("light"),
             data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(1000, 50000),
             KeyboardResize.entries.find { it.name == data.optString("keyboardResize") } ?: KeyboardResize.Auto,
@@ -133,7 +136,7 @@ internal class Hosts(private val context: Context) {
             JSONObject().put("id", it.id).put("title", it.title).put("command", it.command).put("sendEnter", it.sendEnter)
         })
         val value = with(library.appearance) {
-            JSONObject().put("hosts", rows).put("keys", keys).put("last", library.last)
+            JSONObject().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
                 .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)

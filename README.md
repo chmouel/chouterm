@@ -51,6 +51,8 @@ The jump key finds shells, Herdr workspaces and running agents on the current ho
 
 ## Connections
 
+ChouTerm opens the Hosts page by default. You can choose one host to connect to automatically on startup.
+
 Sign in with a password or unlock an SSH key with biometrics. Keep several hosts connected and return to the last shell or pane you used on each. Sessions can stay connected for up to 90 minutes while you use other apps.
 
 Encrypted backups include your hosts and private keys. Login passwords and key passphrases stay out of the backup.

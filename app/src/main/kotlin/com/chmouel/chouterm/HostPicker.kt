@@ -103,6 +103,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
         library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
             val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }
+            val autoConnect = library.autoConnect == host.id
             var menu by remember(host.id) { mutableStateOf(false) }
             ListItem(headlineContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -117,7 +118,11 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     }
                 }
             }, supportingContent = {
-                Text("${host.user}@${host.endpoint}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column {
+                    Text("${host.user}@${host.endpoint}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (autoConnect) Text("Auto-connect on startup", color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelSmall)
+                }
             }, leadingContent = { HostAvatar(host) }, trailingContent = {
                 Box {
                     IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options for ${host.name}") }
@@ -132,6 +137,10 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                                 onClick = { menu = false; open(host) })
                             HorizontalDivider()
                         }
+                        DropdownMenuItem(text = { Text("Auto-connect on startup") },
+                            leadingIcon = { Checkbox(checked = autoConnect, onCheckedChange = null) },
+                            enabled = autoConnect || host.canAutoConnect,
+                            onClick = { menu = false; model.toggleAutoConnect(host.id) })
                         DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Glyph(R.drawable.ic_edit, null) },
                             onClick = { menu = false; edit(host) })
                         DropdownMenuItem(text = { Text("Remove", color = MaterialTheme.colorScheme.error) },

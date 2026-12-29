@@ -96,6 +96,20 @@ class HostsTest {
         store.save(Library())
     }
 
+    @Test fun startupUsesOnlyTheChosenTrustedHostWithLocalCredentials() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        val second = host.copy(id = "second", core = true, focus = "last pane")
+        val library = Library(hosts = listOf(host, second))
+        store.save(library)
+        assertNull(store.load().startupHost)
+        store.save(library.copy(autoConnect = second.id))
+        assertEquals(second, store.load().startupHost)
+        for (invalid in listOf(second.copy(fingerprint = ""), second.copy(encrypted = ""), second.copy(id = "other"))) {
+            assertNull(Library(listOf(host, invalid), autoConnect = second.id).startupHost)
+        }
+        store.save(Library())
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
