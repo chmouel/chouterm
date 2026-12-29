@@ -22,7 +22,8 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal class TwoFingerSwipe(down: MotionEvent, private val density: Float) {
+internal class TwoFingerSwipe(down: MotionEvent, private val density: Float,
+    private val bindings: Map<TerminalGesture, GestureAction> = defaultGestures) {
     private val firstId = down.getPointerId(0)
     private val x1 = down.getX(0)
     private val y1 = down.getY(0)
@@ -54,12 +55,8 @@ internal class TwoFingerSwipe(down: MotionEvent, private val density: Float) {
         val parallel = drift <= maxOf(16 * density, abs(distance) * .6f) && abs(distance) > 1.5f * cross
         // Once both fingers travel together, small changes in span must not resize the terminal.
         if (parallel && shortest >= 12 * density) swiping = true
-        action = when {
-            !parallel || abs(distance) < 56 * density -> null
-            vertical -> if (dy < 0) "next_host" else "prev_host"
-            dx < 0 -> "next_workspace"
-            else -> "prev_workspace"
-        }
+        val gesture = if (vertical) TerminalGesture.TwoVertical else TerminalGesture.TwoHorizontal
+        action = if (parallel && abs(distance) >= 56 * density) bindings.getValue(gesture).command(distance < 0) else null
     }
 }
 
@@ -331,7 +328,13 @@ internal class TerminalView(
     private var picking = false
     private var showKeyboardOnFocus = false
 
-    fun bind(channel: Long, blocked: Boolean) {
+    private var bindings = defaultGestures
+
+    fun bind(channel: Long, blocked: Boolean, gestures: Map<TerminalGesture, GestureAction>) {
+        if (bindings != gestures) {
+            touches.cancel()
+            bindings = gestures
+        }
         if (channel != boundChannel || blocked != picking) {
             touches.cancel()
             selection?.finish()
@@ -661,6 +664,20 @@ internal class TerminalView(
         const val SPACER = 1 shl 17
     }
 
+    private fun runGesture(action: String) {
+        if (!hasWindowFocus()) return
+        if (action == "next_host" || action == "prev_host") {
+            navigate(action)
+            return
+        }
+        if (!acceptsInput()) return
+        when (action) {
+            "keyboard" -> toggleKeyboard()
+            "next_workspace", "prev_workspace", "next_agent", "prev_agent" -> if (session.host.core) navigate(action)
+            else -> navigate(action)
+        }
+    }
+
     private val touches = object : GestureDetector.SimpleOnGestureListener(), Runnable {
         private val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
         private var pending: Runnable? = null
@@ -710,7 +727,7 @@ internal class TerminalView(
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             if (braking || !valid()) return true
             if (secondTap) {
-                if (acceptsInput()) toggleKeyboard()
+                bindings.getValue(TerminalGesture.DoubleTap).command(true)?.let(::runGesture)
                 return true
             }
             lastX = e.x
@@ -727,8 +744,11 @@ internal class TerminalView(
                     if (token == generation && channel == boundChannel && hasWindowFocus() && canInspect()) tap(x, y, false)
                 }
             }
-            pending = click
-            postDelayed(click, ViewConfiguration.getDoubleTapTimeout().toLong())
+            if (bindings[TerminalGesture.DoubleTap] == GestureAction.Off) click.run()
+            else {
+                pending = click
+                postDelayed(click, ViewConfiguration.getDoubleTapTimeout().toLong())
+            }
             return true
         }
 
@@ -748,7 +768,7 @@ internal class TerminalView(
             val dx = event.x - startX
             val dy = event.y - startY
             if (abs(dx) >= 56 * density && abs(dx) > 1.5f * abs(dy)) {
-                navigate(if (dx < 0) "next_tab" else "prev_tab")
+                bindings.getValue(TerminalGesture.OneHorizontal).command(dx < 0)?.let(::runGesture)
             }
         }
 
@@ -835,7 +855,7 @@ internal class TerminalView(
                 val valid = touches.validStart() && hasWindowFocus() && !picking && drawFrame != null
                 touches.cancel()
                 zooming = valid
-                if (valid) twoFingerSwipe = TwoFingerSwipe(event, density)
+                if (valid) twoFingerSwipe = TwoFingerSwipe(event, density, bindings)
             } else if (twoFingerSwipe?.swiping == true) {
                 cancelZoom()
             } else twoFingerSwipe = null
@@ -848,11 +868,9 @@ internal class TerminalView(
             val action = twoFingerSwipe?.action
             twoFingerSwipe = null
             val size = previewSize.roundToInt()
-            val hostSwipe = action == "prev_host" || action == "next_host"
-            val workspaceSwipe = acceptsInput() && (session.layout.value?.spaces?.size ?: 0) > 1
-            if (action != null && (hostSwipe || workspaceSwipe) && hasWindowFocus()) {
+            if (action != null) {
                 cancelZoom()
-                navigate(action)
+                runGesture(action)
             } else if (canInspect() && hasWindowFocus() && size != style.size) {
                 zooming = false
                 changeSize(size)

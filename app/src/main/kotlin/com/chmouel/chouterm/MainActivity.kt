@@ -339,7 +339,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     ) { model.navigate(session, it) }
                 }
                 AndroidView(factory = { view },
-                    update = { it.bind(core?.channel ?: 0L, showing) },
+                    update = { it.bind(core?.channel ?: 0L, showing, library.gestures) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
                     val target = remember { session.inputTarget() }

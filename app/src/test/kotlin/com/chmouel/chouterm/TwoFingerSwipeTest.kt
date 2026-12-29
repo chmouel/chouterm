@@ -48,6 +48,19 @@ class TwoFingerSwipeTest {
         assertEquals("prev_host", swipe.action)
     }
 
+    @Test fun remappedSwipesCycleAgentsInBothDirectionsAndCanBeDisabled() {
+        val bindings = defaultGestures + (TerminalGesture.TwoHorizontal to GestureAction.Off) +
+            (TerminalGesture.TwoVertical to GestureAction.Agent)
+        val swipe = TwoFingerSwipe(event(200f, 400f), 1f, bindings)
+        swipe.track(event(200f, 400f, -80f))
+        assertEquals("next_agent", swipe.action)
+        swipe.track(event(200f, 400f, 80f))
+        assertEquals("prev_agent", swipe.action)
+        swipe.track(event(100f, 300f))
+        assertNull(swipe.action)
+        assertTrue(swipe.swiping)
+    }
+
     @Test fun pinchesSingleFingerDragsAndDiagonalsDoNotNavigate() {
         val swipe = TwoFingerSwipe(event(200f, 400f), 1f)
         for (move in listOf(event(280f, 330f), event(80f, 520f), event(200f, 550f),

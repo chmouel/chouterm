@@ -15,6 +15,8 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 ## Gestures
 
+You can change or disable these defaults in **Settings** under **Gestures**. For example, you can use a swipe to cycle through live Herdr agents on the current host.
+
 ![Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.](docs/herdr-gestures.webp)
 
 | Other gestures | What they do |

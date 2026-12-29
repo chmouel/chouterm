@@ -120,6 +120,20 @@ class HostsTest {
         store.save(Library())
     }
 
+    @Test fun customGesturesAndDisabledActionsSurviveReload() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        val gestures = mapOf(
+            TerminalGesture.OneHorizontal to GestureAction.Agent,
+            TerminalGesture.TwoHorizontal to GestureAction.Host,
+            TerminalGesture.TwoVertical to GestureAction.Off,
+            TerminalGesture.DoubleTap to GestureAction.Tab,
+        )
+        store.save(Library(gestures = gestures))
+        assertEquals(gestures, store.load().gestures)
+        store.save(Library())
+        assertEquals(defaultGestures, store.load().gestures)
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,

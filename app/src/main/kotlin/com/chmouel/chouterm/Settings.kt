@@ -71,6 +71,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             }, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Section("Input")
+            Link("Gestures", "Customize swipes and double-tap") { page = "gestures" }
             val primary = library.primaryKeyboard
             Choice("Primary keyboard", KeyboardBar.entries.map { it.name }, primary.ordinal) {
                 model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
@@ -98,6 +99,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         }
     }
     when (page) {
+        "gestures" -> GestureSettings(library.gestures, model::gestures) { page = "" }
         "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
             model.backgroundMinutes(it)
             page = ""

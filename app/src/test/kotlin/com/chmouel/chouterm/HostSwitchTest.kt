@@ -2,6 +2,8 @@ package com.chmouel.chouterm
 
 import android.app.Activity
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -136,6 +138,45 @@ class HostSwitchTest {
         assertSame(b, model.selected.value)
         assertEquals(2, model.tabs.value.size)
         assertNull(model.library.value.startupHost)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun changingGesturesUpdatesTheOpenTerminalAndCancelsUnfinishedSwipes() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val info = ReflectionHelpers.getField<Any>(activity.window.decorView, "mAttachInfo")
+            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+            controller.windowFocusChanged(true)
+            val actions = mutableListOf<String>()
+            val view = TerminalView(activity, open(first), Appearance(systemFont = true), { 0 }, {}, actions::add)
+            activity.setContentView(view)
+            view.layout(0, 0, 360, 500)
+            view.bind(7, false, defaultGestures)
+            fun touch(type: Int, x: Float) {
+                val now = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(now, now, type, x, 120f, 0)
+                view.onTouchEvent(event)
+                event.recycle()
+            }
+            fun swipe() {
+                touch(MotionEvent.ACTION_DOWN, 300f)
+                touch(MotionEvent.ACTION_MOVE, 50f)
+                touch(MotionEvent.ACTION_UP, 40f)
+            }
+            swipe()
+            touch(MotionEvent.ACTION_DOWN, 300f)
+            touch(MotionEvent.ACTION_MOVE, 50f)
+            val bindings = defaultGestures + (TerminalGesture.OneHorizontal to GestureAction.Agent) +
+                (TerminalGesture.DoubleTap to GestureAction.Host)
+            view.bind(7, false, bindings)
+            touch(MotionEvent.ACTION_UP, 40f)
+            swipe()
+            repeat(2) {
+                touch(MotionEvent.ACTION_DOWN, 100f)
+                touch(MotionEvent.ACTION_UP, 100f)
+            }
+            assertEquals(listOf("next_tab", "next_agent", "next_host"), actions)
+        }
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
