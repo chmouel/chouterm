@@ -2,6 +2,7 @@ package com.chmouel.chouterm
 
 import android.content.ClipboardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -57,7 +58,8 @@ internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, d
     if (keys) KeyList(model, library) { keys = false }
     editing?.let { edit ->
         val existing = library.hosts.any { it.id == edit.id }
-        HostForm(edit, library, model::addKey, existing, saving, { if (!saving) editing = null }, { removing = edit }) { host, password ->
+        HostForm(edit, library, model::addKey, existing, saving, { if (!saving) editing = null }, { removing = edit },
+            saveAvatar = { model.avatar(edit.id, it); editing = null }) { host, password ->
             if (saving) return@HostForm
             saving = true
             scope.launch {
@@ -150,14 +152,6 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
 }
 
 @Composable
-private fun HostAvatar(host: Profile) {
-    Box(Modifier.size(40.dp).background(hostColors[host.color], CircleShape), contentAlignment = Alignment.Center) {
-        Text(host.name.firstOrNull()?.uppercase() ?: "?", color = Color(0xff101318),
-            style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
 private fun EmptyHosts(add: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -176,12 +170,34 @@ private fun EmptyHosts(add: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit, existing: Boolean, saving: Boolean, cancel: () -> Unit, remove: () -> Unit,
-    save: (Profile, String) -> Unit) {
+    saveAvatar: (String) -> Unit, save: (Profile, String) -> Unit) {
     var name by remember { mutableStateOf(host.name) }
     var address by remember { mutableStateOf(host.address) }
     var port by remember { mutableStateOf(host.port.toString()) }
     var user by remember { mutableStateOf(host.user) }
     var color by remember { mutableIntStateOf(host.color) }
+    var avatar by remember { mutableStateOf(host.avatar) }
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            loading = true
+            failed = false
+            scope.launch {
+                try {
+                    avatar = withContext(Dispatchers.IO) { readAvatar(resolver, uri) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    loading = false
+                }
+            }
+        }
+    }
     var core by remember { mutableStateOf(host.core) }
     var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
     var keyId by remember { mutableStateOf(host.keyId) }
@@ -194,6 +210,12 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     val portValid = (port.toIntOrNull() ?: 0) in 1..65535
     val valid = address.isNotBlank() && addressValid && user.isNotBlank() && portValid &&
         if (useKey) library.keys.any { it.id == keyId } else (same && host.keyId.isEmpty()) || password.isNotEmpty()
+    val draft = host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
+        port = port.toIntOrNull() ?: 0, user = user.trim(), color = color, avatar = avatar,
+        core = core, focus = if (same && core) host.focus else "",
+        collapsedWorkspaces = if (same && core) host.collapsedWorkspaces else emptySet(),
+        keyId = if (useKey) keyId else "")
+    val pictureOnly = existing && avatar != host.avatar && password.isEmpty() && draft == host.copy(avatar = avatar)
     FullScreen(cancel, secure = true) {
         Page(if (existing) "Edit host" else "New host", cancel, R.drawable.ic_close, large = false, actions = {
             if (existing) Box {
@@ -205,12 +227,13 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 }
             }
         }, bottomBar = {
-            BottomAction(if (saving) "Connecting…" else "Save and connect", valid && !saving) {
-                save(host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
-                    port = port.toInt(), user = user.trim(), color = color,
-                    core = core, focus = if (same && core) host.focus else "",
-                    collapsedWorkspaces = if (same && core) host.collapsedWorkspaces else emptySet(),
-                    keyId = if (useKey) keyId else ""), password)
+            val label = when {
+                saving -> "Connecting…"
+                pictureOnly -> "Save picture"
+                else -> "Save and connect"
+            }
+            BottomAction(label, (valid || pictureOnly) && !saving && !loading) {
+                if (pictureOnly) saveAvatar(avatar) else save(draft, password)
             }
         }) {
             Section("Connection")
@@ -259,6 +282,21 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 }
             }
             Section("Options")
+            ListItem(headlineContent = { Text("Host picture") }, leadingContent = { HostAvatar(draft) },
+                supportingContent = { Column {
+                    if (failed) Text("Could not read this picture.", color = MaterialTheme.colorScheme.error)
+                    Row {
+                        TextButton(enabled = !loading && !saving, onClick = {
+                            try {
+                                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                failed = true
+                            }
+                        }) { Text(if (loading) "Loading…" else if (avatar.isEmpty()) "Choose picture" else "Change") }
+                        if (avatar.isNotEmpty()) TextButton(enabled = !loading && !saving,
+                            onClick = { avatar = ""; failed = false }) { Text("Remove") }
+                    }
+                } })
             ListItem(headlineContent = { Text("Herdr Core") },
                 supportingContent = { Text("Attach to Herdr workspaces instead of a plain shell") },
                 trailingContent = { Switch(core, null) },
@@ -276,7 +314,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                     }
                 }
             })
-            if (existing) Text("Saving closes this host’s open shells.",
+            if (existing && !pictureOnly) Text("Saving closes this host’s open shells.",
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))

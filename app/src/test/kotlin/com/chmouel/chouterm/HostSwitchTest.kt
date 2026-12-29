@@ -54,6 +54,19 @@ class HostSwitchTest {
         }
     }
 
+    @Test fun changingAPictureKeepsAllShellsAndTheirInputTargets() {
+        model.library.value = Library(hosts = listOf(ssh, first))
+        val one = open(ssh)
+        val two = open(ssh)
+        val target = two.inputTarget()
+        model.avatar(ssh.id, "picture")
+        assertEquals(listOf(ssh.copy(avatar = "picture"), first), model.library.value.hosts)
+        assertEquals(listOf(one, two), model.tabs.value)
+        assertTrue(target.current(model))
+        model.avatar(ssh.id, "")
+        assertEquals(ssh, model.library.value.hosts.first())
+    }
+
     @Test fun herdrHostsKeepTheirSessionsEvenWithIdenticalChannelIds() {
         val a = open(first)
         val original = a.inputTarget()

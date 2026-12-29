@@ -39,6 +39,8 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -196,15 +198,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
-            if (current != null && sessions.size > tabs.size) {
-                val accent = hostColors[current.host.color]
-                Surface(onClick = { hosts = true }, shape = RoundedCornerShape(50),
-                    color = accent.copy(alpha = .15f), contentColor = accent,
-                    modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 108.dp)) {
-                    Row(Modifier.height(32.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(current.host.name, Modifier.weight(1f, fill = false), maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                        Text("⌄", Modifier.padding(start = 4.dp))
+            if (current != null && library.hosts.size > 1) {
+                val host = library.hosts.find { it.id == current.host.id } ?: current.host
+                IconButton(onClick = { hosts = true }, modifier = Modifier.size(tabHeight)) {
+                    Box(Modifier.clearAndSetSemantics { contentDescription = "Switch host, currently ${host.name}" }) {
+                        HostAvatar(host, tabHeight - 8.dp)
                     }
                 }
             }

@@ -32,7 +32,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
         val rows = JSONArray(hosts.map {
             JSONObject().put("id", it.id).put("name", it.name).put("address", it.address)
                 .put("user", it.user).put("port", it.port).put("core", it.core)
-                .put("color", it.color).put("key", it.keyId)
+                .put("color", it.color).put("key", it.keyId).put("avatar", it.avatar)
         })
         val entries = JSONArray(keys.map {
             JSONObject().put("id", it.id).put("name", it.name).put("pem", it.pem)
@@ -110,7 +110,8 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
                     val address = label("address")
                     require(validAddress(address))
                     val host = Profile(label("name"), address, getInt("port"), label("user"), getInt("color"),
-                        id = id(), keyId = getString("key"), core = getBoolean("core"))
+                        id = id(), keyId = getString("key"), core = getBoolean("core"),
+                        avatar = optString("avatar").takeIf { avatarBitmap(it) != null }.orEmpty())
                     require(host.port in 1..65535 && host.color in hostColors.indices)
                     require(host.keyId.isEmpty() || host.keyId in ids)
                     host

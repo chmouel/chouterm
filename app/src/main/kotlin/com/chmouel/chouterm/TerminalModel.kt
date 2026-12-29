@@ -169,6 +169,11 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         return saved
     }
 
+    fun avatar(hostId: String, value: String) {
+        val current = library.value
+        update(current.copy(hosts = current.hosts.map { if (it.id == hostId) it.copy(avatar = value) else it }))
+    }
+
     fun delete(host: Profile) {
         val current = library.value
         tabs.value.filter { it.host.id == host.id }.forEach(::close)
@@ -215,7 +220,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 return
             }
         }
-        val sibling = tabs.value.firstOrNull { it.host == host && it.state.value == ShellState.Active }
+        val sibling = tabs.value.firstOrNull { it.host.copy(avatar = host.avatar) == host && it.active }
         val session = TerminalSession(host, sibling?.id ?: 0, resume)
         session.showKeyboard = showKeyboard
         // Keep each host's tabs together so dragging a tab never changes the host order.
