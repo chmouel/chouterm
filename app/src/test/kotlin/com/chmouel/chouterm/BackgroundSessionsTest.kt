@@ -21,6 +21,54 @@ class BackgroundSessionsTest {
     private var disconnected = 0
     private val sessions = BackgroundSessions(app, { disconnected++ }, { fail(it) })
 
+    @Test fun customMinutesUpdateTheNotificationAndExpiry() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        assertNotNull(shadowOf(app).nextStartedService)
+        sessions.configure(7)
+        assertNotNull(shadowOf(app).nextStartedService)
+        assertEquals("Disconnects after 7 minutes in the background", sessions.description)
+        sessions.activityStopped()
+        assertEquals(1, alarms.scheduledAlarms.size)
+        main.idleFor(Duration.ofMinutes(6))
+        assertEquals(0, disconnected)
+        main.idleFor(Duration.ofMinutes(1))
+        assertEquals(1, disconnected)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+    }
+
+    @Test fun noTimeLimitCancelsTheTimerButKeepsManualDisconnect() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        sessions.activityStopped()
+        sessions.configure(BackgroundSessions.UNLIMITED)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        main.idleFor(Duration.ofHours(5))
+        ShadowSystemClock.simulateDeepSleep(Duration.ofHours(5))
+        sessions.activityStarted()
+        assertEquals(0, disconnected)
+        assertTrue(sessions.running)
+        sessions.receive(shadowOf(sessions.disconnectAction()).savedIntent)
+        assertEquals(1, disconnected)
+    }
+
+    @Test fun turningOffBackgroundSessionsStopsTheServiceAndPreservesRotation() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        val old = shadowOf(sessions.disconnectAction()).savedIntent
+        sessions.configure(BackgroundSessions.OFF)
+        assertFalse(sessions.running)
+        assertNotNull(shadowOf(app).nextStoppedService)
+        sessions.receive(old)
+        sessions.activityStopped(changingConfigurations = true)
+        sessions.activityStarted()
+        assertFalse(sessions.running)
+        assertEquals(0, disconnected)
+        sessions.activityStopped()
+        assertEquals(1, disconnected)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+    }
+
     @Test fun overlappingActivitiesKeepTheSessionVisible() {
         sessions.activityStarted()
         sessions.connected(true)

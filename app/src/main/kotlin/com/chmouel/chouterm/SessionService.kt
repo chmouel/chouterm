@@ -46,7 +46,9 @@ internal class BackgroundSessions(
     private var deadline = 0L
     private var token: String? = null
     private var notificationsEnabled = false
+    private var minutes = DEFAULT_MINUTES
 
+    val description get() = backgroundDescription(minutes)
     val running get() = token != null
 
     fun activityStarted() {
@@ -56,9 +58,18 @@ internal class BackgroundSessions(
         sync()
     }
 
-    fun activityStopped() {
+    fun activityStopped(changingConfigurations: Boolean = false) {
         startedActivities--
-        sync()
+        if (changingConfigurations) return
+        if (startedActivities == 0 && minutes == OFF) stop() else sync()
+    }
+
+    fun configure(value: Int) {
+        require(value >= UNLIMITED)
+        if (minutes == value) return
+        minutes = value
+        cancelExpiry()
+        sync(refresh = true)
     }
 
     fun connected(value: Boolean) {
@@ -66,15 +77,15 @@ internal class BackgroundSessions(
         sync()
     }
 
-    fun sync() {
-        if (!connected) {
+    fun sync(refresh: Boolean = false) {
+        if (!connected || minutes == OFF) {
             cancelExpiry()
             if (token != null) app.stopService(service)
             token = null
         } else if (startedActivities > 0) {
             val enabled = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
             // Android drops notifications posted before the first permission grant.
-            if (token != null && enabled == notificationsEnabled) return
+            if (!refresh && token != null && enabled == notificationsEnabled) return
             notificationsEnabled = enabled
             if (token == null) token = UUID.randomUUID().toString()
             try {
@@ -84,10 +95,11 @@ internal class BackgroundSessions(
             } catch (_: SecurityException) {
                 failed()
             }
-        } else if (deadline == 0L) {
-            deadline = SystemClock.elapsedRealtime() + LIMIT
+        } else if (minutes > 0 && deadline == 0L) {
+            val delay = minutes * 60_000L
+            deadline = SystemClock.elapsedRealtime() + delay
             // The handler runs promptly while awake. The alarm includes time asleep.
-            main.postDelayed(timeout, LIMIT)
+            main.postDelayed(timeout, delay)
             alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, action(EXPIRE))
         }
     }
@@ -131,8 +143,17 @@ internal class BackgroundSessions(
     }
 
     companion object {
-        const val LIMIT = 90 * 60 * 1000L
+        const val DEFAULT_MINUTES = 90
+        const val UNLIMITED = -1
+        const val OFF = 0
     }
+}
+
+internal fun backgroundDescription(minutes: Int) = when (minutes) {
+    BackgroundSessions.OFF -> "Disconnect when you leave ChouTerm"
+    BackgroundSessions.UNLIMITED -> "No background time limit"
+    1 -> "Disconnects after 1 minute in the background"
+    else -> "Disconnects after $minutes minutes in the background"
 }
 
 class SessionAction : BroadcastReceiver() {
@@ -154,7 +175,7 @@ class SessionService : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_terminal_session)
             .setContentTitle("ChouTerm sessions")
-            .setContentText("Disconnects after 90 minutes in the background")
+            .setContentText(sessions.description)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

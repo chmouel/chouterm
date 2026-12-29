@@ -2,7 +2,11 @@ package com.chmouel.chouterm
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -80,6 +85,8 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             Link("Snippets", when (val n = library.snippets.size) { 0 -> "None saved"; 1 -> "1 saved"; else -> "$n saved" }) {
                 page = "snippets"
             }
+            Section("Connections")
+            Link("Background sessions", backgroundDescription(library.backgroundMinutes)) { page = "background" }
             Section("Security")
             Link("SSH keys", when (val n = library.keys.size) { 0 -> "None imported"; 1 -> "1 key"; else -> "$n keys" }) {
                 page = "keys"
@@ -91,6 +98,10 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         }
     }
     when (page) {
+        "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
+            model.backgroundMinutes(it)
+            page = ""
+        }
         "keyboard" -> KeyboardEditor(library, model.selected.collectAsState().value?.host, model::keyboard) { page = "" }
         "snippets" -> Snippets(library.snippets, model::snippets, null) { page = "" }
         "backup" -> BackupPage(model, library, saveFile) { page = "" }
@@ -110,6 +121,44 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             }
         }
     }, confirmButton = { TextButton(onClick = { choosingFont = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun BackgroundDialog(initial: Int, dismiss: () -> Unit, save: (Int) -> Unit) {
+    var mode by rememberSaveable { mutableIntStateOf(initial) }
+    var minutes by rememberSaveable {
+        mutableStateOf((if (initial > 0) initial else BackgroundSessions.DEFAULT_MINUTES).toString())
+    }
+    val value = if (mode > 0) minutes.toIntOrNull()?.takeIf { it > 0 } else mode
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Background sessions") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+            val options = listOf(BackgroundSessions.OFF to "Off", BackgroundSessions.DEFAULT_MINUTES to "Disconnect after",
+                BackgroundSessions.UNLIMITED to "No time limit")
+            for ((option, label) in options) {
+                val checked = if (option > 0) mode > 0 else mode == option
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(checked, role = Role.RadioButton) { mode = option },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(checked, null)
+                    Text(label, Modifier.padding(start = 16.dp))
+                }
+                if (option > 0 && checked) OutlinedTextField(minutes,
+                    { if (it.all(Char::isDigit)) minutes = it },
+                    Modifier.padding(start = 36.dp).fillMaxWidth(), label = { Text("Minutes") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = value == null, supportingText = {
+                        if (value == null) Text("Enter a positive number of minutes.")
+                    })
+            }
+            Text(when (mode) {
+                BackgroundSessions.OFF -> "Leaving ChouTerm disconnects all sessions, including when you open a file picker."
+                BackgroundSessions.UNLIMITED -> "Sessions stay connected until you disconnect or the connection is lost."
+                else -> "Returning to ChouTerm resets the timer for all sessions."
+            }, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }, confirmButton = {
+        Button(enabled = value != null, onClick = { value?.let(save) }) { Text("Save") }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 @Composable

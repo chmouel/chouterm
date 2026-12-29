@@ -66,6 +66,7 @@ internal data class Library(
     val snippets: List<Snippet> = emptyList(),
     val primaryKeyboard: KeyboardBar = KeyboardBar.Custom,
     val secondaryEnabled: Boolean = true,
+    val backgroundMinutes: Int = BackgroundSessions.DEFAULT_MINUTES,
 ) {
     val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
 
@@ -115,7 +116,9 @@ internal class Hosts(private val context: Context) {
             val row = snippets.getJSONObject(it)
             Snippet(row.getString("id"), row.getString("title"), row.getString("command"), row.getBoolean("sendEnter"))
         }, KeyboardBar.entries.find { it.name == data.optString("primaryKeyboard") } ?: KeyboardBar.Custom,
-            data.optBoolean("secondaryEnabled", true))
+            data.optBoolean("secondaryEnabled", true),
+            data.optInt("backgroundMinutes", BackgroundSessions.DEFAULT_MINUTES)
+                .takeIf { it >= BackgroundSessions.UNLIMITED } ?: BackgroundSessions.DEFAULT_MINUTES)
     }
 
     suspend fun save(library: Library) {
@@ -137,6 +140,7 @@ internal class Hosts(private val context: Context) {
         })
         val value = with(library.appearance) {
             JSONObject().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
+                .put("backgroundMinutes", library.backgroundMinutes)
                 .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)

@@ -21,7 +21,7 @@
         <service android:name=".SessionService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Maintain user-opened interactive SSH terminal connections for up to 90 minutes while hidden." />
+                android:value="Maintain user-opened interactive SSH terminal connections in the background for the duration selected by the user." />
         </service>
         <receiver android:name=".SessionAction" android:exported="false" />
         <activity

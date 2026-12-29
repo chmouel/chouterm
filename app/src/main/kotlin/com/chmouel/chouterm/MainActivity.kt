@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        app.sessions.activityStopped()
+        app.sessions.activityStopped(isChangingConfigurations)
         super.onStop()
     }
 
@@ -149,8 +149,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val current = model.selected.collectAsState().value
     val tabs = remember(sessions, current) { current?.let { sessions.onHost(it.host.id) }.orEmpty() }
     val status = current?.let { key(it.id) { it.state.collectAsState().value } }
-    LaunchedEffect(current, status, resumed) {
-        if (resumed && status == ShellState.Active) requestNotifications()
+    LaunchedEffect(current, status, resumed, library.backgroundMinutes) {
+        if (resumed && status == ShellState.Active && library.backgroundMinutes != BackgroundSessions.OFF) requestNotifications()
         if (resumed && status is ShellState.Ended && status.recover) {
             kotlinx.coroutines.delay(1500)
             model.reconnect(current)

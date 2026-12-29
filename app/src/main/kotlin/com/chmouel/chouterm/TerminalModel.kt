@@ -45,6 +45,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 error.value = "Could not read hosts. Saved data was left untouched."
                 return@launch
             }
+            (app as ChouTermApp).sessions.configure(saved.backgroundMinutes)
             library.value = saved
             saved.startupHost?.let { open(it, it.focus) }
             loaded.value = true
@@ -74,6 +75,11 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
+
+    fun backgroundMinutes(value: Int) {
+        getApplication<ChouTermApp>().sessions.configure(value)
+        update(library.value.copy(backgroundMinutes = value))
+    }
 
     fun keyboardBars(primary: KeyboardBar, secondaryEnabled: Boolean) =
         update(library.value.copy(primaryKeyboard = primary, secondaryEnabled = secondaryEnabled))

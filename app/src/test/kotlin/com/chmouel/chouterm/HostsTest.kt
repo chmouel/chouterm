@@ -110,6 +110,16 @@ class HostsTest {
         store.save(Library())
     }
 
+    @Test fun backgroundTimeoutSurvivesReloadInEveryMode() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        assertEquals(90, Library().backgroundMinutes)
+        for (minutes in listOf(BackgroundSessions.OFF, BackgroundSessions.UNLIMITED, 1, 150)) {
+            store.save(Library(backgroundMinutes = minutes))
+            assertEquals(minutes, store.load().backgroundMinutes)
+        }
+        store.save(Library())
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
