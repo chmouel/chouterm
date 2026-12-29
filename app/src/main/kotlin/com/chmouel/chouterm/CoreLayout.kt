@@ -40,7 +40,7 @@ internal data class CoreLayout(
     val idle: List<Long> = emptyList(),
     private val emptySpaces: List<CoreSpace> = emptyList(),
 ) {
-    private val current = spaces.find { it.id == space }
+    val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
 

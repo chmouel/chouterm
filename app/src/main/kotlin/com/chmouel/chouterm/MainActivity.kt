@@ -7,8 +7,10 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -351,9 +353,14 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
                     ) { model.navigate(session, it) }
                 }
-                AndroidView(factory = { view },
-                    update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
-                    modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+                    AndroidView(factory = { view },
+                        update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
+                        modifier = Modifier.fillMaxSize())
+                    if (resumed && status == ShellState.Active) live?.current?.let {
+                        WorkspaceName(it, hostColors[session.host.color])
+                    }
+                }
                 if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
                     val target = remember { session.inputTarget() }
                     LaunchedEffect(view) {
@@ -553,6 +560,31 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             SelectionContainer { Text(message, Modifier.verticalScroll(rememberScrollState())) }
         },
             confirmButton = { TextButton(onClick = { model.error.value = null }) { Text("OK") } })
+    }
+}
+
+@Composable
+internal fun WorkspaceName(space: CoreSpace, accent: Color) {
+    var previous by remember { mutableStateOf(space.id) }
+    val opacity = remember { Animatable(0f) }
+    val visible by remember { derivedStateOf { opacity.value > 0f } }
+    LaunchedEffect(space.id) {
+        if (space.id == previous) return@LaunchedEffect
+        previous = space.id
+        opacity.animateTo(1f, tween(100))
+        opacity.animateTo(0f, tween(200, delayMillis = 650))
+    }
+    if (visible) {
+        val shape = RoundedCornerShape(50)
+        Row(Modifier.padding(horizontal = 24.dp).widthIn(max = 420.dp).graphicsLayer { alpha = opacity.value }
+            .background(Color(0xff101318).copy(alpha = .82f), shape)
+            .border(1.dp, accent.copy(alpha = .52f), shape)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KeyIcon(stack, null, 20.dp, accent)
+            Text(space.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
