@@ -111,9 +111,12 @@ internal class TerminalView(
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
     private var renderedChannel: Long? = null
+    private var showingPreview = false
 
-    // Keep only display data while detached. The session continues processing live output.
+    // Keep display data without retaining the view or its activity.
     class Preview(view: TerminalView, private val channel: Long) {
+        private val sessionId = view.session.id
+        val focus = view.session.layout.value?.takeIf { it.channel == channel }?.focus
         private val grid = view.grid
         private val style = view.style
         private val rows = view.rows
@@ -126,7 +129,11 @@ internal class TerminalView(
         private val cursorColor = view.cursorColor
 
         fun restore(view: TerminalView) {
-            if (grid != view.grid || style != view.style || channel != (view.session.layout.value?.channel ?: 0L)) return
+            val restoring = sessionId != view.session.id
+            if (restoring) {
+                if (focus == null || focus != view.session.restoring?.focus) return
+            } else if (grid != view.grid || style != view.style ||
+                channel != (view.session.layout.value?.channel ?: 0L)) return
             view.rows = rows
             view.wraps = wraps
             view.images = images
@@ -135,7 +142,8 @@ internal class TerminalView(
             view.cursorY = cursorY
             view.cursorStyle = cursorStyle
             view.cursorColor = cursorColor
-            view.renderedChannel = channel
+            view.renderedChannel = if (restoring) null else channel
+            view.showingPreview = restoring
             view.viewport.follow(cursorY)
         }
     }
@@ -183,7 +191,6 @@ internal class TerminalView(
         renderedChannel = null
         if (drawFrame == null) {
             session.preview?.restore(this)
-            session.preview = null
         }
         touches.cancel()
         val epoch = ++generation
@@ -200,9 +207,15 @@ internal class TerminalView(
                         connect(frame.grid)
                     }
                     if (frame.grid == grid) {
+                        if (showingPreview) {
+                            images = null
+                            rows = emptyArray()
+                            showingPreview = false
+                        }
                         frame.images?.let { images = it }
                         applyFrame(frame.data)
                         renderedChannel = frame.channel
+                        session.preview = Preview(this, frame.channel)
                     }
                     frame.clipboard?.let(actions::offerCopy)
                 }
@@ -348,11 +361,12 @@ internal class TerminalView(
         }
     }
 
-    private fun canInspect() = selection == null && !picking && drawFrame != null &&
-        (session.canInput || session.state.value is ShellState.Ended) &&
+    private fun bound() = selection == null && !picking && drawFrame != null &&
         boundChannel == (session.layout.value?.channel ?: 0L)
 
-    private fun acceptsInput() = canInspect() && session.canInput
+    private fun canInspect() = bound() && !showingPreview && (session.canInput || session.state.value is ShellState.Ended)
+
+    private fun acceptsInput() = bound() && session.canInput
 
     private fun retireEditor() {
         editor?.closeConnection()

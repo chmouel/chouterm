@@ -21,6 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
@@ -41,6 +42,7 @@ internal class TestSession {
     }
 
     @Implementation fun close() {}
+    @Implementation fun stopTransport() {}
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +62,72 @@ class HostSwitchTest {
                 CoreFocus("work", "tab", "pane", "shell", 1), 7, null)
             state.value = ShellState.Active
         }
+    }
+
+    @Test fun networkReturnRestoresBothHostsInPlaceWithoutReusingInputTargets() {
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        val wifi = ShadowNetwork.newInstance(101)
+        model.defaultNetwork(wifi)
+        val a = open(first)
+        val shell = open(ssh)
+        val b = open(second)
+        val target = b.inputTarget()
+        model.defaultNetwork(wifi)
+        assertTrue(target.current(model))
+        model.defaultNetwork(null)
+        assertFalse(target.current())
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(listOf(a, shell, b), model.tabs.value)
+        assertTrue(shell.active)
+        assertEquals(ShellState.Reconnecting, a.state.value)
+        model.defaultNetwork(ShadowNetwork.newInstance(102))
+        main.idleFor(Duration.ofSeconds(1))
+        val restored = model.tabs.value
+        assertEquals(listOf(first, ssh, second), restored.map { it.host })
+        assertSame(shell, restored[1])
+        assertNotSame(a, restored[0])
+        assertSame(restored[2], model.selected.value)
+        assertNotSame(b, restored[2])
+        assertEquals(b.layout.value, restored[2].restoring)
+        assertEquals(b.layout.value!!.focus!!.encode(), restored[2].coreFocus)
+        restored[2].layout.value = b.layout.value
+        restored[2].state.value = ShellState.Active
+        assertFalse(target.current(model))
+        assertTrue(restored[2].inputTarget().current(model))
+    }
+
+    @Test fun automaticRetriesBackOffAndCannotReopenClosedHosts() {
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        model.defaultNetwork(ShadowNetwork.newInstance(101))
+        val original = open(first)
+        model.defaultNetwork(ShadowNetwork.newInstance(102))
+        main.idleFor(Duration.ofSeconds(1))
+        val retry = model.selected.value!!
+        assertNotSame(original, retry)
+        retry.state.value = openFailure("retry Could not connect", true)
+        main.idleFor(Duration.ofSeconds(1))
+        assertSame(retry, model.selected.value)
+        main.idleFor(Duration.ofSeconds(1))
+        val next = model.selected.value!!
+        assertNotSame(retry, next)
+        assertEquals(original.layout.value, next.restoring)
+        next.state.value = ShellState.Reconnecting
+        main.idle()
+        model.disconnectAll()
+        main.idleFor(Duration.ofSeconds(60))
+        assertTrue(model.tabs.value.isEmpty())
+        assertNull(model.selected.value)
+    }
+
+    @Test fun automaticRetriesAreLimitedToTransientTransportErrors() {
+        assertEquals(ShellState.Reconnecting, openFailure("retry Connection timed out", true))
+        assertEquals(ShellState.Ended("Could not connect"), openFailure("retry Could not connect", false))
+        for (error in listOf("Authentication failed", "Invalid key or passphrase", "Host key changed. Connection blocked.")) {
+            assertEquals(ShellState.Ended(error), openFailure(error, true))
+        }
+        assertEquals(ShellState.Trust("pin"), openFailure("first pin", true))
     }
 
     @Test fun autoConnectIsExplicitAndIndependentOfOpenSessions() {
@@ -206,6 +274,38 @@ class HostSwitchTest {
             assertEquals("A", restored.lineAt(0))
             source.output('C', 7)
             assertEquals("C", restored.lineAt(0))
+        }
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun reconnectKeepsTheVisibleScreenAcrossRetriesUntilNewOutputArrives() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val info = ReflectionHelpers.getField<Any>(activity.window.decorView, "mAttachInfo")
+            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+            fun show(session: TerminalSession, height: Int): TerminalView {
+                val view = TerminalView(activity, session, Appearance(systemFont = true), { 0 }, {}, {})
+                activity.setContentView(view)
+                view.layout(0, 0, 240, height)
+                return view
+            }
+            val original = open(first)
+            val view = show(original, 160)
+            Shadow.extract<TestSession>(original).output('A', 7)
+            assertEquals("A", view.lineAt(0))
+            original.state.value = ShellState.Reconnecting
+            model.reconnect(original)
+            val retry = model.selected.value!!
+            assertEquals("A", show(retry, 230).lineAt(0))
+            retry.state.value = ShellState.Reconnecting
+            model.reconnect(retry)
+            val next = model.selected.value!!
+            val restored = show(next, 190)
+            assertEquals("A", restored.lineAt(0))
+            next.layout.value = original.layout.value!!.copy(channel = 9)
+            next.state.value = ShellState.Active
+            Shadow.extract<TestSession>(next).output('B', 9)
+            assertEquals("B", restored.lineAt(0))
         }
     }
 

@@ -24,9 +24,16 @@ internal data class TerminalFrame(
 internal sealed interface ShellState {
     data object Locked : ShellState
     data object Connecting : ShellState
+    data object Reconnecting : ShellState
     data object Active : ShellState
     data class Trust(val fingerprint: String) : ShellState
-    data class Ended(val message: String, val recover: Boolean = false) : ShellState
+    data class Ended(val message: String) : ShellState
+}
+
+internal fun openFailure(error: String, retry: Boolean): ShellState = when {
+    error.startsWith("first ") -> ShellState.Trust(error.substringAfter("first "))
+    retry && error.startsWith("retry ") -> ShellState.Reconnecting
+    else -> ShellState.Ended(error.removePrefix("retry "))
 }
 
 internal data class InputTarget(val session: TerminalSession, val epoch: Long, val channel: Long) {
@@ -34,20 +41,25 @@ internal data class InputTarget(val session: TerminalSession, val epoch: Long, v
     fun current(model: TerminalModel) = model.selected.value === session && current()
 }
 
-internal class TerminalSession(val host: Profile, private val share: Long = 0, private val resume: String = "") : AutoCloseable {
+internal class TerminalSession(val host: Profile, private val share: Long = 0, resume: String = "",
+    previous: CoreLayout? = null, private val attempt: Int = 0) : AutoCloseable {
     private companion object { val ids = AtomicLong() }
     val id = ids.incrementAndGet()
+    val coreFocus = if (host.core) resume.ifEmpty { "fresh:${host.focus}" } else null
     val inputEpoch = MutableStateFlow(0L)
     fun invalidateInput() = inputEpoch.update { it + 1 }
     fun inputTarget() = InputTarget(this, inputEpoch.value, layout.value?.channel ?: 0L)
     val uploads = MutableStateFlow<List<UploadedFile>>(emptyList())
     val layout = MutableStateFlow<CoreLayout?>(null)
+    @Volatile var restoring = previous
+        private set
+    val retryDelay get() = if (restoring == null) 750L else minOf(30_000L, 750L shl attempt.coerceAtMost(6))
     @Volatile private var switching = false
     val canInput get() = active && (!host.core || (!switching && layout.value?.focus != null))
     val state = MutableStateFlow<ShellState>(ShellState.Connecting)
     @Volatile private var closed = false
-    private var reader: Thread? = null
-    private var appearance: Appearance? = null
+    @Volatile private var reader: Thread? = null
+    @Volatile private var appearance: Appearance? = null
     val active get() = !closed && state.value == ShellState.Active
     @Volatile var showKeyboard = false
     var suggestions = true
@@ -56,12 +68,45 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
-    private var grid: Grid? = null
+    @Volatile private var grid: Grid? = null
     private var screen: ((TerminalFrame) -> Unit)? = null
     private val imageCache = TerminalImageCache()
     private var full = false
     private var scheduled = false
     private var dirty = false
+
+    // A replacement owns a new native connection, VT and input epoch. Only display and navigation state travel.
+    fun replacement(saved: Profile): TerminalSession {
+        val previous = (layout.value ?: restoring)?.takeIf { it.focus != null }
+        val next = TerminalSession(saved, resume = previous?.focus?.encode() ?: saved.focus, previous = previous,
+            attempt = if (restoring == null) 1 else attempt + 1)
+        next.preview = preview?.takeIf { it.focus != null && it.focus == previous?.focus }
+        next.lastFocus.putAll(lastFocus)
+        next.lastPane.putAll(lastPane)
+        next.suggestions = suggestions
+        next.alternateScreen = alternateScreen
+        val size = grid
+        val style = appearance
+        close()
+        // A background host has no view to start its connection.
+        if (size != null && style != null) next.attach(size, style, null)
+        return next
+    }
+
+    fun networkChanged() {
+        if (!host.core || closed || (layout.value ?: restoring)?.focus == null) return
+        val current = state.value
+        if (current != ShellState.Active && current != ShellState.Connecting) return
+        if (state.compareAndSet(current, ShellState.Reconnecting)) {
+            invalidateInput()
+            stopTransport()
+        }
+    }
+
+    private fun stopTransport() {
+        SshNative.close(id)
+        reader?.interrupt()
+    }
 
     fun unlock(credentials: Pair<String, String>) {
         worker.post {
@@ -79,33 +124,33 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
                 else -> {
                     val login = Credentials.open(remote)
                     if (remote.keyId.isNotEmpty()) {
-                        state.value = ShellState.Locked
+                        state.compareAndSet(ShellState.Connecting, ShellState.Locked)
                         return
                     }
                     login to ""
                 }
             }
             SshNative.reserve(id)
-            if (closed) return SshNative.close(id)
+            if (closed || state.value != ShellState.Connecting) return SshNative.close(id)
             val error = SshNative.open(id, share, remote.address, remote.port, remote.user,
                 remote.fingerprint, password, key, size.cols, size.rows,
-                size.cols * size.cellWidth, size.rows * size.cellHeight, if (host.core) resume.ifEmpty { "fresh:${host.focus}" } else null)
+                size.cols * size.cellWidth, size.rows * size.cellHeight, coreFocus)
             if (error != null) {
-                state.value = if (error.startsWith("first ")) ShellState.Trust(error.substringAfter("first "))
-                    else ShellState.Ended(error)
+                state.compareAndSet(ShellState.Connecting, openFailure(error, restoring != null && host.keyId.isEmpty()))
                 return
             }
-            if (closed) return SshNative.close(id)
-            state.value = ShellState.Active
+            // A reattached connection isn't interactive until Herdr confirms the actual pane.
+            if (closed || state.value != ShellState.Connecting) return SshNative.close(id)
+            if (restoring == null) state.compareAndSet(ShellState.Connecting, ShellState.Active)
             // Bound queued packets even if the terminal worker stalls during a write.
             val capacity = Semaphore(8)
             reader = thread(name = "ChouTerm SSH") {
                 try {
-                    while (active) {
+                    while (receiving) {
                         capacity.acquire()
                         val bytes = SshNative.read(id) ?: break
                         if (!worker.post {
-                            if (active) receive(bytes)
+                            if (receiving) receive(bytes)
                             capacity.release()
                         }) break
                     }
@@ -122,11 +167,16 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         }
     }
 
+    private val receiving get() = !closed && (state.value == ShellState.Active || state.value == ShellState.Connecting)
+
     private fun end() {
-        if (!active) return
-        state.value = ShellState.Ended(if (host.core) "Herdr disconnected" else "Shell disconnected", host.core && layout.value?.focus != null)
-        SshNative.close(id)
-        reader?.interrupt()
+        if (!receiving) return
+        state.value = when {
+            !host.core -> ShellState.Ended("Shell disconnected")
+            (layout.value ?: restoring)?.focus != null -> ShellState.Reconnecting
+            else -> ShellState.Ended("Herdr disconnected")
+        }
+        stopTransport()
     }
 
     private fun send(bytes: ByteArray, channel: Long = layout.value?.channel ?: 0L) {
@@ -139,7 +189,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
                 size.cols * size.cellWidth, size.rows * size.cellHeight)) end()
     }
 
-    fun attach(size: Grid, style: Appearance, draw: (TerminalFrame) -> Unit) {
+    fun attach(size: Grid, style: Appearance, draw: ((TerminalFrame) -> Unit)?) {
         worker.post {
             if (closed) return@post
             val first = grid == null
@@ -229,6 +279,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
         if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
         if (bytes[0].toInt() == 2) return TerminalNative.idleOutput(bytes)
         val next = try { CoreLayout.decode(bytes) } catch (_: Exception) { return end() }
+        val reattached = state.value == ShellState.Connecting
         val previous = layout.value?.channel ?: 0L
         val changed = next.channel != previous
         if (next.notice != null || next.focus == null) showKeyboard = false
@@ -246,12 +297,14 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             val restored = cached?.first
             if (restored != null) grid = restored
             else grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
-            // Reconcile any resize in flight during the switch. Core suppresses identical sizes.
-            if (next.channel != 0L) grid?.let(::resizeRemote)
             if (cached?.second != appearance) appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
         }
         layout.value = next
-        if (changed) {
+        if (next.focus != restoring?.focus) restoring = null
+        if (reattached) state.compareAndSet(ShellState.Connecting, ShellState.Active)
+        if (changed || reattached) {
+            // Reconcile any resize in flight during the switch. Core suppresses identical sizes.
+            if (next.channel != 0L) grid?.let(::resizeRemote)
             full = true
             invalidate()
             switching = false
@@ -383,6 +436,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
 
     private fun output(bytes: ByteArray) {
         TerminalNative.write(bytes)
+        restoring = null
         invalidate()
     }
 
@@ -394,7 +448,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     }
 
     private fun scheduleFrame() {
-        if (!dirty || scheduled || screen == null) return
+        if (!dirty || scheduled || screen == null || restoring != null) return
         scheduled = true
         worker.postDelayed({
             val draw = screen
@@ -410,7 +464,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.
             main.post {
-                if (channel == layout.value?.channel) draw(frame)
+                if (!closed && channel == layout.value?.channel) draw(frame)
                 worker.post {
                     scheduled = false
                     scheduleFrame()

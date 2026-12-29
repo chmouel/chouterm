@@ -151,12 +151,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val status = current?.let { key(it.id) { it.state.collectAsState().value } }
     LaunchedEffect(current, status, resumed, library.backgroundMinutes) {
         if (resumed && status == ShellState.Active && library.backgroundMinutes != BackgroundSessions.OFF) requestNotifications()
-        if (resumed && status is ShellState.Ended && status.recover) {
-            kotlinx.coroutines.delay(1500)
-            model.reconnect(current)
-        }
     }
-    val core = current?.let { key(it.id) { it.layout.collectAsState().value } }
+    val live = current?.let { key(it.id) { it.layout.collectAsState().value } }
+    val core = current?.let { live ?: it.restoring }
     val error by model.error.collectAsState()
     val uploadStatus by model.transfers.status.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
@@ -310,7 +307,18 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             }
         } else {
             when (val state = status) {
-                ShellState.Connecting -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                ShellState.Connecting, ShellState.Reconnecting -> {
+                    if (state == ShellState.Reconnecting || current.restoring != null) {
+                        val network by model.network.collectAsState()
+                        Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (network == null) "Waiting for a network…" else "Reconnecting to ${current.host.name}…",
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { model.close(current) }) { Text("Disconnect") }
+                        }
+                    }
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = {
@@ -340,7 +348,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     ) { model.navigate(session, it) }
                 }
                 AndroidView(factory = { view },
-                    update = { it.bind(core?.channel ?: 0L, showing, library.gestures) },
+                    update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
                 if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
                     val target = remember { session.inputTarget() }
@@ -499,7 +507,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }) { settings = false }
     val showPrompts = !hosts && !settings && !keyboardSettings
-    if (current != null && status == ShellState.Locked && showPrompts) {
+    if (current != null && status == ShellState.Locked && showPrompts && resumed) {
         val session = current
         val context = LocalContext.current
         val host = session.host

@@ -55,6 +55,8 @@ ChouTerm opens the Hosts page by default. You can choose one host to connect to 
 
 Sign in with a password or unlock an SSH key with biometrics. Keep several hosts connected and return to the last shell or pane you used on each.
 
+When your phone switches networks, ChouTerm keeps the last screen visible while it reconnects to the same Herdr pane. It never resends keystrokes or uploads after a disconnect.
+
 The background timeout starts at 90 minutes. You can set a different duration, remove the limit or disconnect as soon as you leave the app.
 
 Encrypted backups include your hosts and private keys. Login passwords and key passphrases stay out of the backup.

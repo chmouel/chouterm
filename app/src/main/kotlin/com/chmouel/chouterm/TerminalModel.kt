@@ -1,14 +1,20 @@
 package com.chmouel.chouterm
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -29,14 +35,29 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
     val transfers = Uploads(app, this, viewModelScope)
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    val network = MutableStateFlow(connectivity.activeNetwork)
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = defaultNetwork(network)
+        override fun onLost(network: Network) {
+            if (network == this@TerminalModel.network.value) defaultNetwork(null)
+        }
+    }
 
     init {
+        connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
         viewModelScope.launch {
             val sessions = (app as ChouTermApp).sessions
             tabs.collectLatest { open ->
                 if (open.isEmpty()) sessions.connected(false)
                 else combine(open.map { it.state }) { states ->
-                    states.any { it == ShellState.Active || it == ShellState.Connecting }
+                    states.indices.any { index ->
+                        when (states[index]) {
+                            ShellState.Active, ShellState.Connecting, ShellState.Reconnecting -> true
+                            ShellState.Locked -> open[index].restoring != null
+                            else -> false
+                        }
+                    }
                 }.distinctUntilChanged().collect { sessions.connected(it) }
             }
         }
@@ -223,11 +244,45 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }))
     }
 
+    internal fun defaultNetwork(next: Network?) {
+        val previous = network.value
+        if (previous == next) return
+        network.value = next
+        if (previous != null) tabs.value.forEach { it.networkChanged() }
+    }
+
+    private fun watchConnection(session: TerminalSession) {
+        if (!session.host.core) return
+        val startedOn = network.value
+        viewModelScope.launch {
+            combine(session.state, network, tabs) { state, current, open ->
+                current.takeIf { session in open && state == ShellState.Reconnecting }
+            }.takeWhile { session in tabs.value }.distinctUntilChanged().collectLatest { current ->
+                if (current == null) return@collectLatest
+                // A new route can work immediately, even after a long outage on the previous one.
+                delay(if (current != startedOn) 350L else session.retryDelay)
+                if (network.value == current && session.state.value == ShellState.Reconnecting) reconnect(session)
+            }
+        }
+    }
+
     fun reconnect(session: TerminalSession) {
-        if (selected.value !== session) return
-        val host = library.value.hosts.find { it.id == session.host.id } ?: return
-        close(session)
-        open(host, session.layout.value?.focus?.encode() ?: host.focus)
+        val index = tabs.value.indexOf(session)
+        if (index < 0) return
+        // Automatic recovery must use the original endpoint, credentials and pinned key.
+        val host = if (session.state.value == ShellState.Reconnecting) session.host
+            else library.value.hosts.find { it.id == session.host.id } ?: return
+        if (!host.core) {
+            if (selected.value !== session) return
+            close(session)
+            open(host)
+            return
+        }
+        val next = session.replacement(host)
+        tabs.value = tabs.value.toMutableList().apply { set(index, next) }
+        if (lastSelected[host.id] === session) lastSelected[host.id] = next
+        if (selected.value === session) select(next)
+        watchConnection(next)
     }
 
     fun open(host: Profile, resume: String = "", showKeyboard: Boolean = false) {
@@ -245,6 +300,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val last = open.indexOfLast { it.host.id == host.id }
         tabs.value = if (last < 0) open + session else open.toMutableList().apply { add(last + 1, session) }
         select(session)
+        watchConnection(session)
     }
 
     fun navigate(session: TerminalSession, action: String) {
@@ -359,5 +415,8 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         open.forEach { it.close() }
     }
 
-    override fun onCleared() = tabs.value.forEach { it.close() }
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(callback)
+        disconnectAll()
+    }
 }

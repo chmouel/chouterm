@@ -186,8 +186,8 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
         Err(Failure::InvalidKey) => "Invalid key or passphrase".into(),
         Err(Failure::Core) => "Cannot open Herdr Core. Check hc on this host.".into(),
         Err(Failure::Shell) => "Server refused the terminal".into(),
-        Err(Failure::Timeout) => "Connection timed out".into(),
-        Err(Failure::Transport) => "Could not connect".into(),
+        Err(Failure::Timeout) => "retry Connection timed out".into(),
+        Err(Failure::Transport) => "retry Could not connect".into(),
     };
     env.new_string(message).map_or(null_mut(), |s| s.into_raw())
 }
