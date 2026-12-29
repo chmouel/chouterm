@@ -46,9 +46,14 @@ internal data class Appearance(
     val keyboardResize: KeyboardResize = KeyboardResize.Auto,
 )
 
+internal enum class KeyProtection(val label: String) {
+    Biometric("Biometrics"), Device("Device lock"), Pin("ChouTerm PIN")
+}
+
 internal data class VaultKey(
     val id: String, val name: String, val encrypted: String,
     val source: String = id, val askPassphrase: Boolean = false,
+    val protection: KeyProtection = KeyProtection.Biometric,
 )
 
 internal enum class KeyboardBar {
@@ -69,6 +74,7 @@ internal data class Library(
     val backgroundMinutes: Int = BackgroundSessions.DEFAULT_MINUTES,
     val gestures: Map<TerminalGesture, GestureAction> = defaultGestures,
 ) {
+    val usesPin get() = keys.any { it.protection == KeyProtection.Pin }
     val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
 
     fun withoutKey(key: VaultKey): Library {
@@ -83,7 +89,7 @@ internal data class Library(
     })
 }
 
-private val Context.settings by preferencesDataStore("terminal")
+internal val Context.settings by preferencesDataStore("terminal")
 private val libraryKey = stringPreferencesKey("library")
 
 internal class Hosts(private val context: Context) {
@@ -113,7 +119,8 @@ internal class Hosts(private val context: Context) {
             val row = keys.getJSONObject(it)
             val id = row.getString("id")
             VaultKey(id, row.getString("name"), row.getString("encrypted"),
-                row.optString("source", id), row.optBoolean("askPassphrase"))
+                row.optString("source", id), row.optBoolean("askPassphrase"),
+                KeyProtection.valueOf(row.optString("protection", KeyProtection.Biometric.name)))
         }, keyboard, List(snippets.length()) {
             val row = snippets.getJSONObject(it)
             Snippet(row.getString("id"), row.getString("title"), row.getString("command"), row.getBoolean("sendEnter"))
@@ -139,7 +146,7 @@ internal class Hosts(private val context: Context) {
         val keys = JSONArray()
         for (key in library.keys) {
             keys.put(JSONObject().put("id", key.id).put("name", key.name).put("encrypted", key.encrypted)
-                .put("source", key.source).put("askPassphrase", key.askPassphrase))
+                .put("source", key.source).put("askPassphrase", key.askPassphrase).put("protection", key.protection.name))
         }
         val snippets = JSONArray(library.snippets.map {
             JSONObject().put("id", it.id).put("title", it.title).put("command", it.command).put("sendEnter", it.sendEnter)
@@ -154,7 +161,10 @@ internal class Hosts(private val context: Context) {
                 .put("systemFont", systemFont).put("size", size).put("light", light)
                 .put("cursor", cursor).put("history", history).put("keyboardResize", keyboardResize.name).toString()
         }
-        context.settings.edit { it[libraryKey] = value }
+        context.settings.edit {
+            it[libraryKey] = value
+            it.updatePinUsage(library.usesPin)
+        }
     }
 }
 

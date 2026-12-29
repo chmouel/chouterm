@@ -92,6 +92,7 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
     }
     val uri = source
     val pending = preview
+    val requestPin = rememberPinRequest(library, if (creating) "Back up SSH keys" else "Restore SSH keys")
     FullScreen(::back, secure = true) {
         val hint = backupPasswordHint(password, confirm)
         val title = when {
@@ -114,7 +115,7 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                             attempted = true
                             if (password.length in Backup.passwordLength) second.requestFocus() else first.requestFocus()
                         } else runTask("Could not prepare the backup. Check your SSH keys and try again.") {
-                            val archive = exportBackup(context, library)
+                            val archive = exportBackup(context, library, requestPin)
                             val bytes = withContext(Dispatchers.IO) { archive.encrypt(password) }
                             clear()
                             saveFile(bytes)
@@ -133,7 +134,7 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                     pending.keys.forEach { Text("SSH key · ${it.name}") }
                     Button(onClick = {
                         runTask("Restore failed. Check the file and try again.") {
-                            model.restore(context, pending)
+                            model.restore(context, pending, requestPin)
                             clear()
                             message = "Restore complete. Open a host to connect."
                         }
@@ -174,7 +175,7 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                     }
                 } else {
                     Text("Hosts · ${library.hosts.size}     SSH keys · ${library.keys.size}", style = MaterialTheme.typography.titleLarge)
-                    Text("Save an encrypted file with your connections and private keys. Approve each key with biometrics.")
+                    Text("Save an encrypted file with your connections and private keys. Unlock your keys to include them.")
                     Text("Login passwords and key passphrases stay out of the backup.")
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {

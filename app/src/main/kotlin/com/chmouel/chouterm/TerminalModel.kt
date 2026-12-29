@@ -20,6 +20,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import javax.crypto.SecretKey
 
 internal fun List<TerminalSession>.onHost(id: String) = filter { it.host.id == id }
 
@@ -140,11 +141,14 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun restore(context: android.content.Context, backup: Backup) {
+    suspend fun restore(context: android.content.Context, backup: Backup, requestPin: suspend () -> SecretKey) {
+        var pinKey: SecretKey? = null
         val added = mutableListOf<VaultKey>()
         try {
             for (key in backup.keys) {
-                val local = KeyVault.importKey(context, key.name, "", key.pem)
+                val local = KeyVault.importKey(context, key.name, "", key.pem) {
+                    pinKey ?: requestPin().also { pinKey = it }
+                }
                 added += local.copy(source = key.id, askPassphrase = key.needsPassphrase)
             }
             val sources = (library.value.keys + added).associateBy { it.source }

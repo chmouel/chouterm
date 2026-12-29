@@ -4,6 +4,7 @@ import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
 import javax.crypto.Cipher
+import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -123,8 +124,10 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
     }
 }
 
-internal suspend fun exportBackup(context: android.content.Context, library: Library): Backup {
-    val keys = library.keys.associate { it.id to KeyVault.export(context, it) }
+internal suspend fun exportBackup(context: android.content.Context, library: Library,
+    requestPin: suspend () -> SecretKey): Backup {
+    val pinKey = if (library.usesPin) requestPin() else null
+    val keys = library.keys.associate { it.id to KeyVault.export(context, it, pinKey) }
     return Backup(library.hosts.map { host ->
         val source = if (host.keyId.isEmpty()) "" else keys.getValue(host.keyId).id
         host.copy(keyId = source, encrypted = "", fingerprint = "", focus = "")

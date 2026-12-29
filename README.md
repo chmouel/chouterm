@@ -53,7 +53,9 @@ The jump key finds shells, Herdr workspaces and running agents on the current ho
 
 ChouTerm opens the Hosts page by default. You can choose one host to connect to automatically on startup.
 
-Sign in with a password or unlock an SSH key with biometrics. Keep several hosts connected and return to the last shell or pane you used on each.
+Sign in with a password or an SSH key. ChouTerm protects your keys with biometrics or your device lock. If neither is available, you can set a ChouTerm PIN.
+
+Keep several hosts connected and return to the last shell or pane you used on each.
 
 When your phone switches networks, ChouTerm keeps the last screen visible while it reconnects to the same Herdr pane. It never resends keystrokes or uploads after a disconnect.
 

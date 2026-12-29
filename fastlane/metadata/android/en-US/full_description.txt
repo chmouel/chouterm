@@ -1,4 +1,4 @@
-ChouTerm is an SSH terminal for Android. Connect to your server with a password or unlock an SSH key with biometrics.
+ChouTerm is an SSH terminal for Android. Connect with a password or an SSH key. You can unlock your keys with biometrics, your device lock or a ChouTerm PIN.
 
 If you use Herdr on your computer, open the same tabs on your phone. Find a running agent by name and jump to its terminal without changing the tab on your desktop.
 

@@ -530,17 +530,22 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }) { settings = false }
     val showPrompts = !hosts && !settings && !keyboardSettings
-    if (current != null && status == ShellState.Locked && showPrompts && resumed) {
+    if (current != null && status == ShellState.Locked && showPrompts) key(current) {
         val session = current
         val context = LocalContext.current
         val host = session.host
         val key = library.keys.singleOrNull { it.id == host.keyId }
+        // Android can pause the activity while confirming the device credential.
+        var started by remember { mutableStateOf(resumed) }
+        LaunchedEffect(resumed) { if (resumed) started = true }
+        val requestPin = rememberPinRequest(library, "Unlock ${key?.name} · ${host.user}@${host.endpoint}")
         var phrase by remember(session) { mutableStateOf<String?>(null) }
-        if (key?.askPassphrase == true && phrase == null) {
+        if (started && key?.askPassphrase == true && phrase == null) {
             KeyPassphrase(key.name, { model.close(session) }) { phrase = it }
-        } else LaunchedEffect(session) {
+        } else if (started) LaunchedEffect(session) {
             try {
-                val credentials = KeyVault.unlock(context, requireNotNull(key), host)
+                val pinKey = if (key?.protection == KeyProtection.Pin) requestPin() else null
+                val credentials = KeyVault.unlock(context, requireNotNull(key), host, pinKey)
                 session.unlock((phrase ?: credentials.first) to credentials.second)
             } catch (e: CancellationException) {
                 throw e

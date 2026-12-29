@@ -369,18 +369,27 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
 internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<VaultKey?>(null) }
+    var changingPin by remember { mutableStateOf(false) }
     FullScreen(dismiss) {
         Page("SSH keys", dismiss, fab = {
             ExtendedFloatingActionButton(onClick = { importing = true },
                 icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Import key") })
         }) {
-            Text("Share one key across hosts. New connections ask for biometrics.",
+            Text("Share one key across hosts. Unlock it when you connect.",
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (library.usesPin) {
+                TextButton(onClick = { changingPin = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Change ChouTerm PIN")
+                }
+            }
             if (library.keys.isEmpty()) Text("No keys yet.", Modifier.padding(16.dp))
             library.keys.forEach { key ->
                 val count = library.hosts.count { it.keyId == key.id }
                 ListItem(headlineContent = { Text(key.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(when (count) { 0 -> "Not used"; 1 -> "Used by 1 host"; else -> "Used by $count hosts" }) },
+                    supportingContent = {
+                        val usage = when (count) { 0 -> "Not used"; 1 -> "Used by 1 host"; else -> "Used by $count hosts" }
+                        Text("${key.protection.label} · $usage")
+                    },
                     leadingContent = { Glyph(R.drawable.ic_key, null) },
                     trailingContent = {
                         if (count == 0) IconButton(onClick = { removing = key }) { Glyph(R.drawable.ic_delete, "Remove ${key.name}") }
@@ -389,6 +398,8 @@ internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit
             Spacer(Modifier.height(88.dp))
         }
     }
+    if (changingPin) PinPrompt("Enter your current PIN to choose a new one.", change = true,
+        cancel = { changingPin = false }, done = { changingPin = false })
     if (importing) ImportKey(library, { importing = false }) {
         model.addKey(it)
         importing = false
@@ -442,6 +453,7 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
     }
     val duplicate = library.keys.any { it.name.equals(name.trim(), ignoreCase = true) }
     val normalized = remember(key) { normalizePrivateKey(key) }
+    val requestPin = rememberPinRequest(library, "Save SSH key · ${name.trim()}")
     var visible by remember { mutableStateOf(false) }
     FullScreen(dismiss, secure = true) {
         Page("Import SSH key", dismiss, R.drawable.ic_close, large = false, bottomBar = {
@@ -451,7 +463,7 @@ private fun ImportKey(library: Library, dismiss: () -> Unit, save: (VaultKey) ->
                 saving = true
                 scope.launch {
                     try {
-                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized)))
+                        save(KeyVault.importKey(context, name.trim(), passphrase, requireNotNull(normalized), requestPin))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -514,7 +526,8 @@ internal fun Field(label: String, value: String, modifier: Modifier = Modifier,
                 }
             }
         } else null,
-        visualTransformation = if (type == KeyboardType.Password && !visible) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if ((type == KeyboardType.Password || type == KeyboardType.NumberPassword) && !visible)
+            PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = keyboardActions,
         keyboardOptions = KeyboardOptions(keyboardType = type, autoCorrectEnabled = false, imeAction = imeAction))
 }
