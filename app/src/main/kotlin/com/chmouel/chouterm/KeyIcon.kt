@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private const val lockBody = "M5 10H19V21H5Z M12 14V17 "
+internal const val keyboardIcon = "M2 5H22V19H2Z M6 9H6.1 M10 9H10.1 M14 9H14.1 M18 9H18.1 M6 12H6.1 M10 12H10.1 M14 12H14.1 M18 12H18.1 M8 15.5H16"
 
 internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "home" -> "M3 5V19 M21 12H7 M13 6L7 12L13 18"
@@ -33,7 +34,7 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "shift" -> "M3 12L12 3L21 12H16V20H8V12Z"
     "backspace" -> "M2 12L8 5H22V19H8Z M12 9L18 15 M12 15L18 9"
     "delete" -> "M22 12L16 5H2V19H16Z M6 9L12 15 M6 15L12 9"
-    "keyboard" -> "M2 5H22V19H2Z M6 9H6.1 M10 9H10.1 M14 9H14.1 M18 9H18.1 M6 12H6.1 M10 12H10.1 M14 12H14.1 M18 12H18.1 M8 15.5H16"
+    "keyboard" -> keyboardIcon
     "autocomplete" -> lockBody + if (active) "M8 10V7A4 4 0 0 1 16 7V10" else "M8 10V7A4 4 0 0 1 16 7"
     "paste" -> "M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13"
     "copy_output" -> "M8 8H21V21H8Z M4 16H3V3H16V4"

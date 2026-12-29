@@ -129,6 +129,8 @@ class MainActivity : ComponentActivity() {
 }
 
 private val tabHeight = 40.dp
+private const val uploadIcon = "M12 16V3 M6 9L12 3L18 9 M3 15V21H21V15"
+private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
 
 @Composable
 private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotifications: () -> Unit) {
@@ -148,6 +150,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val error by model.error.collectAsState()
     val uploadStatus by model.transfers.status.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
+    var jump by remember(current, core?.channel, status) { mutableStateOf(false) }
+    if (jump && current != null) key(current, core?.channel) {
+        TabJump(model, tabs, current) { jump = false }
+    }
     var searching by remember(current, core?.channel, status) { mutableStateOf(false) }
     if (searching && current != null) key(current, core?.channel) {
         HistorySearch(current) { searching = false }
@@ -167,6 +173,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var keyboardSettings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -244,31 +251,28 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         modifier = Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    if (current != null && status == ShellState.Active && (!current.host.core || focused != null)) {
-                        DropdownMenuItem(text = { Text("Search history") }, onClick = {
-                            expanded = false
-                            searching = true
-                        })
-                        DropdownMenuItem(text = { Text("Upload files…") }, enabled = uploadStatus == null, onClick = {
-                            expanded = false
-                            pickFile()
-                        })
+                    if (current != null && status == ShellState.Active) {
+                        DropdownMenuItem(text = { Text("Go to…") }, leadingIcon = { KeyIcon(stack, null, 24.dp) },
+                            onClick = { expanded = false; jump = true })
+                        if (!current.host.core || focused != null) {
+                            DropdownMenuItem(text = { Text("Search history") }, leadingIcon = { KeyIcon(search, null, 24.dp) },
+                                onClick = { expanded = false; searching = true })
+                            DropdownMenuItem(text = { Text("Upload files…") }, leadingIcon = { KeyIcon(uploadIcon, null, 24.dp) },
+                                enabled = uploadStatus == null, onClick = { expanded = false; pickFile() })
+                        }
                     }
                     if (current != null && core != null) {
-                        DropdownMenuItem(text = { Text("Disconnect from host") }, onClick = {
-                            expanded = false
-                            model.close(current)
-                        })
+                        DropdownMenuItem(text = { Text("Disconnect from host") },
+                            leadingIcon = { KeyIcon(disconnectIcon, null, 24.dp) },
+                            onClick = { expanded = false; model.close(current) })
                         HorizontalDivider()
                     }
-                    DropdownMenuItem(text = { Text("Hosts") }, onClick = {
-                        expanded = false
-                        hosts = true
-                    })
-                    DropdownMenuItem(text = { Text("Settings") }, onClick = {
-                        expanded = false
-                        settings = true
-                    })
+                    DropdownMenuItem(text = { Text("Hosts") }, leadingIcon = { Glyph(R.drawable.ic_terminal, null) },
+                        onClick = { expanded = false; hosts = true })
+                    DropdownMenuItem(text = { Text("Keyboard settings") }, leadingIcon = { KeyIcon(keyboardIcon, null, 24.dp) },
+                        onClick = { expanded = false; keyboardSettings = true })
+                    DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Glyph(R.drawable.ic_settings, null) },
+                        onClick = { expanded = false; settings = true })
                 }
             }
         }
@@ -318,7 +322,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                     }
                     var snippets by remember { mutableStateOf(false) }
-                    var jump by remember { mutableStateOf(false) }
                     var palette by remember { mutableStateOf(false) }
                     var naming by remember { mutableStateOf(false) }
                     val accent = hostColors[session.host.color]
@@ -351,7 +354,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (session === model.selected.value) session.coreAction("new_workspace", core, name)
                     }
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(it.payload()) }) { snippets = false }
-                    if (jump) TabJump(model, tabs, session) { jump = false }
                 }
             }
         }
@@ -403,6 +405,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
+    if (keyboardSettings && loaded) KeyboardEditor(library.keyboard, model::keyboard) { keyboardSettings = false }
     // Keep the result registered even if rotation closes the settings dialog.
     val backupFile = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"), model::writeBackup)
@@ -415,7 +418,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             throw e
         }
     }) { settings = false }
-    if (current != null && status == ShellState.Locked && !hosts && !settings) {
+    val showPrompts = !hosts && !settings && !keyboardSettings
+    if (current != null && status == ShellState.Locked && showPrompts) {
         val session = current
         val context = LocalContext.current
         val host = session.host
@@ -440,7 +444,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     val trust = status as? ShellState.Trust
-    if (trust != null && !hosts && !settings) {
+    if (trust != null && showPrompts) {
         val session = current
         Confirm("Trust this SSH host?", "${session.host.endpoint}\n\n${trust.fingerprint}\n\nVerify this fingerprint with the server owner before connecting.",
             "Trust and connect", { model.close(session) }) { model.trust(session, trust.fingerprint) }
