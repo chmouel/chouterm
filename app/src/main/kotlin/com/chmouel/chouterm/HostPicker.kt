@@ -107,6 +107,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
     }) {
         if (library.hosts.isEmpty()) EmptyHosts(add)
         val connected = sessions.connectedHostIds()
+        val initials = remember(library.hosts) { hostInitials(library.hosts) }
         library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
             val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }
@@ -130,7 +131,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     if (autoConnect) Text("Auto-connect on startup", color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelSmall)
                 }
-            }, leadingContent = { HostAvatar(host) }, trailingContent = {
+            }, leadingContent = { HostAvatar(host, initials[host.id]) }, trailingContent = {
                 Box {
                     IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options for ${host.name}") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -303,7 +304,10 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 }
             }
             Section("Options")
-            ListItem(headlineContent = { Text("Host picture") }, leadingContent = { HostAvatar(draft) },
+            val initials = remember(library.hosts, draft.name, draft.avatar) {
+                hostInitials(library.hosts.filterNot { it.id == draft.id } + draft)
+            }
+            ListItem(headlineContent = { Text("Host picture") }, leadingContent = { HostAvatar(draft, initials[draft.id]) },
                 supportingContent = { Column {
                     if (failed) Text("Could not process this picture.", color = MaterialTheme.colorScheme.error)
                     FlowRow {

@@ -147,8 +147,37 @@ internal fun avatarBitmap(value: String): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
 }
 
+private fun String.initial() = substring(0, offsetByCodePoints(0, 1))
+
+internal fun hostInitials(hosts: List<Profile>): Map<String, String> {
+    val names = hosts.filter { it.avatar.isEmpty() }.map {
+        it.id to it.name.trim().ifEmpty { it.address.trim() }.ifEmpty { "?" }.uppercase()
+    }.sortedWith(compareBy({ it.second }, { it.first }))
+    val labels = mutableMapOf<String, String>()
+    val used = mutableSetOf<String>()
+    for ((index, entry) in names.withIndex()) {
+        val (id, name) = entry
+        val first = name.initial()
+        // The longest shared prefix is always with a neighbour in sorted order.
+        fun shared(other: Int) = name.commonPrefixWith(names.getOrNull(other)?.second.orEmpty()).length
+        val prefix = maxOf(shared(index - 1), shared(index + 1))
+        val label = if (prefix == 0) first else name.drop(prefix).firstOrNull { it.isLetterOrDigit() }?.let { first + it }
+        if (label != null && used.add(label)) labels[id] = label
+    }
+    // Reserve meaningful initials first, then distinguish identical names and any remaining collisions.
+    val letters = ('A'..'Z').asSequence()
+    for ((id, name) in names) {
+        if (id in labels) continue
+        val first = name.initial()
+        labels[id] = letters.map { first + it }.firstOrNull { used.add(it) }
+            ?: letters.flatMap { a -> letters.map { b -> "$a$b" } }.firstOrNull { used.add(it) }
+            ?: first
+    }
+    return labels
+}
+
 @Composable
-internal fun HostAvatar(host: Profile, size: Dp = 40.dp) {
+internal fun HostAvatar(host: Profile, initials: String?, size: Dp = 40.dp) {
     val accent = hostColors[host.color]
     val image = remember(host.avatar) { avatarBitmap(host.avatar)?.asImageBitmap() }
     Box(Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = .16f))
@@ -156,8 +185,8 @@ internal fun HostAvatar(host: Profile, size: Dp = 40.dp) {
         if (image != null) Image(image, null, Modifier.fillMaxSize())
         else {
             val ink = if (MaterialTheme.colorScheme.surface.luminance() > .5f) MaterialTheme.colorScheme.onSurface else accent
-            val initial = host.name.takeIf { it.isNotBlank() }?.let { it.substring(0, it.offsetByCodePoints(0, 1)).uppercase() } ?: "?"
-            Text(initial, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            val label = initials ?: host.name.trim().ifEmpty { "?" }.uppercase().initial()
+            Text(label, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

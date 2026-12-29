@@ -200,9 +200,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
             if (current != null && sessions.connectedHostIds().size > 1) {
                 val host = library.hosts.find { it.id == current.host.id } ?: current.host
+                val initials = remember(library.hosts) { hostInitials(library.hosts) }
                 IconButton(onClick = { hosts = true }, modifier = Modifier.size(tabHeight)) {
                     Box(Modifier.clearAndSetSemantics { contentDescription = "Switch host, currently ${host.name}" }) {
-                        HostAvatar(host, tabHeight - 8.dp)
+                        HostAvatar(host, initials[host.id], tabHeight - 8.dp)
                     }
                 }
             }

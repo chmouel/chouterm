@@ -20,6 +20,30 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [26, 34])
 class HostAvatarTest {
+    @Test fun initialsSkipSharedPrefixesAndIgnoreHostsWithPictures() {
+        val prod = Profile("prod", "prod.local", 22, "tester", 0)
+        val proxy = prod.copy(id = "proxy", name = "Proxy")
+        val home = prod.copy(id = "home", name = "Home")
+        val picture = prod.copy(id = "hub", name = "Hub", avatar = "picture")
+        val hosts = listOf(prod, proxy, home, picture)
+        val labels = hostInitials(hosts)
+        assertEquals(mapOf(prod.id to "PD", proxy.id to "PX", home.id to "H"), labels)
+        assertEquals(labels, hostInitials(hosts.reversed()))
+        assertEquals("P", hostInitials(hosts - proxy)[prod.id])
+    }
+
+    @Test fun duplicateNamesAndNumberedHostsHaveDistinctShortLabels() {
+        val hosts = listOf("Node", "node", "node-1", "Node-2", "N", "North").mapIndexed { index, name ->
+            Profile(name, "host-$index", 22, "tester", 0)
+        }
+        val labels = hostInitials(hosts)
+        assertEquals(hosts.size, labels.values.toSet().size)
+        assertTrue(labels.values.all { it.length == 2 && it.startsWith("N") })
+        assertEquals("N1", labels[hosts[2].id])
+        assertEquals("N2", labels[hosts[3].id])
+        assertEquals(labels, hostInitials(hosts.reversed()))
+    }
+
     @Test fun pictureIsCroppedToTheCentreAndSurvivesReloadAndBackup() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val dir = File(app.cacheDir, "camera").apply { mkdirs() }
