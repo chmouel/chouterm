@@ -8,7 +8,7 @@ internal enum class KeyboardResize {
 }
 
 // The grid can extend below the keyboard. Drawing and hit testing share this translation.
-internal class KeyboardViewport {
+internal class KeyboardViewport(private val lastTextRow: () -> Int = { -1 }) {
     private var visible = 0
     private var cellHeight = 0
     private var overflow = 0
@@ -33,14 +33,11 @@ internal class KeyboardViewport {
     fun follow(cursor: Int, resume: Boolean = false) {
         if (resume) manual = false
         if (manual || overflow == 0 || cursor < 0) return
-        val bottom = (cursor + 1) * cellHeight
-        // Preserve the status lines below a prompt near the bottom of the grid.
-        val trailing = visible + overflow - bottom
-        topInset = if (trailing in 0..2 * cellHeight && trailing + cellHeight <= visible) {
-            -overflow
-        } else {
-            (visible - bottom).coerceIn(-overflow, 0)
-        }
+        val lastRow = (visible + overflow) / cellHeight - 1
+        // Keep the bottom steady near the prompt, including longer footers when they fit.
+        val end = if (lastRow - cursor in 0..2) lastRow else lastTextRow()
+        val anchor = if (end >= cursor && end - cursor < visible / cellHeight) end else cursor
+        topInset = (visible - (anchor + 1) * cellHeight).coerceIn(-overflow, 0)
     }
 
     // Consume only the covered part of the grid before scrolling history or sending wheel input.

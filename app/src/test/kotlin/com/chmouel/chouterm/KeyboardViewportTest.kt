@@ -39,6 +39,38 @@ class KeyboardViewportTest {
         assertEquals(3, view.topInset)
     }
 
+    @Test fun keyboardKeepsTextBelowTheCursorVisibleWithoutScrollingThroughBlankRows() {
+        var lastText = 29
+        val view = KeyboardViewport { lastText }
+        for (height in listOf(600, 546, 415, 311)) {
+            view.layout(height, 30, 20, cursor = 25)
+            assertEquals(height, view.topInset + 30 * 20)
+        }
+        lastText = 28
+        view.follow(25)
+        assertEquals(311, view.topInset + 29 * 20)
+        lastText = 24
+        view.follow(25)
+        assertEquals(311, view.topInset + 26 * 20)
+        lastText = 29
+        view.follow(25)
+        assertEquals(311, view.topInset + 30 * 20)
+        view.pan(-40)
+        view.follow(25)
+        assertEquals(-249, view.topInset)
+        view.follow(25, resume = true)
+        assertEquals(-289, view.topInset)
+    }
+
+    @Test fun cursorTakesPriorityWhenTheLastLineIsTooFarBelowIt() {
+        val view = KeyboardViewport { 29 }
+        view.layout(99, 30, 20, cursor = 25)
+        assertEquals(99, view.topInset + 26 * 20)
+        view.layout(100, 30, 20, cursor = 25)
+        assertEquals(0, view.topInset + 25 * 20)
+        assertEquals(100, view.topInset + 30 * 20)
+    }
+
     @Test fun swipesRevealCoveredRowsBeforeSendingWheelEventsAndTypingResumesTracking() {
         val view = KeyboardViewport()
         view.layout(315, 30, 20, 29)

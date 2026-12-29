@@ -87,7 +87,9 @@ internal class TerminalView(
     private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
     private var cellHeight = minCellHeight
     private var baseline = 0f
-    private val viewport = KeyboardViewport()
+    private val viewport = KeyboardViewport {
+        rows.indexOfLast { row -> row?.any { it.flags and 32 == 0 && it.text.isNotBlank() } == true }
+    }
     internal val topInset get() = viewport.topInset
     private val inset = (4 * density).roundToInt()
     private var grid: Grid? = null
@@ -197,7 +199,6 @@ internal class TerminalView(
         cursorY = frame[4]
         cursorStyle = frame[5]
         cursorColor = frame[6]
-        if (!frozen) viewport.follow(cursorY)
         var offset = 8
         val limit = if (frozen) frame.lastIndex else frame.size
         while (offset < limit) {
@@ -214,6 +215,7 @@ internal class TerminalView(
                 Cell(fg, background, flags, text)
             }
         }
+        if (!frozen) viewport.follow(cursorY)
         postInvalidateOnAnimation()
     }
 
