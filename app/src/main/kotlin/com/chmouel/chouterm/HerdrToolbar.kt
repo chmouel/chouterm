@@ -116,11 +116,13 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggle
     val pill = Modifier.height(48.dp).clip(CircleShape).background(surface).border(1.dp, divider, CircleShape)
     val visible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showEnter = !visible && !composing
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val buttonWidth = 38.dp
+    Row(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(pill.weight(1f)) {
             // Reserve the same keys per page when Enter moves to the soft keyboard or composer.
-            val count = ((maxWidth.value + if (showEnter) 46 else 0) / 43).toInt().coerceIn(3, 7)
+            val pageWidth = if (showEnter) maxWidth + buttonWidth + 1.dp else maxWidth
+            val count = (pageWidth / 42.dp).toInt().coerceIn(3, 7)
             val pages = remember(count) { barKeys.chunked(count) }
             val pager = rememberPagerState { pages.size }
             HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
@@ -152,7 +154,7 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggle
             }
         }
         Row(pill, verticalAlignment = Alignment.CenterVertically) {
-            val button = Modifier.width(45.dp).fillMaxHeight()
+            val button = Modifier.width(buttonWidth).fillMaxHeight()
             if (showEnter) {
                 Box(button.clickable { action(KeyAction.Control("enter")) }, contentAlignment = Alignment.Center) {
                     KeyIcon(enter, "Enter", 22.dp, if (dark) Color(0xff80aaff) else Color(0xff316bee), filled = true)
@@ -168,6 +170,10 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggle
             Spacer(Modifier.size(1.dp, 24.dp).background(divider))
             Box(button.clickable(onClick = toggleCompose), contentAlignment = Alignment.Center) {
                 KeyIcon(pencil, if (composing) "Close composer" else "Compose", 20.dp, ink, filled = true)
+            }
+            Spacer(Modifier.size(1.dp, 24.dp).background(divider))
+            Box(button.clickable { action(KeyAction.Control("dictate")) }, contentAlignment = Alignment.Center) {
+                KeyIcon(mic, "Dictate message", 20.dp, ink, filled = true)
             }
         }
     }
@@ -224,7 +230,8 @@ private fun DirectionKeys(dark: Boolean, ink: Color, action: (KeyAction) -> Unit
 }
 
 @Composable
-internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dictateOnOpen: Boolean,
+internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dictate: Boolean,
+    onDictationChange: (Boolean) -> Unit, showMic: Boolean,
     attach: ((UploadSource) -> Unit)?, submit: () -> Unit) {
     val context = LocalContext.current
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
@@ -252,7 +259,6 @@ internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dicta
     }
     val window = LocalActivity.current?.window
     val keyboard = LocalSoftwareKeyboardController.current
-    var dictate by remember { mutableStateOf(dictateOnOpen) }
     var sentAt by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(dictate) {
         if (!dictate) return@LaunchedEffect
@@ -269,7 +275,7 @@ internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dicta
                 window.injectInputEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
             }
         } else recognizeSpeech()
-        dictate = false
+        onDictationChange(false)
     }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         shape = RoundedCornerShape(24.dp), color = if (dark) Color(0xff1e1f23) else Color.White) {
@@ -314,9 +320,8 @@ internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dicta
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(modifier = Modifier.size(40.dp), onClick = {
-                    dictate = true
-                }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (dark) Color(0xff2a2b30) else Color(0xffeeeeef))) {
+                if (showMic) IconButton(modifier = Modifier.size(40.dp), onClick = { onDictationChange(true) },
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = if (dark) Color(0xff2a2b30) else Color(0xffeeeeef))) {
                     KeyIcon(mic, "Dictate message", 19.dp, ink, filled = true)
                 }
                 IconButton(modifier = Modifier.size(40.dp), onClick = {

@@ -362,9 +362,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                     }
                     var composing by remember(herdrBar) { mutableStateOf(false) }
+                    var dictate by remember(herdrBar) { mutableStateOf(false) }
                     val focus = remember { FocusRequester() }
                     val keyboard = LocalSoftwareKeyboardController.current
                     fun toggleComposer() {
+                        dictate = false
                         composing = !composing
                         if (!composing) view.requestFocus()
                     }
@@ -373,7 +375,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
                                 "snippets", "prefix" -> execute(action.id)
-                                "dictate" -> toggleComposer()
+                                "dictate" -> if (!herdrBar && composing) toggleComposer() else {
+                                    composing = true
+                                    dictate = true
+                                }
                                 "keyboard" -> if (!composing) view.press(target, action.id, library.keyboard.prefix)
                                     else if (view.keyboardVisible) keyboard?.hide() else {
                                         focus.requestFocus()
@@ -392,7 +397,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     val draft = remember { TextFieldState() }
                     if (composing) {
-                        MessageComposer(draft, focus, dictateOnOpen = !herdrBar,
+                        MessageComposer(draft, focus, dictate, { dictate = it }, showMic = !herdrBar,
                             attach = if (uploadStatus == null) ({ pickFile(it, target) }) else null) {
                             if (target.current(model) && view.submit(target, draft.text.toString())) draft.clearText()
                         }

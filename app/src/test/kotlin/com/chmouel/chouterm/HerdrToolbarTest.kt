@@ -32,6 +32,7 @@ class HerdrToolbarTest {
     @Test fun verticalSwipesToggleEitherRowWithoutPressingKeysOrInterceptingPaging() {
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         val alternate = mutableStateOf(false)
+        val composing = mutableStateOf(false)
         val actions = mutableListOf<KeyAction>()
         val layout = KeyboardLayout.default
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
@@ -39,7 +40,7 @@ class HerdrToolbarTest {
             activity.setContent {
                 val swipe = Modifier.padding(top = 220.dp).toolbarSwipe(alternate.value) { alternate.value = !alternate.value }
                 if (alternate.value) {
-                    HerdrKeyBar(0, 0, false, { fail("Unexpected composer") }, { fail("Unexpected keyboard") },
+                    HerdrKeyBar(0, 0, composing.value, { fail("Unexpected composer") }, { fail("Unexpected keyboard") },
                         { actions.add(it) }, swipe)
                 } else Column(swipe) {
                     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
@@ -107,11 +108,16 @@ class HerdrToolbarTest {
             nextPage()
             assertEquals(listOf(KeyAction.Literal("/"), KeyAction.Literal("-"), KeyAction.Control("home"),
                 KeyAction.Control("end"), KeyAction.Control("pgup"), KeyAction.Control("pgdn")), actions.drop(15))
+            gesture(363, 24)
+            composing.value = true
+            main.idleFor(Duration.ofMillis(100))
+            gesture(363, 24)
+            assertEquals(List(2) { KeyAction.Control("dictate") }, actions.drop(21))
             gesture(355, 24, dy = 58)
             assertFalse(alternate.value)
             gesture(22, 16, dy = 50)
             assertTrue(alternate.value)
-            assertEquals(21, actions.size)
+            assertEquals(23, actions.size)
         }
     }
 }
