@@ -368,6 +368,15 @@ internal class TerminalView(
         session.raw(target, text)
     }
 
+    fun submit(target: InputTarget, text: String): Boolean {
+        if (!target.current() || !acceptsInput()) return false
+        beginInput()
+        restartEditor()
+        clearModifiers()
+        session.submit(target, text)
+        return true
+    }
+
     fun shortcut(target: InputTarget, action: KeyAction.Shortcut) {
         if (!target.current() || !acceptsInput()) return
         beginInput()

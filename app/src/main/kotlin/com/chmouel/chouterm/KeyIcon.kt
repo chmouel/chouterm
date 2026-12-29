@@ -8,8 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
@@ -88,11 +90,14 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
 }
 
 @Composable
-internal fun KeyIcon(data: String, description: String?, side: Dp = 18.dp, color: Color = LocalContentColor.current) {
-    val path = remember(data) { PathParser().parsePathString(data).toPath() }
+internal fun KeyIcon(data: String, description: String?, side: Dp = 18.dp, color: Color = LocalContentColor.current,
+    filled: Boolean = false) {
+    val path = remember(data, filled) {
+        PathParser().parsePathString(data).toPath().apply { if (filled) fillType = PathFillType.EvenOdd }
+    }
     Canvas(Modifier.size(side).semantics { if (description != null) contentDescription = description }) {
         scale(size.minDimension / 24f, pivot = Offset.Zero) {
-            drawPath(path, color, style = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(path, color, style = if (filled) Fill else Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

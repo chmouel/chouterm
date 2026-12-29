@@ -21,6 +21,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 | Swipe left or right | Switch tabs |
 | Swipe left or right with two fingers | Switch Herdr workspaces |
 | Double-tap the terminal | Show or hide the keyboard |
+| Swipe down on the shortcut bar | Switch between your two rows and the Herdr key bar |
 | Pinch | Change the font size |
 | Long-press text | Select text to copy or share |
 | Hold a tab and drag | Reorder tabs |

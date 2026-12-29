@@ -159,7 +159,7 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         }
     }
 
-    private companion object {
+    companion object {
         const val MAX_BYTES = 256 * 1024
     }
 }

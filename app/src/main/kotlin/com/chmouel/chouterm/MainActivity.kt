@@ -13,6 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -173,6 +177,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var herdrBar by rememberSaveable { mutableStateOf(false) }
     var keyboardSettings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
@@ -348,11 +353,25 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             else -> model.navigate(session, action)
                         }
                     }
-                    TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core) { action ->
-                        if (!target.current(model) || core?.channel != session.layout.value?.channel) return@TerminalKeyboard
+                    var composing by remember(herdrBar) { mutableStateOf(false) }
+                    val focus = remember { FocusRequester() }
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    fun toggleComposer() {
+                        composing = !composing
+                        if (!composing) view.requestFocus()
+                    }
+                    fun press(action: KeyAction) {
+                        if (!target.current(model) || core?.channel != session.layout.value?.channel) return
                         when (action) {
-                            is KeyAction.Control -> if (action.id == "snippets" || action.id == "prefix") execute(action.id)
-                                else view.press(target, action.id, library.keyboard.prefix)
+                            is KeyAction.Control -> when (action.id) {
+                                "snippets", "prefix" -> execute(action.id)
+                                "keyboard" -> if (!composing) view.press(target, action.id, library.keyboard.prefix)
+                                    else if (view.keyboardVisible) keyboard?.hide() else {
+                                        focus.requestFocus()
+                                        keyboard?.show()
+                                    }
+                                else -> view.press(target, action.id, library.keyboard.prefix)
+                            }
                             is KeyAction.Herdr -> execute(if (action.supportsSsh) action.entry.id else action.command)
                             is KeyAction.Literal -> view.sendMacro(target, action.text)
                             is KeyAction.Shortcut -> view.shortcut(target, action)
@@ -361,6 +380,24 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                                 if (item == null) keyboardSettings = true else view.sendMacro(target, item.payload())
                             }
                         }
+                    }
+                    val draft = remember { TextFieldState() }
+                    if (composing) {
+                        MessageComposer(draft, focus, dictateOnOpen = false,
+                            attach = if (uploadStatus == null) ({ pickFile(it, target) }) else null) {
+                            if (target.current(model) && view.submit(target, draft.text.toString())) draft.clearText()
+                        }
+                        LaunchedEffect(Unit) { if (view.keyboardVisible) focus.requestFocus() }
+                    }
+                    val swipe = Modifier.toolbarSwipe(herdrBar) {
+                        herdrBar = !herdrBar
+                        view.requestFocus()
+                    }
+                    if (herdrBar) {
+                        HerdrKeyBar(view.modifiers, view.locked, composing, ::toggleComposer,
+                            { press(KeyAction.Control("keyboard")) }, ::press, swipe)
+                    } else Column(swipe) {
+                        TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core, ::press)
                     }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
                     if (naming && core != null) NewWorkspace(session, { naming = false }) { name ->

@@ -261,6 +261,11 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
 
     fun raw(target: InputTarget, text: String) = input(target) { text.toByteArray() }
 
+    fun submit(target: InputTarget, text: String) = input(target) {
+        val paste = TerminalNative.paste(text.toByteArray())
+        if (paste.isEmpty()) paste else paste + TerminalNative.key(keyCodes.getValue("enter"), 0, byteArrayOf(), 0)
+    }
+
     fun shortcut(target: InputTarget, shortcut: KeyAction.Shortcut) = input(target) {
         shortcut.encode(TerminalNative::key)
     }
