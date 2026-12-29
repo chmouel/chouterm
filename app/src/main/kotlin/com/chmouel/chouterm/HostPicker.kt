@@ -96,16 +96,18 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
             icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Add host") })
     }) {
         if (library.hosts.isEmpty()) EmptyHosts(add)
-        library.hosts.forEach { host ->
-            val shells = sessions.filter { it.host.id == host.id }
+        val connected = sessions.filter { key(it.id) { it.state.collectAsState().value == ShellState.Active } }
+            .map { it.host.id }.toSet()
+        library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
+            val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }
             var menu by remember(host.id) { mutableStateOf(false) }
             ListItem(headlineContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(host.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (current != null) Glyph(R.drawable.ic_check, "Current host", Modifier.padding(start = 6.dp).size(18.dp))
-                    else if (shells.isNotEmpty()) Box(Modifier.padding(start = 8.dp).size(9.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape).semantics { contentDescription = "Open" })
+                    else if (host.id in connected) Text("Connected", Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     if (host.core) Surface(Modifier.padding(start = 8.dp), shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer) {
                         Text("Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -135,7 +137,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     }
                 }
             }, modifier = Modifier.combinedClickable(onLongClickLabel = "Host actions", onLongClick = { menu = true }) {
-                val resume = current ?: shells.firstOrNull { it.active } ?: shells.firstOrNull()
+                val resume = model.hostSession(host.id)
                 when {
                     resume != null -> { model.select(resume); dismiss() }
                     host.encrypted.isEmpty() -> edit(host)

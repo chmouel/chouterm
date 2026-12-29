@@ -18,6 +18,7 @@ internal data class TerminalFrame(
     val clipboard: String?,
     val images: TerminalImages?,
     val grid: Grid,
+    val channel: Long,
 )
 
 internal sealed interface ShellState {
@@ -51,6 +52,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
     @Volatile var showKeyboard = false
     var suggestions = true
     var alternateScreen = false
+    var preview: TerminalView.Preview? = null
     private val thread = HandlerThread("ChouTerm VT").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -403,7 +405,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, p
             val channel = layout.value?.channel
             val data = TerminalNative.frame(full)
             val images = TerminalNative.images()?.let(imageCache::load)
-            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, requireNotNull(grid))
+            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, requireNotNull(grid), channel ?: 0L)
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.

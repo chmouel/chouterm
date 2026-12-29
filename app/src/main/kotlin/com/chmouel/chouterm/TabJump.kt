@@ -41,17 +41,15 @@ private const val terminal = "M4 5L11 12L4 19 M12 19H21"
 
 @Composable
 internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session: TerminalSession, dismiss: () -> Unit) {
-    val core = tabs.firstOrNull { it.host.core }
-    val state = core?.state?.collectAsState()?.value
-    val layout = core?.layout?.collectAsState()?.value?.takeIf { state == ShellState.Active }
-    val shells = tabs.filterNot { it.host.core }.sortedByDescending { it === session }
+    val layout = session.layout.collectAsState().value
+    val shells = if (session.host.core) emptyList() else tabs.sortedByDescending { it === session }
     val colors = MaterialTheme.colorScheme
     val list = rememberLazyListState()
     val query = rememberTextFieldState()
     val filter = query.text.toString().trim()
     var agents by remember { mutableStateOf(false) }
     val library by model.library.collectAsState()
-    val collapsed = library.hosts.find { it.id == core?.host?.id }?.collapsedWorkspaces.orEmpty()
+    val collapsed = library.hosts.find { it.id == session.host.id }?.collapsedWorkspaces.orEmpty()
     val spaces = remember(layout) { layout?.spaces.orEmpty().sortedByDescending { it.id == layout?.space } }
     val all = remember(spaces) { spaces.flatMap { it.destinations } }
     val workers = remember(all) { all.filter { it.pane.agent != null }.sortedByDescending { it.pane.status == "blocked" } }
@@ -64,10 +62,9 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
     }
 
     fun jump(item: Destination) {
-        if (layout == null || core !in model.tabs.value || session !== model.selected.value) return
-        if (!core.selectPane(item.focus, layout)) return
+        if (layout == null || session !in model.tabs.value || session !== model.selected.value) return
+        if (!session.selectPane(item.focus, layout)) return
         dismiss()
-        if (session !== core) model.select(core)
     }
 
     FullScreen(dismiss) {
@@ -79,15 +76,13 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                     IconButton(onClick = dismiss) { Glyph(R.drawable.ic_close, "Close") }
                     Text("Jump to", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold)
-                    if (layout != null) {
-                        Row(Modifier.widthIn(max = 144.dp).background(colors.surfaceContainerHigh, CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(9.dp).background(hostColors[core.host.color], CircleShape))
-                            Spacer(Modifier.width(7.dp))
-                            Text(core.host.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                    Row(Modifier.widthIn(max = 144.dp).background(colors.surfaceContainerHigh, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).background(hostColors[session.host.color], CircleShape))
+                        Spacer(Modifier.width(7.dp))
+                        Text(session.host.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (session === core && layout?.shared == true && layout.focus != null) {
+                    if (layout?.shared == true && layout.focus != null) {
                         Spacer(Modifier.width(4.dp))
                         CreateMenu(session, layout) { action, name ->
                             if (session === model.selected.value && session in model.tabs.value &&
@@ -113,15 +108,18 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val current = layout?.focus.takeIf { session === core }
+                    val current = layout?.focus
                     val searching = filter.isNotEmpty()
                     val showAgents = agents && !searching && layout != null
-                    val visibleShells = shells.filter { it.host.name.contains(filter, true) || it.host.endpoint.contains(filter, true) }
+                    val visibleShells = shells.filter {
+                        tabs.shellTitle(it).contains(filter, true) || it.host.name.contains(filter, true) ||
+                            it.host.endpoint.contains(filter, true)
+                    }
                     if (searching || showAgents) {
                         if (searching && layout != null) {
                             for (space in spaces.filter { it.title.contains(filter, ignoreCase = true) }) {
-                                val active = session === core && layout.space == space.id
-                                val resume = space.resume(if (active) current else core.lastFocus[space.id])
+                                val active = layout.space == space.id
+                                val resume = space.resume(if (active) current else session.lastFocus[space.id])
                                 item(key = "match:" + space.id) {
                                     WorkspaceRow(space, resume, active, false, { jump(resume) })
                                 }
@@ -146,12 +144,12 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                             item { Text("No live workspaces", Modifier.padding(16.dp), color = colors.onSurfaceVariant) }
                         }
                         for (space in spaces) {
-                            val active = session === core && layout.space == space.id
-                            val resume = space.resume(if (active) current else core.lastFocus[space.id])
+                            val active = layout.space == space.id
+                            val resume = space.resume(if (active) current else session.lastFocus[space.id])
                             val show = space.id !in collapsed
                             item(key = "space:" + space.id) {
                                 WorkspaceRow(space, resume, active, show, { jump(resume) }) {
-                                    model.toggleWorkspace(core.host.id, space.id)
+                                    model.toggleWorkspace(session.host.id, space.id)
                                 }
                             }
                             if (show) {
@@ -175,7 +173,7 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                         }
                         items(visibleShells, key = { it.id }) { shell ->
                             val status by shell.state.collectAsState()
-                            JumpRow(shell.host.name, if (status is ShellState.Ended) "Disconnected" else shell.host.endpoint,
+                            JumpRow(tabs.shellTitle(shell), if (status is ShellState.Ended) "Disconnected" else shell.host.endpoint,
                                 terminal, shell === session, null, hostColors[shell.host.color], { open(shell) })
                         }
                     }

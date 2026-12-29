@@ -20,6 +20,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe left or right | Switch tabs |
 | Swipe left or right with two fingers | Switch Herdr workspaces |
+| Swipe up or down with two fingers | Switch between connected hosts |
 | Double-tap the terminal | Show or hide the keyboard |
 | Swipe down on the shortcut bar | Switch between your two rows and the Herdr key bar |
 | Pinch | Change the font size |
@@ -46,11 +47,11 @@ Choose your own two rows of shortcuts or the Herdr key bar as your primary keybo
 
 All hosts share your custom layout. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. Add a mic key to dictate a command and review it before sending. You can choose an icon or label for each key and share layouts as JSON.
 
-The jump key finds open shells, Herdr workspaces and running agents. The prefix key opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
+The jump key finds shells, Herdr workspaces and running agents on the current host. The prefix key opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
 
 ## Connections
 
-Sign in with a password or unlock an SSH key with biometrics. Sessions can stay connected for up to 90 minutes while you use other apps.
+Sign in with a password or unlock an SSH key with biometrics. Keep several hosts connected and return to the last shell or pane you used on each. Sessions can stay connected for up to 90 minutes while you use other apps.
 
 Encrypted backups include your hosts and private keys. Login passwords and key passphrases stay out of the backup.
 

@@ -22,13 +22,13 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal class WorkspaceSwipe(down: MotionEvent, private val density: Float) {
+internal class TwoFingerSwipe(down: MotionEvent, private val density: Float) {
     private val firstId = down.getPointerId(0)
     private val x1 = down.getX(0)
     private val y1 = down.getY(0)
     private val x2 = down.getX(1)
     private val y2 = down.getY(1)
-    var horizontal = false
+    var swiping = false
         private set
     var action: String? = null
         private set
@@ -45,13 +45,18 @@ internal class WorkspaceSwipe(down: MotionEvent, private val density: Float) {
         val dy1 = event.getY(first) - y1
         val dy2 = event.getY(second) - y2
         val dx = (dx1 + dx2) / 2
+        val dy = (dy1 + dy2) / 2
+        val vertical = abs(dy) > abs(dx)
+        val distance = if (vertical) dy else dx
+        val shortest = if (vertical) minOf(abs(dy1), abs(dy2)) else minOf(abs(dx1), abs(dx2))
+        val cross = if (vertical) maxOf(abs(dx1), abs(dx2)) else maxOf(abs(dy1), abs(dy2))
         val drift = maxOf(abs(dx1 - dx2), abs(dy1 - dy2))
-        val parallel = drift <= maxOf(16 * density, abs(dx) * .6f) &&
-            abs(dx) > 1.5f * maxOf(abs(dy1), abs(dy2))
+        val parallel = drift <= maxOf(16 * density, abs(distance) * .6f) && abs(distance) > 1.5f * cross
         // Once both fingers travel together, small changes in span must not resize the terminal.
-        if (parallel && minOf(abs(dx1), abs(dx2)) >= 12 * density) horizontal = true
+        if (parallel && shortest >= 12 * density) swiping = true
         action = when {
-            !parallel || abs(dx) < 56 * density -> null
+            !parallel || abs(distance) < 56 * density -> null
+            vertical -> if (dy < 0) "next_host" else "prev_host"
             dx < 0 -> "next_workspace"
             else -> "prev_workspace"
         }
@@ -108,6 +113,35 @@ internal class TerminalView(
         private set
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
+    private var renderedChannel: Long? = null
+
+    // Keep only display data while detached. The session continues processing live output.
+    class Preview(view: TerminalView, private val channel: Long) {
+        private val grid = view.grid
+        private val style = view.style
+        private val rows = view.rows
+        private val wraps = view.wraps
+        private val images = view.images
+        private val bg = view.bg
+        private val cursorX = view.cursorX
+        private val cursorY = view.cursorY
+        private val cursorStyle = view.cursorStyle
+        private val cursorColor = view.cursorColor
+
+        fun restore(view: TerminalView) {
+            if (grid != view.grid || style != view.style || channel != (view.session.layout.value?.channel ?: 0L)) return
+            view.rows = rows
+            view.wraps = wraps
+            view.images = images
+            view.bg = bg
+            view.cursorX = cursorX
+            view.cursorY = cursorY
+            view.cursorStyle = cursorStyle
+            view.cursorColor = cursorColor
+            view.renderedChannel = channel
+            view.viewport.follow(cursorY)
+        }
+    }
 
     init {
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -149,6 +183,11 @@ internal class TerminalView(
         selection?.finish()
         actions.dismiss()
         grid = size
+        renderedChannel = null
+        if (drawFrame == null) {
+            session.preview?.restore(this)
+            session.preview = null
+        }
         touches.cancel()
         val epoch = ++generation
         val draw = { frame: TerminalFrame ->
@@ -166,6 +205,7 @@ internal class TerminalView(
                     if (frame.grid == grid) {
                         frame.images?.let { images = it }
                         applyFrame(frame.data)
+                        renderedChannel = frame.channel
                     }
                     frame.clipboard?.let(actions::offerCopy)
                 }
@@ -176,6 +216,8 @@ internal class TerminalView(
     }
 
     private fun disconnect() {
+        renderedChannel?.let { session.preview = Preview(this, it) }
+        renderedChannel = null
         touches.cancel()
         clearModifiers()
         showKeyboardOnFocus = false
@@ -215,7 +257,7 @@ internal class TerminalView(
                 Cell(fg, background, flags, text)
             }
         }
-        if (!frozen) viewport.follow(cursorY)
+        if (frozen) renderedChannel = null else viewport.follow(cursorY)
         postInvalidateOnAnimation()
     }
 
@@ -634,7 +676,8 @@ internal class TerminalView(
         private var startY = 0f
         private var startChannel = 0L
         private var epoch = 0
-        fun valid() = epoch == generation && startChannel == boundChannel && canInspect()
+        fun validStart() = epoch == generation && startChannel == boundChannel
+        fun valid() = validStart() && canInspect()
 
         fun cancel() {
             stopScroll()
@@ -750,13 +793,13 @@ internal class TerminalView(
 
     private var previewSize = style.size.toFloat()
     private var zooming = false
-    private var workspaceSwipe: WorkspaceSwipe? = null
+    private var twoFingerSwipe: TwoFingerSwipe? = null
     private var focusX = 0f
     private var focusY = 0f
 
     private fun cancelZoom() {
         zooming = false
-        workspaceSwipe = null
+        twoFingerSwipe = null
         previewSize = style.size.toFloat()
         invalidate()
     }
@@ -764,8 +807,8 @@ internal class TerminalView(
     // Preview locally. Reflow the PTY only once, when both fingers are up.
     private val zoom = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            if (!zooming || !canInspect() || workspaceSwipe?.horizontal == true) return false
-            workspaceSwipe = null
+            if (!zooming || !canInspect() || twoFingerSwipe?.swiping == true) return false
+            twoFingerSwipe = null
             return true
         }
 
@@ -789,25 +832,25 @@ internal class TerminalView(
         if (selectionTouch) return selection?.touch(event) ?: true
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2 && !zooming) {
-                val valid = touches.valid() && hasWindowFocus()
+                val valid = touches.validStart() && hasWindowFocus() && !picking && drawFrame != null
                 touches.cancel()
                 zooming = valid
-                if (valid && (session.layout.value?.spaces?.size ?: 0) > 1) {
-                    workspaceSwipe = WorkspaceSwipe(event, density)
-                }
-            } else if (workspaceSwipe?.horizontal == true) {
+                if (valid) twoFingerSwipe = TwoFingerSwipe(event, density)
+            } else if (twoFingerSwipe?.swiping == true) {
                 cancelZoom()
-            } else workspaceSwipe = null
+            } else twoFingerSwipe = null
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_UP ->
-                if (event.pointerCount == 2) workspaceSwipe?.track(event)
+                if (event.pointerCount == 2) twoFingerSwipe?.track(event)
             MotionEvent.ACTION_CANCEL -> touches.cancel()
         }
         zoom.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP && zooming) {
-            val action = workspaceSwipe?.action
-            workspaceSwipe = null
+            val action = twoFingerSwipe?.action
+            twoFingerSwipe = null
             val size = previewSize.roundToInt()
-            if (action != null && acceptsInput() && hasWindowFocus()) {
+            val hostSwipe = action == "prev_host" || action == "next_host"
+            val workspaceSwipe = acceptsInput() && (session.layout.value?.spaces?.size ?: 0) > 1
+            if (action != null && (hostSwipe || workspaceSwipe) && hasWindowFocus()) {
                 cancelZoom()
                 navigate(action)
             } else if (canInspect() && hasWindowFocus() && size != style.size) {

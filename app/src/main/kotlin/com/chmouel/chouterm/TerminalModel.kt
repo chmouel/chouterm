@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal fun List<TerminalSession>.onHost(id: String) = filter { it.host.id == id }
+
 internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val store = Hosts(app)
     private val writes = Mutex()
@@ -22,6 +24,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
     val tabs = MutableStateFlow(emptyList<TerminalSession>())
+    private val lastSelected = mutableMapOf<String, TerminalSession>()
     val selected = MutableStateFlow<TerminalSession?>(null)
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
@@ -172,8 +175,17 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         update(library.value.copy(hosts = current.hosts - host))
     }
 
+    fun hostSession(id: String): TerminalSession? {
+        val last = lastSelected[id]
+        if (last?.active == true) return last
+        val shells = tabs.value.onHost(id)
+        return shells.firstOrNull { it.active } ?: last ?: shells.firstOrNull()
+    }
+
     fun select(session: TerminalSession?) {
+        if (session != null && session !in tabs.value) return
         if (selected.value !== session) selected.value?.invalidateInput()
+        if (session != null) lastSelected[session.host.id] = session
         selected.value = session
         val id = session?.host?.id.orEmpty()
         if (library.value.last != id) update(library.value.copy(last = id))
@@ -202,21 +214,33 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 select(it)
                 return
             }
-            tabs.value.filter { it.host.core }.forEach(::close)
         }
         val sibling = tabs.value.firstOrNull { it.host == host && it.state.value == ShellState.Active }
         val session = TerminalSession(host, sibling?.id ?: 0, resume)
         session.showKeyboard = showKeyboard
-        tabs.value += session
+        // Keep each host's tabs together so dragging a tab never changes the host order.
+        val open = tabs.value
+        val last = open.indexOfLast { it.host.id == host.id }
+        tabs.value = if (last < 0) open + session else open.toMutableList().apply { add(last + 1, session) }
         select(session)
     }
 
     fun navigate(session: TerminalSession, action: String) {
-        if (selected.value !== session || !session.canInput) return
-        val layout = session.layout.value
+        if (selected.value !== session) return
         val step = if (action.startsWith("prev_")) -1 else 1
+        if (action == "next_host" || action == "prev_host") {
+            val hosts = tabs.value.map { it.host.id }.distinct()
+            val index = hosts.indexOf(session.host.id)
+            for (offset in 1 until hosts.size) {
+                val target = hostSession(hosts[Math.floorMod(index + step * offset, hosts.size)])
+                if (target?.active == true) return select(target)
+            }
+            return
+        }
+        if (!session.canInput) return
+        val layout = session.layout.value
         if (layout == null) {
-            val shells = tabs.value.filterNot { it.host.core }
+            val shells = tabs.value.onHost(session.host.id)
             when (action) {
                 "new_tab" -> open(session.host, showKeyboard = true)
                 "prev_tab", "next_tab" -> select(shells[Math.floorMod(shells.indexOf(session) + step, shells.size)])
@@ -268,15 +292,23 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     fun move(session: TerminalSession, to: Int) {
         val current = tabs.value
         val from = current.indexOf(session)
-        if (from < 0 || to !in current.indices) return
-        tabs.value = current.toMutableList().apply { add(to, removeAt(from)) }
+        val destination = current.onHost(session.host.id).getOrNull(to) ?: return
+        if (from < 0 || destination === session) return
+        tabs.value = current.toMutableList().apply { add(current.indexOf(destination), removeAt(from)) }
     }
 
     fun close(session: TerminalSession) {
         val index = tabs.value.indexOf(session)
         if (index < 0) return
         tabs.value -= session
-        if (selected.value == session) select(tabs.value.getOrNull((index - 1).coerceAtLeast(0)))
+        lastSelected.remove(session.host.id, session)
+        if (selected.value === session) {
+            val remaining = tabs.value
+            val neighbor = remaining.getOrNull((index - 1).coerceAtLeast(0))
+            select(neighbor?.takeIf { it.host.id == session.host.id }
+                ?: hostSession(session.host.id)
+                ?: neighbor?.let { hostSession(it.host.id) })
+        }
         session.close()
     }
 
@@ -300,6 +332,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     fun disconnectAll() {
         val open = tabs.value
         tabs.value = emptyList()
+        lastSelected.clear()
         select(null)
         open.forEach { it.close() }
     }

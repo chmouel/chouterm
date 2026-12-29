@@ -9,21 +9,21 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
-class WorkspaceSwipeTest {
-    private fun event(x1: Float, x2: Float, dy: Float = 0f, reversed: Boolean = false): MotionEvent {
+class TwoFingerSwipeTest {
+    private fun event(x1: Float, x2: Float, dy: Float = 0f, reversed: Boolean = false, dy2: Float = dy): MotionEvent {
         val ids = if (reversed) listOf(7, 3) else listOf(3, 7)
         return MotionEvent.obtain(0, 10, MotionEvent.ACTION_MOVE, 2,
             ids.map { MotionEvent.PointerProperties().apply { id = it } }.toTypedArray(),
             ids.map { MotionEvent.PointerCoords().apply {
                 x = if (it == 3) x1 else x2
-                y = (if (it == 3) 150f else 190f) + dy
+                y = if (it == 3) 150f + dy else 190f + dy2
             } }.toTypedArray(), 0, 0, 1f, 1f, 0, 0, 0, 0)
     }
 
     @Test fun followsFingerIdsAndUsesTheFinalDirection() {
-        val swipe = WorkspaceSwipe(event(200f, 400f), 2f)
+        val swipe = TwoFingerSwipe(event(200f, 400f), 2f)
         swipe.track(event(165f, 370f))
-        assertTrue(swipe.horizontal)
+        assertTrue(swipe.swiping)
         assertNull(swipe.action)
         swipe.track(event(60f, 275f, 16f, reversed = true))
         assertEquals("next_workspace", swipe.action)
@@ -35,11 +35,25 @@ class WorkspaceSwipeTest {
         assertNull(swipe.action)
     }
 
-    @Test fun pinchingDraggingOneFingerOrScrollingDoesNotSwitchWorkspaces() {
-        val swipe = WorkspaceSwipe(event(200f, 400f), 1f)
-        for (move in listOf(event(280f, 330f), event(80f, 520f), event(200f, 550f), event(280f, 480f, 90f))) {
+    @Test fun verticalSwipesChangeHostsOnlyAfterBothFingersTravelTogether() {
+        val swipe = TwoFingerSwipe(event(200f, 400f), 2f)
+        swipe.track(event(198f, 403f, -38f))
+        assertTrue(swipe.swiping)
+        assertNull(swipe.action)
+        swipe.track(event(210f, 417f, -140f, reversed = true, dy2 = -122f))
+        assertEquals("next_host", swipe.action)
+        swipe.track(event(200f, 400f, -12f))
+        assertNull(swipe.action)
+        swipe.track(event(190f, 398f, 120f))
+        assertEquals("prev_host", swipe.action)
+    }
+
+    @Test fun pinchesSingleFingerDragsAndDiagonalsDoNotNavigate() {
+        val swipe = TwoFingerSwipe(event(200f, 400f), 1f)
+        for (move in listOf(event(280f, 330f), event(80f, 520f), event(200f, 550f),
+            event(200f, 400f, -90f, dy2 = 90f), event(200f, 400f, 120f, dy2 = 0f), event(280f, 480f, 90f))) {
             swipe.track(move)
-            assertFalse(swipe.horizontal)
+            assertFalse(swipe.swiping)
             assertNull(swipe.action)
         }
     }

@@ -132,6 +132,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal fun List<TerminalSession>.shellTitle(shell: TerminalSession) =
+    if (size > 1) "Shell ${indexOf(shell) + 1}" else shell.host.name
+
 private val tabHeight = 40.dp
 private const val uploadIcon = "M12 16V3 M6 9L12 3L18 9 M3 15V21H21V15"
 private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
@@ -140,8 +143,9 @@ private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
 private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotifications: () -> Unit) {
     val library by model.library.collectAsState()
     val loaded by model.loaded.collectAsState()
-    val tabs by model.tabs.collectAsState()
+    val sessions by model.tabs.collectAsState()
     val current = model.selected.collectAsState().value
+    val tabs = remember(sessions, current) { current?.let { sessions.onHost(it.host.id) }.orEmpty() }
     val status = current?.let { key(it.id) { it.state.collectAsState().value } }
     LaunchedEffect(current, status, resumed) {
         if (resumed && status == ShellState.Active) requestNotifications()
@@ -192,6 +196,18 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
+            if (current != null && sessions.size > tabs.size) {
+                val accent = hostColors[current.host.color]
+                Surface(onClick = { hosts = true }, shape = RoundedCornerShape(50),
+                    color = accent.copy(alpha = .15f), contentColor = accent,
+                    modifier = Modifier.padding(horizontal = 4.dp).widthIn(max = 108.dp)) {
+                    Row(Modifier.height(32.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(current.host.name, Modifier.weight(1f, fill = false), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        Text("⌄", Modifier.padding(start = 4.dp))
+                    }
+                }
+            }
             if (current != null && core != null && core.tabs.isNotEmpty()) {
                 val session = current
                 val selected = core.tabs.find { it.id == focused?.tab }
@@ -237,7 +253,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 }
             } else {
                 TabRail(Modifier.weight(1f), tabs, current, { it.id }, model::select, model::move,
-                    { tab, active -> TabLabel(tab.host.name, tab.host.color, active) }) { tab, dismiss ->
+                    { tab, active -> TabLabel(tabs.shellTitle(tab), tab.host.color, active) }) { tab, dismiss ->
                     if (!tab.host.core) {
                         var path by remember(tab) { mutableStateOf<String?>(null) }
                         LaunchedEffect(tab) { tab.shellDirectory { path = it } }
@@ -309,25 +325,25 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 if (focused == null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (core.tabs.isEmpty()) "No live terminals" else "Select a tab to continue",
                         Modifier.weight(1f).padding(10.dp))
-                    TextButton(onClick = { model.close(current); hosts = true }) { Text("Hosts") }
+                    TextButton(onClick = { hosts = true }) { Text("Hosts") }
                 }
             }
             key(current.id, library.appearance) {
                 val session = current
-                var terminal by remember { mutableStateOf<TerminalView?>(null) }
+                val context = LocalContext.current
                 val density = LocalDensity.current
                 val overlap = WindowInsets.ime.exclude(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-                AndroidView(factory = { context ->
+                // Measure the toolbar with the terminal on the first frame to avoid resizing a cached shell twice.
+                val view = remember {
                     TerminalView(context, session, library.appearance,
                         keyboardOverlap = { overlap.getBottom(density) },
                         changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
                     ) { model.navigate(session, it) }
-                        .also { terminal = it }
-                },
+                }
+                AndroidView(factory = { view },
                     update = { it.bind(core?.channel ?: 0L, showing) },
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds())
-                val view = terminal
-                if (view != null && status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
+                if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
                     val target = remember { session.inputTarget() }
                     LaunchedEffect(view) {
                         if ((session.showKeyboard || view.keyboardVisible) && (!session.host.core || focused != null)) {
