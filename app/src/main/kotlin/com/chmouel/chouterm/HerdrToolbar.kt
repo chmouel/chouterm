@@ -85,7 +85,7 @@ internal fun Modifier.toolbarSwipe(herdr: Boolean, toggle: () -> Unit) = semanti
 }
 
 private val barKeys = listOf(
-    "esc", "ctrl", "alt", "tab", "⇧tab", "arrows",
+    "esc", "shift", "ctrl", "alt", "tab", "⇧tab", "arrows",
     "^C", "^D", "^Z", "^L", "|", "~",
     "/", "-", "home", "end", "pgup", "pgdn",
 )
@@ -123,12 +123,15 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggle
             // Reserve the same keys per page when Enter moves to the soft keyboard or composer.
             val pageWidth = if (showEnter) maxWidth + buttonWidth + 1.dp else maxWidth
             val count = (pageWidth / 42.dp).toInt().coerceIn(3, 7)
-            val pages = remember(count) { barKeys.chunked(count) }
+            // Fit the compact Shift icon beside Esc without moving the other shortcuts to new pages.
+            val pages = remember(count) {
+                listOf(barKeys.take(count + 1)) + barKeys.drop(count + 1).chunked(count)
+            }
             val pager = rememberPagerState { pages.size }
             HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
                 Row(Modifier.fillMaxSize().padding(horizontal = 5.dp)) {
                     pages[page].forEach { id ->
-                        val key = Modifier.weight(1f).fillMaxHeight()
+                        val key = Modifier.weight(if (id == "⇧tab") 1.2f else 1f).fillMaxHeight()
                         if (id == "arrows") {
                             ArrowPad(key, dark, ink, action)
                         } else {
@@ -137,7 +140,8 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, toggle
                             val tint = if (modifiers and bit == 0) ink else if (dark) Color(0xffffa52d) else Color(0xffc15e00)
                             Box(key.semantics { contentDescription = event.description(emptyList()) }
                                 .clickable { action(event) }, contentAlignment = Alignment.Center) {
-                                Text(id, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Light,
+                                if (id == "shift") KeyIcon(keyIcon(id)!!, null, 18.dp, tint)
+                                else Text(id, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Light,
                                     letterSpacing = 0.sp, maxLines = 1)
                                 if (locked and bit != 0) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp)
                                     .size(9.dp, 2.dp).background(tint, CircleShape))

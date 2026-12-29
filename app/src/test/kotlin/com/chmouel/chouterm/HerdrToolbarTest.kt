@@ -81,14 +81,15 @@ class HerdrToolbarTest {
             gesture(22, 51, dy = 48)
             assertTrue(alternate.value)
             assertTrue(actions.isEmpty())
-            gesture(40, 26)
-            gesture(177, 26)
-            assertEquals(listOf(KeyAction.Control("esc"), KeyAction.Shortcut(listOf(KeyStep("tab", 1)))), actions)
+            for (x in listOf(27, 55, 83, 112, 140, 171)) gesture(x, 26)
+            assertEquals(listOf("esc", "shift", "ctrl", "alt", "tab").map { KeyAction.Control(it) } +
+                KeyAction.Shortcut(listOf(KeyStep("tab", 1))), actions)
+            actions.clear()
             gesture(215, 26)
             val pad = WindowInspector.getGlobalWindowViews().single { it !== activity.window.decorView }
             for (y in listOf(30, 75)) for (x in listOf(32, 85, 136)) gesture(x, y, popup = pad)
             assertEquals(listOf("home", "arrow_up", "end", "arrow_left", "arrow_down", "arrow_right")
-                .map { KeyAction.Control(it) }, actions.drop(2))
+                .map { KeyAction.Control(it) }, actions)
             gesture(215, 26, outside = pad)
             assertFalse(pad.isAttachedToWindow)
             assertEquals(listOf(activity.window.decorView), WindowInspector.getGlobalWindowViews())
@@ -99,25 +100,28 @@ class HerdrToolbarTest {
             gesture(264, 26)
             assertEquals(KeyAction.Control("enter"), actions.last())
             fun nextPage() {
+                actions.clear()
                 gesture(215, 25, dx = -183)
                 for (x in listOf(34, 69, 105, 141, 177, 213)) gesture(x, 26)
             }
             nextPage()
             val shortcuts = listOf("c", "d", "z", "l").map { KeyAction.Shortcut(listOf(KeyStep(it, 2))) }
-            assertEquals(shortcuts + listOf(KeyAction.Literal("|"), KeyAction.Literal("~")), actions.drop(9))
+            assertEquals(shortcuts + listOf(KeyAction.Literal("|"), KeyAction.Literal("~")), actions)
             nextPage()
             assertEquals(listOf(KeyAction.Literal("/"), KeyAction.Literal("-"), KeyAction.Control("home"),
-                KeyAction.Control("end"), KeyAction.Control("pgup"), KeyAction.Control("pgdn")), actions.drop(15))
+                KeyAction.Control("end"), KeyAction.Control("pgup"), KeyAction.Control("pgdn")), actions)
+            actions.clear()
             gesture(363, 24)
             composing.value = true
             main.idleFor(Duration.ofMillis(100))
             gesture(363, 24)
-            assertEquals(List(2) { KeyAction.Control("dictate") }, actions.drop(21))
+            assertEquals(List(2) { KeyAction.Control("dictate") }, actions)
+            actions.clear()
             gesture(355, 24, dy = 58)
             assertFalse(alternate.value)
             gesture(22, 16, dy = 50)
             assertTrue(alternate.value)
-            assertEquals(23, actions.size)
+            assertTrue(actions.isEmpty())
         }
     }
 }
