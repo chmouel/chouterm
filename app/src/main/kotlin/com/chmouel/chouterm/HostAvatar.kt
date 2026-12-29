@@ -3,42 +3,67 @@ package com.chmouel.chouterm
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.ImageDecoder
-import android.media.ThumbnailUtils
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import androidx.compose.foundation.Canvas as PreviewCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 private const val side = 96
 
 private fun sample(width: Int, height: Int): Int {
     val shortest = minOf(width, height)
     require(shortest > 0 && maxOf(width, height) <= shortest.toLong() * 32)
-    return Integer.highestOneBit((shortest / side).coerceAtLeast(1))
+    // Keep enough detail for a 4x crop while bounding memory for panoramas.
+    return Integer.highestOneBit(maxOf(1, shortest / (4 * side), maxOf(width, height) / 1024))
 }
 
-// Store a small square with transparency, without the source URI or photo metadata.
-internal fun readAvatar(resolver: ContentResolver, uri: Uri): String {
+internal fun readAvatar(resolver: ContentResolver, uri: Uri): AvatarCrop {
     require(uri.scheme == "content")
     val bitmap = if (Build.VERSION.SDK_INT >= 28) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
@@ -52,12 +77,65 @@ internal fun readAvatar(resolver: ContentResolver, uri: Uri): String {
         options.inJustDecodeBounds = false
         requireNotNull(resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, options) })
     }
-    val square = ThumbnailUtils.extractThumbnail(bitmap, side, side)
-    val bytes = ByteArrayOutputStream()
-    @Suppress("DEPRECATION")
-    val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-    check(square.compress(format, 88, bytes))
-    return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+    return AvatarCrop(bitmap)
+}
+
+// Positions are fractions of the preview diameter so the saved crop matches any display size.
+internal data class AvatarCrop(val bitmap: Bitmap, val zoom: Float = 1f, val offset: Offset = Offset.Zero) {
+    private val shortest = minOf(bitmap.width, bitmap.height).toFloat()
+    val minimum = minOf(.5f, .7f * shortest / maxOf(bitmap.width, bitmap.height))
+
+    fun adjust(scale: Float, pan: Offset = Offset.Zero, pivot: Offset = Offset.Zero): AvatarCrop {
+        val next = scale.coerceIn(minimum, 4f)
+        val moved = (offset - pivot) * (next / zoom) + pivot + pan
+        fun clamp(value: Float, pixels: Int): Float {
+            val limit = abs(pixels * next / shortest - 1f) / 2
+            return value.coerceIn(-limit, limit)
+        }
+        return copy(zoom = next, offset = Offset(clamp(moved.x, bitmap.width), clamp(moved.y, bitmap.height)))
+    }
+
+    fun draw(canvas: Canvas, diameter: Float) {
+        val scale = diameter * zoom / shortest
+        val rect = RectF(0f, 0f, bitmap.width * scale, bitmap.height * scale)
+        rect.offset((.5f + offset.x) * diameter - rect.centerX(), (.5f + offset.y) * diameter - rect.centerY())
+        canvas.drawBitmap(bitmap, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    fun encode(): String {
+        val square = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        draw(Canvas(square), side.toFloat())
+        val bytes = ByteArrayOutputStream()
+        @Suppress("DEPRECATION")
+        val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+        check(square.compress(format, 88, bytes))
+        return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+    }
+}
+
+@Composable
+internal fun AdjustAvatar(initial: AvatarCrop, accent: Color, dismiss: () -> Unit, apply: (AvatarCrop) -> Unit) {
+    var crop by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Resize picture") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            PreviewCanvas(Modifier.widthIn(max = 208.dp).aspectRatio(1f)
+                .clip(CircleShape).background(accent.copy(alpha = .16f)).border(1.dp, accent, CircleShape)
+                .pointerInput(initial) {
+                    detectTransformGestures { center, pan, zoom, _ ->
+                        val diameter = size.width.toFloat()
+                        crop = crop.adjust(crop.zoom * zoom, pan / diameter, center / diameter - Offset(.5f, .5f))
+                    }
+                }) { crop.draw(drawContext.canvas.nativeCanvas, size.width) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Zoom  ${(crop.zoom * 100).roundToInt()}%", Modifier.weight(1f))
+                TextButton(onClick = { crop = AvatarCrop(initial.bitmap) }) { Text("Reset") }
+            }
+            Slider(log2(crop.zoom), { crop = crop.adjust(2f.pow(it)) }, valueRange = log2(crop.minimum)..2f)
+            Text("Pinch to resize or drag to reposition.", style = MaterialTheme.typography.bodySmall)
+        }
+    }, confirmButton = {
+        Button(onClick = { apply(crop) }) { Text("Apply") }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 internal fun avatarBitmap(value: String): Bitmap? {

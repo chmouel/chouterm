@@ -177,25 +177,30 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     var user by remember { mutableStateOf(host.user) }
     var color by remember { mutableIntStateOf(host.color) }
     var avatar by remember { mutableStateOf(host.avatar) }
+    var applied by remember { mutableStateOf<AvatarCrop?>(null) }
+    var adjusting by remember { mutableStateOf<AvatarCrop?>(null) }
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            loading = true
-            failed = false
-            scope.launch {
-                try {
-                    avatar = withContext(Dispatchers.IO) { readAvatar(resolver, uri) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    loading = false
-                }
+    fun processPicture(change: suspend () -> Unit) {
+        loading = true
+        failed = false
+        scope.launch {
+            try {
+                change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                loading = false
             }
+        }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) processPicture {
+            adjusting = withContext(Dispatchers.IO) { readAvatar(resolver, uri) }
         }
     }
     var core by remember { mutableStateOf(host.core) }
@@ -284,8 +289,12 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
             Section("Options")
             ListItem(headlineContent = { Text("Host picture") }, leadingContent = { HostAvatar(draft) },
                 supportingContent = { Column {
-                    if (failed) Text("Could not read this picture.", color = MaterialTheme.colorScheme.error)
-                    Row {
+                    if (failed) Text("Could not process this picture.", color = MaterialTheme.colorScheme.error)
+                    FlowRow {
+                        if (avatar.isNotEmpty()) TextButton(enabled = !loading && !saving, onClick = {
+                            adjusting = applied ?: avatarBitmap(avatar)?.let { AvatarCrop(it) }
+                            failed = adjusting == null
+                        }) { Text("Resize") }
                         TextButton(enabled = !loading && !saving, onClick = {
                             try {
                                 photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -294,7 +303,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                             }
                         }) { Text(if (loading) "Loading…" else if (avatar.isEmpty()) "Choose picture" else "Change") }
                         if (avatar.isNotEmpty()) TextButton(enabled = !loading && !saving,
-                            onClick = { avatar = ""; failed = false }) { Text("Remove") }
+                            onClick = { avatar = ""; applied = null; failed = false }) { Text("Remove") }
                     }
                 } })
             ListItem(headlineContent = { Text("Herdr Core") },
@@ -318,6 +327,15 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+    adjusting?.let { initial ->
+        AdjustAvatar(initial, hostColors[color], { adjusting = null }) { crop ->
+            adjusting = null
+            processPicture {
+                avatar = withContext(Dispatchers.Default) { crop.encode() }
+                applied = crop
+            }
         }
     }
     if (importing) ImportKey(library, { importing = false }) {
