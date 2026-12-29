@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,8 +19,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal enum class UploadSource { Files, Photos, Camera }
+
 @Composable
-internal fun uploadControls(model: TerminalModel, session: TerminalSession?, state: ShellState?, layout: CoreLayout?): () -> Unit {
+internal fun uploadControls(model: TerminalModel, session: TerminalSession?, state: ShellState?, layout: CoreLayout?):
+    (UploadSource, InputTarget) -> Unit {
     val uploads = model.transfers
     val pending by uploads.pending.collectAsState()
     val request = pending
@@ -27,27 +31,31 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
     LaunchedEffect(request, session, state, layout?.channel, layout?.focus) {
         if (request == null) return@LaunchedEffect
         if (target != null && !target.current(model)) {
-            if (uploads.pending.compareAndSet(request, null))
+            if (uploads.dismiss(request))
                 model.error.value = "Terminal changed. Choose the files again."
         } else if (target == null && state == ShellState.Active && session?.canInput == true) {
             uploads.pending.compareAndSet(request, request.copy(target = session.inputTarget()))
         }
     }
     val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { result ->
-        val source = uploads.pickerTarget
-        uploads.pickerTarget = null
-        if (result.isNotEmpty()) {
-            if (source?.current(model) == true) uploads.offer(result.distinct(), source)
-            else model.error.value = "Terminal changed. Choose the files again."
-        }
-    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), uploads::picked)
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10), uploads::picked)
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), uploads::cameraResult)
     val recent = session?.uploads?.collectAsState()?.value.orEmpty()
     var history by remember(session, layout?.channel) { mutableStateOf(false) }
-    fun choose() {
-        if (session?.canInput != true) return
-        uploads.pickerTarget = session.inputTarget()
-        picker.launch(arrayOf("*/*"))
+    fun choose(kind: UploadSource = UploadSource.Files, source: InputTarget? = session?.inputTarget()) {
+        if (source == null || !source.current(model) || source.session !== session || uploads.pickerTarget != null) return
+        uploads.pickerTarget = source
+        try {
+            when (kind) {
+                UploadSource.Files -> picker.launch(arrayOf("*/*"))
+                UploadSource.Photos -> photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                UploadSource.Camera -> camera.launch(uploads.prepareCamera())
+            }
+        } catch (_: Exception) {
+            uploads.picked(emptyList())
+            model.error.value = "Could not open the camera or file picker."
+        }
     }
     if (target != null && target.current(model) && session === target.session && state == ShellState.Active) {
         val files = request.files
@@ -60,7 +68,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
             }
         }
         val destination = listOfNotNull(session.host.name, pane).joinToString("  ·  ")
-        fun dismiss() { uploads.pending.compareAndSet(request, null) }
+        fun dismiss() { uploads.dismiss(request) }
         AlertDialog(onDismissRequest = ::dismiss,
             title = { Text(if (files.size == 1) "Upload file?" else "Upload ${files.size} files?") },
             text = {
@@ -75,7 +83,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
             },
             confirmButton = {
                 Button(enabled = names != null, onClick = {
-                    if (target.current(model)) names?.let { uploads.start(files, it, target) }
+                    if (target.current(model)) names?.let { uploads.start(request, it) }
                     else {
                         dismiss()
                         model.error.value = "Terminal changed. Choose the files again."
@@ -105,5 +113,8 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
             confirmButton = { Button(onClick = { history = false; choose() }) { Text("Choose files") } },
             dismissButton = { TextButton(onClick = { history = false }) { Text("Close") } })
     }
-    return { if (recent.isEmpty()) choose() else history = true }
+    return { kind, source ->
+        if (kind == UploadSource.Files && recent.isNotEmpty()) history = true
+        else choose(kind, source)
+    }
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import java.io.File
 import java.io.RandomAccessFile
@@ -13,12 +14,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class UploadedFile(val name: String, val path: String)
 
-internal data class PendingUpload(val files: List<Uri>, val target: InputTarget?)
+internal data class PendingUpload(val files: List<Uri>, val target: InputTarget?, val capture: File? = null)
 
 internal fun remoteName(name: String): String {
     val extension = name.substringAfterLast('.', "").takeIf { it.matches(Regex("[a-zA-Z0-9]{1,12}")) }
@@ -46,6 +48,39 @@ internal class Uploads(private val context: Context, private val model: Terminal
     val pending = MutableStateFlow<PendingUpload?>(null)
     val status = MutableStateFlow<String?>(null)
     var pickerTarget: InputTarget? = null
+    private var capture: File? = null
+    private var cameraUri: Uri? = null
+
+    fun prepareCamera(): Uri {
+        val dir = File(context.cacheDir, "camera")
+        dir.mkdirs()
+        val file = File.createTempFile("photo-", ".jpg", dir)
+        capture = file
+        return FileProvider.getUriForFile(context, "${context.packageName}.camera", file).also { cameraUri = it }
+    }
+
+    fun cameraResult(success: Boolean) {
+        picked(listOfNotNull(cameraUri?.takeIf { success }))
+    }
+
+    fun picked(files: List<Uri>) {
+        val source = pickerTarget
+        pickerTarget = null
+        val photo = capture
+        capture = null
+        cameraUri = null
+        if (files.isNotEmpty()) {
+            if (source?.current(model) == true) offer(files.distinct(), source, photo)
+            else model.error.value = "Terminal changed. Choose the files again."
+        }
+        if (photo != null && pending.value?.capture != photo) photo.delete()
+    }
+
+    fun dismiss(request: PendingUpload): Boolean {
+        if (!pending.compareAndSet(request, null)) return false
+        request.capture?.delete()
+        return true
+    }
 
     fun receive(intent: Intent) {
         if (!intent.isFileShare()) return
@@ -53,13 +88,14 @@ internal class Uploads(private val context: Context, private val model: Terminal
         offer(files)
     }
 
-    fun offer(files: List<Uri>, target: InputTarget? = model.selected.value?.takeIf { it.canInput }?.inputTarget()) {
+    private fun offer(files: List<Uri>, target: InputTarget? = model.selected.value?.takeIf { it.canInput }?.inputTarget(),
+        photo: File? = null) {
         when {
             files.isEmpty() || files.any { it.scheme != "content" || it.authority.isNullOrEmpty() } ->
                 model.error.value = "Choose a file or image to upload."
             files.size > 10 -> model.error.value = "Choose up to 10 files at a time."
             pending.value?.target?.current(model) == true || status.value != null -> model.error.value = "Finish the current upload first."
-            else -> pending.value = PendingUpload(files, target)
+            else -> pending.getAndUpdate { PendingUpload(files, target, photo) }?.capture?.delete()
         }
     }
 
@@ -93,8 +129,10 @@ internal class Uploads(private val context: Context, private val model: Terminal
         }
     }
 
-    fun start(files: List<Uri>, names: List<String>, target: InputTarget) {
-        if (files.isEmpty() || pending.value != PendingUpload(files, target) || status.value != null) return
+    fun start(request: PendingUpload, names: List<String>) {
+        val files = request.files
+        val target = request.target ?: return
+        if (files.isEmpty() || pending.value != request || status.value != null || !target.current(model)) return
         pending.value = null
         status.value = "Preparing upload…"
         scope.launch {
@@ -129,6 +167,7 @@ internal class Uploads(private val context: Context, private val model: Terminal
             } catch (_: Exception) {
                 failure = "Could not read or upload the selected file."
             } finally {
+                request.capture?.delete()
                 failure?.let { message ->
                     model.error.value = if (uploaded.isEmpty()) message else message + "\n\nUploaded to " + target.session.host.endpoint +
                         "\n" + uploaded.joinToString("\n") { it.path }

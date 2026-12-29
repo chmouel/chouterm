@@ -258,7 +258,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             DropdownMenuItem(text = { Text("Search history") }, leadingIcon = { KeyIcon(search, null, 24.dp) },
                                 onClick = { expanded = false; searching = true })
                             DropdownMenuItem(text = { Text("Upload files…") }, leadingIcon = { KeyIcon(uploadIcon, null, 24.dp) },
-                                enabled = uploadStatus == null, onClick = { expanded = false; pickFile() })
+                                enabled = uploadStatus == null, onClick = { expanded = false; pickFile(UploadSource.Files, current.inputTarget()) })
                         }
                     }
                     if (current != null && core != null) {

@@ -7,6 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -27,6 +28,19 @@ class UploadsTest {
         assertEquals(listOf(second, first), sharedFiles(batch))
         batch.action = Intent.ACTION_VIEW
         assertTrue(sharedFiles(batch).isEmpty())
+    }
+
+    @Test fun cancelledOrOrphanedCameraResultsAreDiscarded() {
+        val app = RuntimeEnvironment.getApplication() as ChouTermApp
+        val uploads = app.model.transfers
+        for (success in listOf(false, true)) {
+            val uri = uploads.prepareCamera()
+            val photo = java.io.File(app.cacheDir, "camera/${uri.lastPathSegment}")
+            assertTrue(photo.isFile)
+            uploads.cameraResult(success)
+            assertFalse(photo.exists())
+            assertNull(uploads.pending.value)
+        }
     }
 
     @Test fun generatedNamesKeepOnlySafeExtensions() {
