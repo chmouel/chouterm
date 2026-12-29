@@ -248,7 +248,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val previous = network.value
         if (previous == next) return
         network.value = next
-        if (previous != null) tabs.value.forEach { it.networkChanged() }
+        if (previous != null) tabs.value.forEach { it.networkChanged(offline = next == null) }
     }
 
     private fun watchConnection(session: TerminalSession) {
@@ -256,12 +256,18 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val startedOn = network.value
         viewModelScope.launch {
             combine(session.state, network, tabs) { state, current, open ->
-                current.takeIf { session in open && state == ShellState.Reconnecting }
-            }.takeWhile { session in tabs.value }.distinctUntilChanged().collectLatest { current ->
-                if (current == null) return@collectLatest
-                // A new route can work immediately, even after a long outage on the previous one.
-                delay(if (current != startedOn) 350L else session.retryDelay)
-                if (network.value == current && session.state.value == ShellState.Reconnecting) reconnect(session)
+                if (session in open && current != null) state to current else null
+            }.takeWhile { session in tabs.value }.distinctUntilChanged().collectLatest { attempt ->
+                val (state, current) = attempt ?: return@collectLatest
+                if (state == ShellState.Connecting && session.restoring != null) {
+                    // This timer stops while the user is unlocking a key.
+                    delay(15_000)
+                    if (session in tabs.value && network.value == current) session.reconnectTimedOut()
+                } else if (state == ShellState.Reconnecting) {
+                    // A new route can work immediately, even after a long outage on the previous one.
+                    delay(if (current != startedOn) 350L else session.retryDelay)
+                    if (network.value == current && session.state.value == state) reconnect(session)
+                }
             }
         }
     }

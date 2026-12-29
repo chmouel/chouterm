@@ -287,6 +287,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                     }
                     if (current != null && core != null) {
+                        if (focused != null && status == ShellState.Active) DropdownMenuItem(
+                            text = { Text("Reconnect") }, leadingIcon = { KeyIcon(keyIcon("refresh")!!, null, 24.dp) },
+                            onClick = { expanded = false; model.reconnect(current) })
                         DropdownMenuItem(text = { Text("Disconnect from host") },
                             leadingIcon = { KeyIcon(disconnectIcon, null, 24.dp) },
                             onClick = { expanded = false; model.close(current) })
@@ -314,6 +317,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             Text(if (network == null) "Waiting for a network…" else "Reconnecting to ${current.host.name}…",
                                 Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (network != null) TextButton(onClick = { model.reconnect(current) }) { Text("Retry") }
                             TextButton(onClick = { model.close(current) }) { Text("Disconnect") }
                         }
                     }
@@ -527,7 +531,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     e.authenticationRejected() -> "Keystore rejected authentication. Try again."
                     else -> "Cannot unlock the key. Reimport it in SSH keys."
                 }
-                session.state.value = ShellState.Ended(message)
+                session.state.compareAndSet(ShellState.Locked, ShellState.Ended(message))
             }
         }
     }

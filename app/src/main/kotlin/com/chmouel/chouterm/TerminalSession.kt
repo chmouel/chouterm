@@ -93,14 +93,25 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         return next
     }
 
-    fun networkChanged() {
+    fun networkChanged(offline: Boolean) {
         if (!host.core || closed || (layout.value ?: restoring)?.focus == null) return
         val current = state.value
+        if (offline && current == ShellState.Locked) {
+            state.compareAndSet(current, ShellState.Reconnecting)
+            return
+        }
         if (current != ShellState.Active && current != ShellState.Connecting) return
         if (state.compareAndSet(current, ShellState.Reconnecting)) {
             invalidateInput()
             stopTransport()
         }
+    }
+
+    fun reconnectTimedOut() {
+        if (closed || restoring == null) return
+        val failure = if (host.keyId.isEmpty()) ShellState.Reconnecting
+            else ShellState.Ended("Reconnect timed out. Check your connection and try again.")
+        if (state.compareAndSet(ShellState.Connecting, failure)) stopTransport()
     }
 
     private fun stopTransport() {
@@ -109,9 +120,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     }
 
     fun unlock(credentials: Pair<String, String>) {
+        if (closed || !state.compareAndSet(ShellState.Locked, ShellState.Connecting)) return
         worker.post {
-            if (closed || state.value != ShellState.Locked) return@post
-            state.value = ShellState.Connecting
+            if (closed || state.value != ShellState.Connecting) return@post
             connect(host, requireNotNull(grid), credentials)
         }
     }

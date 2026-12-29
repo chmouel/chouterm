@@ -709,6 +709,8 @@ internal class TerminalView(
         private var epoch = 0
         fun validStart() = epoch == generation && startChannel == boundChannel
         fun valid() = validStart() && canInspect()
+        // A quiet pane can be ready for keyboard and navigation before it sends its first frame.
+        fun canGesture() = validStart() && (canInspect() || acceptsInput())
 
         fun cancel() {
             stopScroll()
@@ -723,7 +725,7 @@ internal class TerminalView(
             stopScroll()
             val dx = event.x - lastX
             val dy = event.y - lastY
-            secondTap = pending != null && valid() && dx * dx + dy * dy <= slop * slop
+            secondTap = pending != null && canGesture() && dx * dx + dy * dy <= slop * slop
             pending?.let {
                 removeCallbacks(it)
                 if (!secondTap) it.run()
@@ -739,7 +741,7 @@ internal class TerminalView(
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (braking || !valid()) return true
+            if (braking || !canGesture()) return true
             if (secondTap) {
                 bindings.getValue(TerminalGesture.DoubleTap).command(true)?.let(::runGesture)
                 return true
@@ -750,10 +752,15 @@ internal class TerminalView(
             val y = lastY.toInt() - topInset
             val token = generation
             val channel = boundChannel
+            val cached = showingPreview
             // Wait before sending a click to a TUI or opening a link.
             val click = Runnable {
                 pending = null
-                if (!valid() || !hasWindowFocus()) return@Runnable
+                if (!canGesture() || !hasWindowFocus()) return@Runnable
+                if (cached) {
+                    if (acceptsInput()) performClick()
+                    return@Runnable
+                }
                 session.pointer(x, y, 0) {
                     if (token == generation && channel == boundChannel && hasWindowFocus() && canInspect()) tap(x, y, false)
                 }
@@ -778,7 +785,7 @@ internal class TerminalView(
         }
 
         fun finishSwipe(event: MotionEvent) {
-            if (vertical != false || !valid()) return
+            if (vertical != false || !canGesture()) return
             val dx = event.x - startX
             val dy = event.y - startY
             if (abs(dx) >= 56 * density && abs(dx) > 1.5f * abs(dy)) {

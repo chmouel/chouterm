@@ -121,6 +121,49 @@ class HostSwitchTest {
         assertNull(model.selected.value)
     }
 
+    @Test fun reconnectDeadlineExcludesFingerprintPromptAndDoesNotPromptAgainOnTimeout() {
+        val main = shadowOf(Looper.getMainLooper())
+        model.defaultNetwork(ShadowNetwork.newInstance(101))
+        val original = open(first.copy(keyId = "key"))
+        model.defaultNetwork(null)
+        model.defaultNetwork(ShadowNetwork.newInstance(102))
+        main.idleFor(Duration.ofSeconds(1))
+        val retry = model.selected.value!!
+        assertNotSame(original, retry)
+        retry.state.value = ShellState.Locked
+        main.idleFor(Duration.ofSeconds(30))
+        assertEquals(ShellState.Locked, retry.state.value)
+        retry.state.value = ShellState.Connecting
+        main.idleFor(Duration.ofSeconds(16))
+        assertTrue(retry.state.value is ShellState.Ended)
+        main.idleFor(Duration.ofSeconds(60))
+        assertSame(retry, model.selected.value)
+        assertEquals(original.layout.value, retry.restoring)
+    }
+
+    @Test fun losingNetworkDuringUnlockRetiresThePromptAndRestartsWhenOnline() {
+        val main = shadowOf(Looper.getMainLooper())
+        model.defaultNetwork(ShadowNetwork.newInstance(101))
+        val original = open(first.copy(keyId = "key"))
+        model.defaultNetwork(ShadowNetwork.newInstance(102))
+        main.idleFor(Duration.ofSeconds(1))
+        val retry = model.selected.value!!
+        retry.state.value = ShellState.Locked
+        model.defaultNetwork(null)
+        retry.unlock("ignored" to "ignored")
+        main.idleFor(Duration.ofSeconds(30))
+        assertEquals(ShellState.Reconnecting, retry.state.value)
+        assertSame(retry, model.selected.value)
+        model.defaultNetwork(ShadowNetwork.newInstance(103))
+        main.idleFor(Duration.ofSeconds(1))
+        val restored = model.selected.value!!
+        assertNotSame(retry, restored)
+        restored.layout.value = original.layout.value
+        restored.state.value = ShellState.Active
+        main.idleFor(Duration.ofSeconds(30))
+        assertTrue(restored.active)
+    }
+
     @Test fun automaticRetriesAreLimitedToTransientTransportErrors() {
         assertEquals(ShellState.Reconnecting, openFailure("retry Connection timed out", true))
         assertEquals(ShellState.Ended("Could not connect"), openFailure("retry Could not connect", false))
@@ -283,8 +326,10 @@ class HostSwitchTest {
             val activity = controller.get()
             val info = ReflectionHelpers.getField<Any>(activity.window.decorView, "mAttachInfo")
             ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+            controller.windowFocusChanged(true)
+            val actions = mutableListOf<String>()
             fun show(session: TerminalSession, height: Int): TerminalView {
-                val view = TerminalView(activity, session, Appearance(systemFont = true), { 0 }, {}, {})
+                val view = TerminalView(activity, session, Appearance(systemFont = true), { 0 }, {}, actions::add)
                 activity.setContentView(view)
                 view.layout(0, 0, 240, height)
                 return view
@@ -302,8 +347,26 @@ class HostSwitchTest {
             val next = model.selected.value!!
             val restored = show(next, 190)
             assertEquals("A", restored.lineAt(0))
+            fun doubleTap() {
+                repeat(2) {
+                    val now = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(now, now, action, 100f, 60f, 0)
+                        restored.onTouchEvent(event)
+                        event.recycle()
+                    }
+                }
+            }
+            val bindings = defaultGestures + (TerminalGesture.DoubleTap to GestureAction.Agent)
+            restored.bind(0, false, bindings)
+            doubleTap()
+            assertTrue(actions.isEmpty())
             next.layout.value = original.layout.value!!.copy(channel = 9)
             next.state.value = ShellState.Active
+            restored.bind(9, false, bindings)
+            doubleTap()
+            assertEquals(listOf("next_agent"), actions)
+            assertEquals("A", restored.lineAt(0))
             Shadow.extract<TestSession>(next).output('B', 9)
             assertEquals("B", restored.lineAt(0))
         }
