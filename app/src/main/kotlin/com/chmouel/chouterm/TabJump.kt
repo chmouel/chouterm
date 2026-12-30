@@ -2,6 +2,7 @@ package com.chmouel.chouterm
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -167,17 +168,17 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                                 items(space.destinations, key = { "pane:" + it.focus.encode() }) { item ->
                                     Column(Modifier.padding(start = 16.dp)) {
                                         if (item.tab.panes.size > 1 && item.pane == item.tab.panes.first()) {
-                                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                                            Row(Modifier.fillMaxWidth().combinedClickable(
+                                                onClick = { jump(item) },
+                                                onLongClickLabel = if (canRename) "Rename ${item.tab.title}" else null,
+                                                onLongClick = if (canRename) ({
+                                                    renaming = RenameTarget(space.id, item.tab.id, item.tab.title)
+                                                }) else null,
+                                            ).padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically) {
                                                 Text(item.tab.title, Modifier.weight(1f),
                                                     style = MaterialTheme.typography.labelLarge, color = colors.primary,
                                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                if (canRename) IconButton(
-                                                    onClick = { renaming = RenameTarget(space.id, item.tab.id, item.tab.title) },
-                                                    modifier = Modifier.size(36.dp),
-                                                ) {
-                                                    Glyph(R.drawable.ic_edit, "Rename ${item.tab.title}", Modifier.size(18.dp))
-                                                }
                                             }
                                         }
                                         DestinationRow(item, current == item.focus, false,
@@ -344,7 +345,11 @@ private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean,
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
         .background(if (active) colors.primaryContainer else colors.surfaceContainer),
         verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).semantics { selected = active }.clickable(onClick = open)
+        Row(Modifier.weight(1f).semantics { selected = active }.combinedClickable(
+            onClick = open,
+            onLongClickLabel = rename?.let { "Rename ${space.title}" },
+            onLongClick = rename,
+        )
             .padding(start = 14.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).background(if (active) colors.primary else colors.surfaceContainerHighest, CircleShape),
                 contentAlignment = Alignment.Center) {
@@ -366,11 +371,6 @@ private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean,
             if (attention > 0) Text(attention.toString(), Modifier.background(colors.errorContainer, CircleShape)
                 .padding(horizontal = 8.dp, vertical = 3.dp).semantics { contentDescription = "$attention need attention" },
                 style = MaterialTheme.typography.labelMedium, color = colors.onErrorContainer)
-        }
-        if (rename != null) {
-            IconButton(onClick = rename, modifier = Modifier.size(40.dp)) {
-                Glyph(R.drawable.ic_edit, "Rename ${space.title}", Modifier.size(18.dp))
-            }
         }
         if (toggle != null) {
             VerticalDivider(Modifier.height(26.dp), color = colors.outline.copy(alpha = .3f))
@@ -400,8 +400,12 @@ private fun JumpRow(title: String, subtitle: String, icon: String, active: Boole
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if (active) colors.secondaryContainer else colors.surfaceContainerLow)
-        .semantics { selected = active }.clickable(onClick = open).heightIn(min = 56.dp)
-        .padding(start = 14.dp, end = if (rename != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+        .semantics { selected = active }.combinedClickable(
+            onClick = open,
+            onLongClickLabel = rename?.let { "Rename $title" },
+            onLongClick = rename,
+        ).heightIn(min = 56.dp)
+        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (hostColor != null) Box(Modifier.size(10.dp).background(hostColor, CircleShape))
         else if (mark != null) AgentIcon(mark, Modifier.size(20.dp), describe = false)
@@ -419,10 +423,5 @@ private fun JumpRow(title: String, subtitle: String, icon: String, active: Boole
                 color = if (blocked) colors.onErrorContainer else colors.onSurfaceVariant)
         }
         if (active) Glyph(R.drawable.ic_check, "Current terminal", Modifier.padding(start = 6.dp).size(18.dp))
-        if (rename != null) {
-            IconButton(onClick = rename, modifier = Modifier.size(40.dp)) {
-                Glyph(R.drawable.ic_edit, "Rename $title", Modifier.size(18.dp))
-            }
-        }
     }
 }
