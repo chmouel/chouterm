@@ -110,6 +110,7 @@ fn switch_pane(previous: u32, next: u32) {
             {
                 old.selection = None;
                 old.clipboard();
+                let _ = old.notifications();
                 idle.insert(previous, old);
             }
             *slot = idle.remove(&next);
@@ -117,9 +118,9 @@ fn switch_pane(previous: u32, next: u32) {
     });
 }
 
-fn idle_output(packet: &[u8]) {
+fn idle_output(packet: &[u8]) -> Vec<terminal::DesktopNotification> {
     let Some((id, bytes)) = packet.split_at_checked(5) else {
-        return;
+        return Vec::new();
     };
     let channel = u32::from_le_bytes(id[1..].try_into().unwrap());
     IDLE.with_borrow_mut(|idle| {
@@ -128,8 +129,18 @@ fn idle_output(packet: &[u8]) {
             // Background output must never trigger foreground actions.
             let _ = t.replies();
             t.clipboard();
+            t.notifications()
+        } else {
+            Vec::new()
         }
-    });
+    })
+}
+
+fn notifications_json(items: Vec<terminal::DesktopNotification>) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&items).ok()
 }
 
 #[unsafe(no_mangle)]
@@ -156,10 +167,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_idleOutput(
     env: JNIEnv,
     _: JObject,
     data: JByteArray,
-) {
-    if let Ok(packet) = env.convert_byte_array(data) {
-        idle_output(&packet);
-    }
+) -> jstring {
+    let Ok(packet) = env.convert_byte_array(data) else {
+        return null_mut();
+    };
+    let Some(json) = notifications_json(idle_output(&packet)) else {
+        return null_mut();
+    };
+    env.new_string(json).map_or(null_mut(), |s| s.into_raw())
 }
 
 #[unsafe(no_mangle)]
@@ -361,6 +376,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_clipboard(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_notifications(
+    env: JNIEnv,
+    _: JObject,
+) -> jstring {
+    terminal_string(env, |t| notifications_json(t.notifications()))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_history(
     env: JNIEnv,
     _: JObject,
@@ -434,6 +457,40 @@ mod tests {
         SESSION.with_borrow_mut(|slot| {
             let frame = slot.take().unwrap().frame(true).unwrap();
             assert_eq!((frame[1], frame[7], frame[13]), (2, 1, b'B' as i32));
+        });
+    }
+
+    #[test]
+    fn pane_switching_keeps_osc_notifications_attributed_to_their_source_pane() {
+        let mut a = Terminal::new(20, 4).unwrap();
+        a.write(b"\x1b]9;from-a-before-switch\x07");
+        // Unread notification is discarded on switch so it never leaks to pane B.
+        SESSION.with_borrow_mut(|slot| *slot = Some(a));
+        switch_pane(7, 9);
+
+        let mut b = Terminal::new(20, 4).unwrap();
+        b.write(b"\x1b]9;from-b\x07");
+        assert_eq!(b.notifications().len(), 1);
+        SESSION.with_borrow_mut(|slot| *slot = Some(b));
+
+        // Idle output on pane A drains only pane A's notification and not pane B's.
+        let mut packet = vec![2];
+        packet.extend_from_slice(&7u32.to_le_bytes());
+        packet.extend_from_slice(b"\x1b]777;notify;PaneA;Done\x07");
+        let idle = idle_output(&packet);
+        assert_eq!(idle.len(), 1);
+        assert_eq!(idle[0].title, "PaneA");
+        assert_eq!(idle[0].body, "Done");
+
+        // Switching back to pane A has no leftover unread notifications.
+        switch_pane(9, 7);
+        SESSION.with_borrow_mut(|slot| {
+            let t = slot.as_mut().unwrap();
+            assert!(t.notifications().is_empty());
+        });
+        switch_pane(0, 9);
+        SESSION.with_borrow_mut(|slot| {
+            slot.take();
         });
     }
 }

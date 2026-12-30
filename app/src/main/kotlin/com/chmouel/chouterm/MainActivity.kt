@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -66,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -108,21 +110,32 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        model.setForeground(true)
     }
 
     override fun onPause() {
         resumed = false
+        model.setForeground(false)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) model.setOverlayOpen(false)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        model.openAlert(intent)
         model.transfers.receive(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) model.transfers.receive(intent)
+        if (savedInstanceState == null) {
+            model.openAlert(intent)
+            model.transfers.receive(intent)
+        }
         setContent {
             val light = model.library.collectAsState().value.appearance.light
             LaunchedEffect(light) {
@@ -158,25 +171,16 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val live = current?.let { key(it.id) { it.layout.collectAsState().value } }
     val core = current?.let { live ?: it.restoring }
     val error by model.error.collectAsState()
+    val popup by model.notifications.popup.collectAsState()
+    val alertOpened by model.alertOpened.collectAsState()
     val uploadStatus by model.transfers.status.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
     var jump by remember(current, core?.channel, status) { mutableStateOf(false) }
-    if (jump && current != null) key(current, core?.channel) {
-        TabJump(model, tabs, current) { jump = false }
-    }
     var searching by remember(current, core?.channel, status) { mutableStateOf(false) }
-    if (searching && current != null) key(current, core?.channel) {
-        HistorySearch(current) { searching = false }
-    }
     var picking by remember(current, core?.channel) { mutableStateOf(false) }
+    var palette by remember(current, core?.channel, status) { mutableStateOf(false) }
+    var snippets by remember(current, core?.channel, status) { mutableStateOf(false) }
     val focused = core?.focus
-    LaunchedEffect(current, focused) {
-        if (current != null && focused != null) {
-            current.lastFocus[focused.space] = focused
-            current.lastPane[focused.space to focused.tab] = focused
-            model.rememberFocus(current, focused)
-        }
-    }
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
     var closingTab by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreTab?>(null) }
@@ -184,6 +188,42 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var moving by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreFocus?>(null) }
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var keyboardSettings by rememberSaveable { mutableStateOf(false) }
+    val fullScreenOpen = (hosts && loaded && current != null) ||
+        settings ||
+        (keyboardSettings && loaded) ||
+        (jump && current != null) ||
+        (searching && current != null) ||
+        (palette && core != null && status == ShellState.Active) ||
+        (snippets && current != null && status == ShellState.Active)
+    val overlayOpen = current == null || fullScreenOpen || showing
+    SideEffect { model.setOverlayOpen(overlayOpen) }
+    LaunchedEffect(current, focused, overlayOpen) {
+        if (current != null && focused != null) {
+            current.lastFocus[focused.space] = focused
+            current.lastPane[focused.space to focused.tab] = focused
+            model.rememberFocus(current, focused)
+            if (resumed && !overlayOpen) {
+                model.notifications.clearTarget(AlertTarget.HerdrPane(current.id, focused.terminal, focused.created))
+            }
+        }
+    }
+    var handledAlert by rememberSaveable { mutableLongStateOf(alertOpened) }
+    LaunchedEffect(alertOpened) {
+        if (alertOpened < handledAlert) {
+            handledAlert = alertOpened
+        } else if (alertOpened > handledAlert) {
+            handledAlert = alertOpened
+            hosts = false
+            settings = false
+            keyboardSettings = false
+            jump = false
+            searching = false
+            picking = false
+            palette = false
+            snippets = false
+        }
+    }
     val primary = library.primaryKeyboard
     val hasCustomKeys = library.keyboard.rows.any { it.isNotEmpty() }
     val canSwitch = library.secondaryEnabled && hasCustomKeys
@@ -193,10 +233,29 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         !hasCustomKeys && library.secondaryEnabled -> true
         else -> primary == KeyboardBar.Herdr
     }
-    var keyboardSettings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
-    if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
+    CompositionLocalProvider(
+        LocalAlertOverlay provides {
+            if (resumed) {
+                popup?.let { alert ->
+                    AlertPopup(
+                        alert = alert,
+                        light = library.appearance.light,
+                        onOpen = { model.openAlert(alert) },
+                        onDismiss = { model.dismissPopup(alert.id) },
+                    )
+                }
+            }
+        },
+    ) {
+        if (jump && current != null) key(current, core?.channel) {
+            TabJump(model, tabs, current) { jump = false }
+        }
+        if (searching && current != null) key(current, core?.channel) {
+            HistorySearch(current) { searching = false }
+        }
+        if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().height(tabHeight), verticalAlignment = Alignment.CenterVertically) {
@@ -381,8 +440,20 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     AndroidView(factory = { view },
                         update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
                         modifier = Modifier.fillMaxSize())
-                    if (resumed && status == ShellState.Active) live?.current?.let {
-                        WorkspaceName(it, hostColors[session.host.color])
+                    Column(horizontalAlignment = AbsoluteAlignment.Right) {
+                        if (resumed && !fullScreenOpen && !showing) {
+                            popup?.let { alert ->
+                                AlertPopup(
+                                    alert = alert,
+                                    light = library.appearance.light,
+                                    onOpen = { model.openAlert(alert) },
+                                    onDismiss = { model.dismissPopup(alert.id) },
+                                )
+                            }
+                        }
+                        if (resumed && status == ShellState.Active) live?.current?.let {
+                            WorkspaceName(it, hostColors[session.host.color])
+                        }
                     }
                 }
                 if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
@@ -393,8 +464,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             view.performClick()
                         }
                     }
-                    var snippets by remember { mutableStateOf(false) }
-                    var palette by remember { mutableStateOf(false) }
                     val accent = hostColors[session.host.color]
                     fun execute(command: String) {
                         palette = false
@@ -507,6 +576,21 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             }
         }
     }
+    if (resumed && showing && !fullScreenOpen) {
+        popup?.let { alert ->
+            Box(
+                Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+                contentAlignment = AbsoluteAlignment.TopRight,
+            ) {
+                AlertPopup(
+                    alert = alert,
+                    light = library.appearance.light,
+                    onOpen = { model.openAlert(alert) },
+                    onDismiss = { model.dismissPopup(alert.id) },
+                )
+            }
+        }
+    }
     if (core != null) moving?.let { source ->
         val tab = core.tabs.find { t -> t.id == source.tab && t.panes.any { core.target(t, it) == source } }
         if (tab != null && core.moveTargets.isNotEmpty()) {
@@ -592,6 +676,68 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             SelectionContainer { Text(message, Modifier.verticalScroll(rememberScrollState())) }
         },
             confirmButton = { TextButton(onClick = { model.error.value = null }) { Text("OK") } })
+    }
+    }
+}
+
+private const val closeAlertIcon = "M6 6L18 18 M18 6L6 18"
+
+@Composable
+internal fun AlertPopup(
+    alert: TerminalAlert,
+    light: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = hostColors[alert.accentIndex.coerceIn(0, hostColors.lastIndex)]
+    val surface = if (light) Color(0xffdfe7ef).copy(alpha = .94f) else Color(0xff101318).copy(alpha = .92f)
+    val ink = if (light) Color(0xff101318) else Color(0xffdfe7ef)
+    val muted = ink.copy(alpha = .72f)
+    val shape = RoundedCornerShape(14.dp)
+    val header = if (alert.title.isNotEmpty()) "${alert.sourceLabel} · ${alert.title}" else alert.sourceLabel
+    Row(
+        modifier = modifier
+            .padding(start = 12.dp, top = 12.dp, end = 12.dp)
+            .widthIn(min = 180.dp, max = 320.dp)
+            .shadow(6.dp, shape)
+            .background(surface, shape)
+            .border(1.dp, accent.copy(alpha = .6f), shape)
+            .clip(shape)
+            .clickable(onClickLabel = "Open alert", onClick = onOpen)
+            .padding(start = 12.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                header,
+                color = muted,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                alert.message,
+                color = ink,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .size(40.dp)
+                .clickable(role = Role.Button, onClick = onDismiss)
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = "Dismiss alert"
+                    onClick { onDismiss(); true }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            KeyIcon(closeAlertIcon, null, 14.dp, muted)
+        }
     }
 }
 

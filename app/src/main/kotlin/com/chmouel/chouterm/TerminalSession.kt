@@ -62,6 +62,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     @Volatile private var switching = false
     val canInput get() = active && (!host.core || (!switching && layout.value?.focus != null))
     val state = MutableStateFlow<ShellState>(ShellState.Connecting)
+    @Volatile var onAlert: ((AlertSource, AlertTarget, String, String, String, Int) -> Unit)? = null
+    @Volatile var onClosed: ((Long) -> Unit)? = null
     @Volatile private var closed = false
     @Volatile private var reader: Thread? = null
     @Volatile private var appearance: Appearance? = null
@@ -109,6 +111,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         if (state.compareAndSet(current, ShellState.Reconnecting)) {
             invalidateInput()
             stopTransport()
+            main.post { onClosed?.invoke(id) }
         }
     }
 
@@ -193,6 +196,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             else -> ShellState.Ended("Herdr disconnected")
         }
         stopTransport()
+        main.post { onClosed?.invoke(id) }
     }
 
     private fun send(bytes: ByteArray, channel: Long = layout.value?.channel ?: 0L) {
@@ -302,25 +306,66 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     }
 
     private val idleSettings = mutableMapOf<Long, Pair<Grid?, Appearance?>>()
+    private val idleFocus = mutableMapOf<Long, Pair<String, Long>>()
+
+    private fun paneLabel(current: CoreLayout?, terminal: String, created: Long): String {
+        val dest = current?.resolveTerminal(terminal, created) ?: return host.name
+        return if (dest.workspace.isNotBlank() && dest.workspace != dest.pane.title) {
+            "${dest.workspace} · ${dest.pane.title}"
+        } else {
+            dest.pane.title.ifBlank { host.name }
+        }
+    }
+
+    private fun emitOsc(target: AlertTarget, label: String, rawJson: String?) {
+        val items = decodeOscNotifications(rawJson)
+        if (items.isEmpty()) return
+        main.post {
+            if (closed) return@post
+            val callback = onAlert ?: return@post
+            for ((title, body) in items) {
+                callback(AlertSource.Terminal, target, label, title, body, host.color)
+            }
+        }
+    }
+
+    private fun idleOutput(bytes: ByteArray) {
+        if (bytes.size < 5) return
+        val channel = ((bytes[1].toInt() and 0xff) or
+            ((bytes[2].toInt() and 0xff) shl 8) or
+            ((bytes[3].toInt() and 0xff) shl 16) or
+            ((bytes[4].toInt() and 0xff) shl 24)).toLong() and 0xffffffffL
+        val raw = TerminalNative.idleOutput(bytes) ?: return
+        val (terminal, created) = idleFocus[channel] ?: return
+        val label = paneLabel(layout.value, terminal, created)
+        emitOsc(AlertTarget.HerdrPane(id, terminal, created), label, raw)
+    }
 
     private fun receive(bytes: ByteArray) {
         if (!host.core) return output(bytes)
         if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
-        if (bytes[0].toInt() == 2) return TerminalNative.idleOutput(bytes)
-        val next = try { CoreLayout.decode(bytes) } catch (_: Exception) { return end() }
+        if (bytes[0].toInt() == 2) return idleOutput(bytes)
+        val packet = try { CoreLayout.decodePacket(bytes) } catch (_: Exception) { return end() }
+        val next = packet.layout
         val reattached = state.value == ShellState.Connecting
-        val previous = layout.value?.channel ?: 0L
+        val previousLayout = layout.value
+        val previous = previousLayout?.channel ?: 0L
         val changed = next.channel != previous
         if (next.notice != null || next.focus == null) showKeyboard = false
         val cached = idleSettings.remove(next.channel)
-        for (id in idleSettings.keys - next.idle) {
-            TerminalNative.dropPane(id)
-            idleSettings.remove(id)
+        idleFocus.remove(next.channel)
+        for (channelId in idleSettings.keys - next.idle) {
+            TerminalNative.dropPane(channelId)
+            idleSettings.remove(channelId)
+            idleFocus.remove(channelId)
         }
         if (changed) {
             invalidateInput()
             val keep = previous in next.idle
-            if (keep) idleSettings[previous] = grid to appearance
+            if (keep) {
+                idleSettings[previous] = grid to appearance
+                previousLayout?.focus?.let { idleFocus[previous] = it.terminal to it.created }
+            }
             TerminalNative.switchPane(if (keep) previous else 0L, next.channel)
             // Keep the cached grid until its first frame tells the view which screen is active.
             val restored = cached?.first
@@ -331,6 +376,20 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         layout.value = next
         if (next.focus != restoring?.focus) restoring = null
         if (reattached) state.compareAndSet(ShellState.Connecting, ShellState.Active)
+        val alerts = packet.alerts.filter { next.resolveTerminal(it.terminal, it.created) != null }
+        if (alerts.isNotEmpty()) {
+            main.post {
+                if (closed) return@post
+                val callback = onAlert ?: return@post
+                for (alert in alerts) {
+                    val target = AlertTarget.HerdrPane(id, alert.terminal, alert.created)
+                    val label = paneLabel(next, alert.terminal, alert.created)
+                    val fallback = if (alert.kind == "blocked") "Agent needs attention" else "Agent finished"
+                    val message = alert.message.ifEmpty { fallback }
+                    callback(AlertSource.Agent, target, label, alert.title, message, host.color)
+                }
+            }
+        }
         if (changed || reattached) {
             // Reconcile any resize in flight during the switch. Core suppresses identical sizes.
             if (next.channel != 0L) grid?.let(::resizeRemote)
@@ -465,6 +524,22 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
 
     private fun output(bytes: ByteArray) {
         TerminalNative.write(bytes)
+        val raw = TerminalNative.notifications()
+        if (raw != null) {
+            if (!host.core) {
+                emitOsc(AlertTarget.Shell(id), host.name, raw)
+            } else {
+                val current = layout.value
+                val focus = current?.focus
+                if (focus != null) {
+                    emitOsc(
+                        AlertTarget.HerdrPane(id, focus.terminal, focus.created),
+                        paneLabel(current, focus.terminal, focus.created),
+                        raw,
+                    )
+                }
+            }
+        }
         restoring = null
         invalidate()
     }
@@ -508,6 +583,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         worker.post {
             reader?.interrupt()
             screen = null
+            idleFocus.clear()
             TerminalNative.close()
             thread.quit()
         }

@@ -17,7 +17,7 @@ fn main() {
         .header(format!("{prefix}/include/ghostty/vt.h"))
         .clang_arg(format!("-I{prefix}/include"))
         .clang_arg("-DGHOSTTY_STATIC")
-        .allowlist_type("Ghostty(TerminalScrollbar|Sys.*|Allocator|KittyGraphics.*|KittyImage.*|Image.*|MouseEncoderSize|RenderState.*|Style.*|CodepointBuffer|CellWide|ColorRgb|Clipboard.*|Point.*|Formatter.*|TerminalSemanticPrompt|TerminalScreen)")
+        .allowlist_type("Ghostty(TerminalScrollbar|Sys.*|Allocator|KittyGraphics.*|KittyImage.*|Image.*|MouseEncoderSize|RenderState.*|Style.*|CodepointBuffer|CellWide|ColorRgb|Clipboard.*|Point.*|Formatter.*|TerminalSemanticPrompt|TerminalDesktopNotification|TerminalScreen)")
         .allowlist_function("ghostty_(sys_set|alloc|kitty_graphics|snapshot|mouse|terminal|render_state|key|version|cell|style|paste|grid_ref|tracked_grid_ref|formatter|row).*")
         .allowlist_var("GHOSTTY_.*")
         .prepend_enum_name(false)

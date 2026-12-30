@@ -1,6 +1,7 @@
 package com.chmouel.chouterm
 
 import android.app.Application
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -35,7 +37,13 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     val selected = MutableStateFlow<TerminalSession?>(null)
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
+    val alertOpened = MutableStateFlow(0L)
     val transfers = Uploads(app, this, viewModelScope)
+    val notifications = NotificationDispatcher(
+        isSessionConnected = { id -> tabs.value.any { it.id == id && it.active } },
+        isTargetVisible = ::isAlertTargetVisible,
+        poster = AndroidAlertPoster(app),
+    )
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     val network = MutableStateFlow(connectivity.activeNetwork)
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -231,11 +239,91 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         return shells.firstOrNull { it.active } ?: last ?: shells.firstOrNull()
     }
 
+    private var overlayOpen = false
+
+    private fun isAlertTargetVisible(target: AlertTarget): Boolean {
+        if (overlayOpen) return false
+        val current = selected.value ?: return false
+        if (current.id != target.sessionId || !current.active) return false
+        return when (target) {
+            is AlertTarget.Shell -> true
+            is AlertTarget.HerdrPane -> {
+                val focus = current.layout.value?.focus ?: return false
+                focus.terminal == target.terminal && focus.created == target.created
+            }
+        }
+    }
+
+    private fun clearVisibleTarget() {
+        if (overlayOpen) return
+        val current = selected.value ?: return
+        if (!current.active) return
+        if (!current.host.core) {
+            notifications.clearTarget(AlertTarget.Shell(current.id))
+        } else {
+            val focus = current.layout.value?.focus ?: return
+            notifications.clearTarget(AlertTarget.HerdrPane(current.id, focus.terminal, focus.created))
+        }
+    }
+
+    fun setOverlayOpen(open: Boolean) {
+        if (overlayOpen == open) return
+        overlayOpen = open
+        if (!open && notifications.foreground) clearVisibleTarget()
+    }
+
+    fun setForeground(foreground: Boolean) {
+        notifications.setForeground(foreground)
+        if (foreground) clearVisibleTarget()
+    }
+
+    fun dismissPopup(id: Long? = null) = notifications.dismissPopup(id)
+
+    fun openAlert(intent: Intent?) {
+        val target = parseAlertIntent(intent) ?: return
+        openAlertTarget(target)
+    }
+
+    fun openAlert(alert: TerminalAlert) = openAlertTarget(alert.target)
+
+    fun openAlertTarget(target: AlertTarget): Boolean {
+        val session = tabs.value.find { it.id == target.sessionId && it.active } ?: return false
+        return when (target) {
+            is AlertTarget.Shell -> {
+                select(session)
+                notifications.clearTarget(target)
+                alertOpened.update { it + 1 }
+                true
+            }
+            is AlertTarget.HerdrPane -> {
+                val layout = session.layout.value ?: return false
+                val destination = layout.resolveTerminal(target.terminal, target.created) ?: return false
+                if (!session.selectPane(destination.focus, layout)) return false
+                select(session)
+                notifications.clearTarget(target)
+                alertOpened.update { it + 1 }
+                true
+            }
+        }
+    }
+
+    private fun bindAlerts(session: TerminalSession) {
+        session.onClosed = { notifications.discardSession(it) }
+        session.onAlert = { source, target, label, title, message, accent ->
+            val resolvedLabel = if (target is AlertTarget.Shell) {
+                val shells = tabs.value.onHost(session.host.id)
+                if (shells.size > 1) "${session.host.name} · ${shells.shellTitle(session)}" else label
+            } else label
+            notifications.dispatch(source, target, resolvedLabel, title, message, accent)
+        }
+    }
+
     fun select(session: TerminalSession?) {
         if (session != null && session !in tabs.value) return
         if (selected.value !== session) selected.value?.invalidateInput()
         if (session != null) lastSelected[session.host.id] = session
         selected.value = session
+        if (notifications.foreground) clearVisibleTarget()
     }
 
     fun rememberFocus(session: TerminalSession, focus: CoreFocus) {
@@ -288,7 +376,9 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             open(host)
             return
         }
+        notifications.discardSession(session.id)
         val next = session.replacement(host)
+        bindAlerts(next)
         tabs.value = tabs.value.toMutableList().apply { set(index, next) }
         if (lastSelected[host.id] === session) lastSelected[host.id] = next
         if (selected.value === session) select(next)
@@ -304,6 +394,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }
         val sibling = tabs.value.firstOrNull { it.host.copy(avatar = host.avatar) == host && it.active }
         val session = TerminalSession(host, sibling?.id ?: 0, resume)
+        bindAlerts(session)
         session.showKeyboard = showKeyboard
         // Keep each host's tabs together so dragging a tab never changes the host order.
         val open = tabs.value
@@ -388,6 +479,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     fun close(session: TerminalSession) {
         val index = tabs.value.indexOf(session)
         if (index < 0) return
+        notifications.discardSession(session.id)
         tabs.value -= session
         lastSelected.remove(session.host.id, session)
         if (selected.value === session) {
@@ -422,7 +514,10 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         tabs.value = emptyList()
         lastSelected.clear()
         select(null)
-        open.forEach { it.close() }
+        open.forEach {
+            notifications.discardSession(it.id)
+            it.close()
+        }
     }
 
     override fun onCleared() {

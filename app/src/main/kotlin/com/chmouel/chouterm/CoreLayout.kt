@@ -2,6 +2,19 @@ package com.chmouel.chouterm
 
 import org.json.JSONObject
 
+internal data class CoreAlert(
+    val terminal: String,
+    val created: Long,
+    val kind: String,
+    val title: String,
+    val message: String,
+)
+
+internal data class CorePacket(
+    val layout: CoreLayout,
+    val alerts: List<CoreAlert>,
+)
+
 internal data class CorePane(val id: String, val terminal: String, val title: String, val created: Long,
     val agent: String?, val status: String, val cwd: String?) {
     val attention get() = status == "blocked" || status == "done"
@@ -76,13 +89,20 @@ internal data class CoreLayout(
         return null
     }
 
+    fun resolveTerminal(terminal: String, created: Long): Destination? =
+        spaces.asSequence()
+            .flatMap { it.destinations.asSequence() }
+            .firstOrNull { it.pane.terminal == terminal && it.pane.created == created }
+
     companion object {
         private fun JSONObject.items(name: String): List<JSONObject> {
             val array = getJSONArray(name)
             return List(array.length()) { array.getJSONObject(it) }
         }
 
-        fun decode(packet: ByteArray): CoreLayout {
+        fun decode(packet: ByteArray): CoreLayout = decodePacket(packet).layout
+
+        fun decodePacket(packet: ByteArray): CorePacket {
             val root = JSONObject(packet.decodeToString(1))
             val layout = root.getJSONObject("layout")
             val spaces = layout.items("spaces").map { space ->
@@ -101,9 +121,21 @@ internal data class CoreLayout(
             }
             val idle = root.getJSONArray("idle")
             val (live, empty) = spaces.partition { it.tabs.isNotEmpty() }
-            return CoreLayout(layout.getString("space"), layout.getLong("version"), live,
+            val coreLayout = CoreLayout(layout.getString("space"), layout.getLong("version"), live,
                 focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") },
                 List(idle.length()) { idle.getLong(it) }, empty, root.getBoolean("canCreateWorkspace"))
+            val alertsArray = root.optJSONArray("alerts")
+            val alerts = if (alertsArray == null) emptyList() else List(alertsArray.length()) { i ->
+                val item = alertsArray.getJSONObject(i)
+                CoreAlert(
+                    terminal = item.getString("terminal"),
+                    created = item.getLong("created"),
+                    kind = item.getString("kind"),
+                    title = item.optString("title"),
+                    message = item.optString("message"),
+                )
+            }
+            return CorePacket(coreLayout, alerts)
         }
     }
 }

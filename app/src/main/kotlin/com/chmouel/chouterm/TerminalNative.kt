@@ -10,7 +10,7 @@ internal object TerminalNative {
     external fun configure(light: Boolean, cursor: Int, lines: Int)
     external fun switchPane(previous: Long, next: Long)
     external fun dropPane(channel: Long)
-    external fun idleOutput(packet: ByteArray)
+    external fun idleOutput(packet: ByteArray): String?
     external fun write(data: ByteArray)
     external fun mouse(x: Int, y: Int, lines: Int): ByteArray?
     external fun scroll(delta: Int): Boolean
@@ -20,6 +20,7 @@ internal object TerminalNative {
     external fun selectedText(start: Int, end: Int, cols: Int): String?
     external fun endSelection()
     external fun clipboard(): String?
+    external fun notifications(): String?
     external fun link(x: Int, y: Int): String?
     external fun history(): String?
     external fun lastOutput(): String?

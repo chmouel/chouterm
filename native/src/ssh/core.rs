@@ -1,17 +1,21 @@
 mod layout;
 use super::{Channel, ChannelMsg, Connection, Duration, Failure, Msg, PtySize, timeout};
+use crate::terminal::{
+    MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, sanitize_notification_text,
+};
 use herdr_protocol::hc::{
     documents::{APP_DOCUMENT, Document, Documents},
     endpoint,
-    events::{Decoder, Snapshot},
+    events::{Decoder, Notification, Snapshot, reported_status},
     generated::{DocGetParams, Request, Response, TerminalGetParams, TerminalKillParams},
     session::{Action, Session, StreamItem},
     terminal::Geometry,
     wire::Kind,
 };
 use layout::{Focus, Layout, document_key};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::{HashMap, VecDeque};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{Mutex, mpsc},
@@ -302,6 +306,149 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
 // Keep recent PTYs at their phone geometry. Reattaching can make a TUI
 // reflow and repaint its entire transcript on every tab switch.
 const MAX_IDLE: usize = 3;
+const MAX_HERDR_ALERTS: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AlertKind {
+    Done,
+    Blocked,
+}
+
+impl AlertKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Blocked => "blocked",
+        }
+    }
+
+    fn from_terminal(terminal: &herdr_protocol::hc::generated::Terminal) -> Option<Self> {
+        if terminal.state != "live" || terminal.address.contains('/') {
+            return None;
+        }
+        match reported_status(terminal).map(|s| s.state.as_str()) {
+            Some("done") => Some(Self::Done),
+            Some("blocked" | "error") => Some(Self::Blocked),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct HerdrAlert {
+    terminal: String,
+    created: u64,
+    kind: &'static str,
+    title: String,
+    message: String,
+}
+
+#[derive(Default)]
+struct StatusTracker {
+    states: HashMap<(String, u64), Option<AlertKind>>,
+    pending: VecDeque<HerdrAlert>,
+}
+
+impl StatusTracker {
+    fn from_snapshot(snapshot: &Snapshot) -> Self {
+        let mut tracker = Self::default();
+        tracker.reset(snapshot);
+        tracker
+    }
+
+    fn reset(&mut self, snapshot: &Snapshot) {
+        self.states.clear();
+        self.pending.clear();
+        for t in snapshot.terminals() {
+            if t.state == "live" && !t.address.contains('/') {
+                self.states
+                    .insert((t.address.clone(), t.created_ms), AlertKind::from_terminal(t));
+            }
+        }
+    }
+
+    fn observe(&mut self, notification: &Notification, snapshot: &Snapshot, old_seq: u64) {
+        match notification {
+            Notification::Missed { seq, .. } if *seq >= old_seq => {
+                self.reset(snapshot);
+            }
+            Notification::Event(ev) if ev.seq > old_seq => {
+                let Some(addr) = &ev.terminal else {
+                    return;
+                };
+                match ev.kind.as_str() {
+                    "status" => {
+                        let Some(t) = snapshot.terminal(addr) else {
+                            return;
+                        };
+                        if t.state != "live" || t.address.contains('/') {
+                            self.pending.retain(|a| a.terminal != *addr);
+                            return;
+                        }
+                        let next = AlertKind::from_terminal(t);
+                        let prev = self
+                            .states
+                            .insert((t.address.clone(), t.created_ms), next)
+                            .flatten();
+                        if next.is_none() {
+                            self.pending.retain(|a| a.terminal != *addr);
+                        } else if let Some(kind) = next
+                            && prev != Some(kind)
+                        {
+                            self.pending.retain(|a| a.terminal != *addr);
+                            let status = reported_status(t);
+                            let title = status
+                                .and_then(|s| s.title.as_deref())
+                                .map(|s| sanitize_notification_text(s, MAX_NOTIFICATION_TITLE))
+                                .unwrap_or_default();
+                            let message = status
+                                .and_then(|s| s.msg.as_deref())
+                                .map(|s| sanitize_notification_text(s, MAX_NOTIFICATION_BODY))
+                                .unwrap_or_default();
+                            if self.pending.len() >= MAX_HERDR_ALERTS {
+                                self.pending.pop_front();
+                            }
+                            self.pending.push_back(HerdrAlert {
+                                terminal: t.address.clone(),
+                                created: t.created_ms,
+                                kind: kind.as_str(),
+                                title,
+                                message,
+                            });
+                        }
+                    }
+                    "created" | "restarted" => {
+                        self.states.retain(|(a, _), _| a != addr);
+                        self.pending.retain(|a| a.terminal != *addr);
+                        if let Some(t) = snapshot.terminal(addr)
+                            && t.state == "live"
+                            && !t.address.contains('/')
+                        {
+                            self.states.insert(
+                                (t.address.clone(), t.created_ms),
+                                AlertKind::from_terminal(t),
+                            );
+                        }
+                    }
+                    "removed" | "finished" | "lost" => {
+                        self.states.retain(|(a, _), _| a != addr);
+                        self.pending.retain(|a| a.terminal != *addr);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn drain(&mut self) -> Vec<HerdrAlert> {
+        self.pending.drain(..).collect()
+    }
+
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
 
 struct IdlePane {
     focus: Focus,
@@ -314,6 +461,7 @@ struct Viewer {
     events: u32,
     decoder: Decoder,
     snapshot: Snapshot,
+    alerts: StatusTracker,
     docs: Documents,
     layout: Layout,
     focus: Option<Focus>,
@@ -342,11 +490,14 @@ impl Viewer {
         };
         let events = sub.channel.ok_or(Failure::Core)?;
         link.session.claim_channel(events)?;
+        let snapshot = Snapshot::new(*sub)?;
+        let alerts = StatusTracker::from_snapshot(&snapshot);
         let mut viewer = Self {
             idle: Vec::new(),
             events,
             decoder: Decoder::default(),
-            snapshot: Snapshot::new(*sub)?,
+            snapshot,
+            alerts,
             docs: Documents::default(),
             layout: Layout::default(),
             focus: None,
@@ -595,11 +746,13 @@ impl Viewer {
 
     async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>) -> Result<()> {
         let mut packet = vec![0];
+        let alerts = self.alerts.drain();
         let mut metadata = json!({
             "idle": self.idle.iter().map(|p| p.channel).collect::<Vec<_>>(),
             "layout": self.layout, "focus": self.focus,
             "canCreateWorkspace": self.can_create_workspace(),
-            "channel": self.channel, "notice": self.notice.take()
+            "channel": self.channel, "notice": self.notice.take(),
+            "alerts": alerts
         });
         serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
         if packet.len() > 1024 * 1024 {
@@ -649,7 +802,9 @@ impl Viewer {
                 return Err(Failure::Transport);
             };
             for event in self.decoder.push(&bytes)? {
-                let updates = self.snapshot.apply(event)?;
+                let old_seq = self.snapshot.seq();
+                let updates = self.snapshot.apply(event.clone())?;
+                self.alerts.observe(&event, &self.snapshot, old_seq);
                 fetch |= updates.refetch_documents
                     || updates
                         .documents
@@ -686,10 +841,10 @@ impl Viewer {
         if fetch {
             self.fetch(link).await?;
         }
-        if !fetch && !changed && !detached {
+        if !fetch && !changed && !detached && !self.alerts.has_pending() {
             return Ok(false);
         }
-        Ok(self.reload_layout(link).await? || detached)
+        Ok(self.reload_layout(link).await? || detached || self.alerts.has_pending())
     }
 
     async fn reload_layout<S: AsyncRead + AsyncWrite + Unpin>(
@@ -1456,5 +1611,286 @@ mod tests {
             link.session.claim_channel(channel).unwrap();
             assert_eq!(link.focus(channel, true).await.unwrap(), channel == 8);
         }
+    }
+
+    #[test]
+    fn status_tracker_alerts_on_done_and_attention_transitions_only() {
+        use herdr_protocol::hc::generated::SubscribeResult;
+
+        let terminal_json = |addr: &str, created: u64, status: Option<(&str, &str, &str)>, reported: bool| {
+            let status_val = status.map(|(state, title, msg)| {
+                json!({"state": state, "title": title, "msg": msg})
+            });
+            json!({
+                "address": addr,
+                "labels": {},
+                "argv": ["claude"],
+                "cwd": "/tmp",
+                "state": "live",
+                "created_ms": created,
+                "screen": "exact",
+                "cols": 80,
+                "rows": 24,
+                "reported": reported,
+                "status": status_val
+            })
+        };
+
+        let sub: SubscribeResult = serde_json::from_value(json!({
+            "channel": 1,
+            "seq": 10,
+            "terminals": [
+                terminal_json("t1", 100, Some(("done", "Init", "Already done")), true),
+                terminal_json("t2", 200, Some(("working", "Agent", "Running")), true),
+                terminal_json("t3", 300, None, false),
+            ]
+        }))
+        .unwrap();
+
+        let mut snapshot = Snapshot::new(sub).unwrap();
+        let mut tracker = StatusTracker::from_snapshot(&snapshot);
+        // Initial snapshot is baseline: no alerts emitted.
+        assert!(tracker.drain().is_empty());
+
+        let mut push = |notification: Notification| -> Vec<HerdrAlert> {
+            let old = snapshot.seq();
+            snapshot.apply(notification.clone()).unwrap();
+            tracker.observe(&notification, &snapshot, old);
+            tracker.drain()
+        };
+
+        let status_event = |seq: u64, addr: &str, state: &str, title: &str, msg: &str| {
+            Notification::Event(herdr_protocol::hc::events::Event {
+                seq,
+                kind: "status".into(),
+                terminal: Some(addr.into()),
+                machine: None,
+                data: json!({
+                    "reported": true,
+                    "records": {},
+                    "status": {"state": state, "title": title, "msg": msg}
+                }),
+            })
+        };
+
+        // Repeat done report on t1 (already done in initial snapshot) is ignored.
+        assert!(push(status_event(11, "t1", "done", "Init", "Still done")).is_empty());
+
+        // Turn counter advance alone produces no alert.
+        assert!(
+            push(Notification::Event(herdr_protocol::hc::events::Event {
+                seq: 12,
+                kind: "turn".into(),
+                terminal: Some("t2".into()),
+                machine: None,
+                data: json!({"turn": 5}),
+            }))
+            .is_empty()
+        );
+
+        // t2 enters done -> alerts done.
+        assert_eq!(
+            push(status_event(13, "t2", "done", "Claude", "Finished patch")),
+            vec![HerdrAlert {
+                terminal: "t2".into(),
+                created: 200,
+                kind: "done",
+                title: "Claude".into(),
+                message: "Finished patch".into(),
+            }]
+        );
+
+        // Repeat done report on t2 is ignored.
+        assert!(push(status_event(14, "t2", "done", "Claude", "Finished patch")).is_empty());
+
+        // Unattached pane t3 enters blocked -> alerts blocked.
+        assert_eq!(
+            push(status_event(15, "t3", "blocked", "Codex", "Needs approval")),
+            vec![HerdrAlert {
+                terminal: "t3".into(),
+                created: 300,
+                kind: "blocked",
+                title: "Codex".into(),
+                message: "Needs approval".into(),
+            }]
+        );
+
+        // Transitioning blocked -> error stays in the same attention state -> no re-alert.
+        assert!(push(status_event(16, "t3", "error", "Codex", "Tool failed")).is_empty());
+
+        // Leaving attention (working) then entering error alerts blocked (attention).
+        assert!(push(status_event(17, "t3", "working", "Codex", "Retrying")).is_empty());
+        assert_eq!(
+            push(status_event(18, "t3", "error", "Codex", "Failed again")),
+            vec![HerdrAlert {
+                terminal: "t3".into(),
+                created: 300,
+                kind: "blocked",
+                title: "Codex".into(),
+                message: "Failed again".into(),
+            }]
+        );
+
+        // Recovery snapshot (Missed) resets baseline and emits no alert,
+        // and suppresses subsequent repeat reports.
+        let recovery_t2 = serde_json::from_value(terminal_json(
+            "t2",
+            200,
+            Some(("blocked", "Claude", "Waiting")),
+            true,
+        ))
+        .unwrap();
+        assert!(
+            push(Notification::Missed {
+                seq: 25,
+                terminals: vec![recovery_t2],
+            })
+            .is_empty()
+        );
+        assert!(push(status_event(26, "t2", "blocked", "Claude", "Still waiting")).is_empty());
+        assert_eq!(
+            push(status_event(27, "t2", "done", "Claude", "All done")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn status_tracker_prunes_stale_pending_alerts_before_drain() {
+        use herdr_protocol::hc::generated::SubscribeResult;
+
+        let terminal_json = |addr: &str, created: u64, status: Option<(&str, &str, &str)>| {
+            let status_val = status
+                .map(|(state, title, msg)| json!({"state": state, "title": title, "msg": msg}));
+            json!({
+                "address": addr,
+                "labels": {},
+                "argv": ["claude"],
+                "cwd": "/tmp",
+                "state": "live",
+                "created_ms": created,
+                "screen": "exact",
+                "cols": 80,
+                "rows": 24,
+                "reported": status.is_some(),
+                "status": status_val
+            })
+        };
+
+        let sub: SubscribeResult = serde_json::from_value(json!({
+            "channel": 1,
+            "seq": 1,
+            "terminals": [
+                terminal_json("t1", 100, Some(("working", "A", "run"))),
+                terminal_json("t2", 200, Some(("working", "B", "run"))),
+                terminal_json("t3", 300, Some(("working", "C", "run"))),
+                terminal_json("t4", 400, Some(("working", "D", "run"))),
+            ]
+        }))
+        .unwrap();
+
+        let mut snapshot = Snapshot::new(sub).unwrap();
+        let mut tracker = StatusTracker::from_snapshot(&snapshot);
+
+        fn observe(snapshot: &mut Snapshot, tracker: &mut StatusTracker, notification: Notification) {
+            let old = snapshot.seq();
+            snapshot.apply(notification.clone()).unwrap();
+            tracker.observe(&notification, snapshot, old);
+        }
+
+        let status_event = |seq: u64, addr: &str, state: &str| {
+            Notification::Event(herdr_protocol::hc::events::Event {
+                seq,
+                kind: "status".into(),
+                terminal: Some(addr.into()),
+                machine: None,
+                data: json!({
+                    "reported": true,
+                    "records": {},
+                    "status": {"state": state, "title": addr, "msg": state}
+                }),
+            })
+        };
+
+        // Queue alerts for t1..t4 before draining.
+        observe(&mut snapshot, &mut tracker, status_event(2, "t1", "done"));
+        observe(&mut snapshot, &mut tracker, status_event(3, "t2", "done"));
+        observe(&mut snapshot, &mut tracker, status_event(4, "t3", "blocked"));
+        observe(&mut snapshot, &mut tracker, status_event(5, "t4", "done"));
+
+        // t1 resumes working -> its pending alert is pruned.
+        observe(&mut snapshot, &mut tracker, status_event(6, "t1", "working"));
+        // t2 finishes -> its pending alert is pruned.
+        observe(
+            &mut snapshot,
+            &mut tracker,
+            Notification::Event(herdr_protocol::hc::events::Event {
+                seq: 7,
+                kind: "finished".into(),
+                terminal: Some("t2".into()),
+                machine: None,
+                data: json!({
+                    "reason": "exited",
+                    "exit_code": 0,
+                    "signal": null,
+                    "finished_ms": 1000
+                }),
+            }),
+        );
+        // t3 restarts -> its pending alert is pruned.
+        observe(
+            &mut snapshot,
+            &mut tracker,
+            Notification::Event(herdr_protocol::hc::events::Event {
+                seq: 8,
+                kind: "restarted".into(),
+                terminal: Some("t3".into()),
+                machine: None,
+                data: terminal_json("t3", 301, None),
+            }),
+        );
+
+        // Only t4's alert remains.
+        let remaining = tracker.drain();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].terminal, "t4");
+
+        // Queue a new alert on t1, then receive Missed -> pending alerts are cleared.
+        observe(&mut snapshot, &mut tracker, status_event(9, "t1", "done"));
+        assert!(tracker.has_pending());
+        let recovery_t1 = serde_json::from_value(terminal_json("t1", 100, None)).unwrap();
+        observe(
+            &mut snapshot,
+            &mut tracker,
+            Notification::Missed {
+                seq: 20,
+                terminals: vec![recovery_t1],
+            },
+        );
+        assert!(!tracker.has_pending());
+        assert!(tracker.drain().is_empty());
+
+        // Queue an alert on t1, then transition directly from done -> blocked before drain -> only latest remains.
+        observe(&mut snapshot, &mut tracker, status_event(21, "t1", "done"));
+        observe(&mut snapshot, &mut tracker, status_event(22, "t1", "blocked"));
+        let replaced = tracker.drain();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].terminal, "t1");
+        assert_eq!(replaced[0].kind, "blocked");
+
+        // Queue an alert on t1, then remove it -> pending alert is pruned.
+        observe(&mut snapshot, &mut tracker, status_event(23, "t1", "done"));
+        assert!(tracker.has_pending());
+        observe(
+            &mut snapshot,
+            &mut tracker,
+            Notification::Event(herdr_protocol::hc::events::Event {
+                seq: 24,
+                kind: "removed".into(),
+                terminal: Some("t1".into()),
+                machine: None,
+                data: json!({}),
+            }),
+        );
+        assert!(tracker.drain().is_empty());
     }
 }

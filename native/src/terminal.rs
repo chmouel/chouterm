@@ -1,4 +1,7 @@
 mod actions;
+pub(crate) use actions::{
+    DesktopNotification, MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, sanitize_notification_text,
+};
 mod images;
 mod mouse;
 use crate::vt::*;
@@ -110,6 +113,11 @@ impl Terminal {
                 t.term,
                 GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
                 actions::prompt as *const c_void,
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION,
+                actions::notification as *const c_void,
             ))?;
             let images = images::STORAGE_LIMIT;
             check(ghostty_terminal_set(

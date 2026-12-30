@@ -1,15 +1,69 @@
 use super::*;
+use serde::Serialize;
 use std::collections::VecDeque;
 use std::ptr::null_mut;
 
 const MAX_COPY: usize = 256 * 1024;
+const MAX_NOTIFICATIONS: usize = 16;
+pub(crate) const MAX_NOTIFICATION_TITLE: usize = 120;
+pub(crate) const MAX_NOTIFICATION_BODY: usize = 240;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DesktopNotification {
+    pub title: String,
+    pub body: String,
+}
 
 #[derive(Default)]
 pub(super) struct Actions {
     pub clipboard: Option<String>,
+    pub notifications: VecDeque<DesktopNotification>,
     start: Option<Marker>,
     end: Option<Marker>,
     end_inclusive: bool,
+}
+
+fn invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+pub(crate) fn sanitize_notification_text(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    let mut pending_space = false;
+    for c in raw.chars() {
+        if invisible_format(c) {
+            continue;
+        }
+        if matches!(c, '\r' | '\n' | '\t') || c.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if c.is_control() {
+            continue;
+        }
+        let need = 1 + usize::from(pending_space);
+        if count + need > max_chars {
+            break;
+        }
+        if pending_space {
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        out.push(c);
+        count += 1;
+    }
+    out
 }
 
 // The terminal owns the screen. Tracked references survive scroll and reflow
@@ -147,6 +201,35 @@ pub(super) unsafe extern "C" fn clipboard(
     }
 }
 
+pub(super) unsafe extern "C" fn notification(
+    _: GhosttyTerminal,
+    data: *mut c_void,
+    request: *const GhosttyTerminalDesktopNotification,
+) {
+    if request.is_null() {
+        return;
+    }
+    let request = unsafe { &*request };
+    let decode = |s: GhosttyString, limit: usize| -> String {
+        if s.len == 0 || s.ptr.is_null() {
+            return String::new();
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
+        sanitize_notification_text(&String::from_utf8_lossy(bytes), limit)
+    };
+    let title = decode(request.title, MAX_NOTIFICATION_TITLE);
+    let body = decode(request.body, MAX_NOTIFICATION_BODY);
+    if title.is_empty() && body.is_empty() {
+        return;
+    }
+    let mut state = unsafe { &*data.cast::<RefCell<Replies>>() }.borrow_mut();
+    let queue = &mut state.actions.notifications;
+    if queue.len() >= MAX_NOTIFICATIONS {
+        queue.pop_front();
+    }
+    queue.push_back(DesktopNotification { title, body });
+}
+
 unsafe extern "C" fn read_text(data: *mut c_void, _: GhosttyString, writer: GhosttyWriter) -> bool {
     let text = unsafe { &*data.cast::<GhosttyString>() };
     writer
@@ -206,6 +289,15 @@ impl Terminal {
 
     pub fn clipboard(&self) -> Option<String> {
         self.replies.borrow_mut().actions.clipboard.take()
+    }
+
+    pub fn notifications(&self) -> Vec<DesktopNotification> {
+        self.replies
+            .borrow_mut()
+            .actions
+            .notifications
+            .drain(..)
+            .collect()
     }
 
     fn grid_ref(&self, at: GhosttyPoint) -> Result<GhosttyGridRef> {
@@ -539,5 +631,88 @@ mod tests {
         assert_eq!(t.last_output().unwrap(), "abcdefghi\nline2");
         t.write(b"\x1b]133;B\x07cmd\r\n\x1b]133;C\x07new\x1b]133;D\x07$ ");
         assert_eq!(t.last_output().unwrap(), "new");
+    }
+
+    #[test]
+    fn osc9_and_osc777_support_split_bel_and_st_and_ignore_progress_and_bells() {
+        let mut t = Terminal::new(40, 4).unwrap();
+        // Split OSC 9 with BEL terminator
+        t.write(b"\x1b]9;Build ");
+        assert!(t.notifications().is_empty());
+        t.write(b"finished\x07");
+        assert_eq!(
+            t.notifications(),
+            vec![DesktopNotification {
+                title: String::new(),
+                body: "Build finished".into(),
+            }]
+        );
+        assert!(t.notifications().is_empty());
+
+        // Split OSC 9 with ST terminator
+        t.write(b"\x1b]9;Tests ");
+        assert!(t.notifications().is_empty());
+        t.write(b"passed\x1b\\");
+        assert_eq!(
+            t.notifications(),
+            vec![DesktopNotification {
+                title: String::new(),
+                body: "Tests passed".into(),
+            }]
+        );
+
+        // Split OSC 777 with BEL and ST terminators
+        t.write(b"\x1b]777;notify;Agent;Ready ");
+        assert!(t.notifications().is_empty());
+        t.write(b"now\x07\x1b]777;notify;Build;All ");
+        t.write(b"green\x1b\\");
+        assert_eq!(
+            t.notifications(),
+            vec![
+                DesktopNotification {
+                    title: "Agent".into(),
+                    body: "Ready now".into(),
+                },
+                DesktopNotification {
+                    title: "Build".into(),
+                    body: "All green".into(),
+                },
+            ]
+        );
+
+        // OSC 9;4 progress sequences and standalone bells produce no alert
+        t.write(b"\x1b]9;4;1;50\x07\x1b]9;4;0\x1b\\\x07\x07");
+        assert!(t.notifications().is_empty());
+    }
+
+    #[test]
+    fn notifications_sanitize_remote_text_and_bound_pending_queue() {
+        assert_eq!(
+            sanitize_notification_text("\u{202E}Title\t\nLine", 120),
+            "Title Line"
+        );
+        assert_eq!(sanitize_notification_text("hello world", 6), "hello");
+        assert_eq!(sanitize_notification_text("hello world", 7), "hello w");
+        assert_eq!(sanitize_notification_text("a b", 2), "a");
+        let mut t = Terminal::new(40, 4).unwrap();
+        t.write("\x1b]777;notify;\u{202E}Title;\u{2066}Body\x01  text\x07".as_bytes());
+        assert_eq!(
+            t.notifications(),
+            vec![DesktopNotification {
+                title: "Title".into(),
+                body: "Body text".into(),
+            }]
+        );
+
+        for i in 0..(MAX_NOTIFICATIONS + 4) {
+            t.write(format!("\x1b]9;msg-{i}\x07").as_bytes());
+        }
+        let drained = t.notifications();
+        assert_eq!(drained.len(), MAX_NOTIFICATIONS);
+        assert_eq!(drained.first().unwrap().body, "msg-4");
+        assert_eq!(
+            drained.last().unwrap().body,
+            format!("msg-{}", MAX_NOTIFICATIONS + 3)
+        );
     }
 }

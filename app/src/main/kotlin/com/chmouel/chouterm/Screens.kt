@@ -8,6 +8,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -72,9 +74,12 @@ internal fun ChouTheme(light: Boolean, content: @Composable () -> Unit) {
 internal fun Glyph(@DrawableRes id: Int, label: String?, modifier: Modifier = Modifier) =
     Icon(painterResource(id), label, modifier)
 
+internal val LocalAlertOverlay = compositionLocalOf<@Composable BoxScope.() -> Unit> { {} }
+
 /** Full-screen window above the terminal, so it takes input focus away from it. */
 @Composable
 internal fun FullScreen(dismiss: () -> Unit, secure: Boolean = false, content: @Composable () -> Unit) {
+    val alertOverlay = LocalAlertOverlay.current
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false,
         securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) {
@@ -88,7 +93,18 @@ internal fun FullScreen(dismiss: () -> Unit, secure: Boolean = false, content: @
                 }
             }
         }
-        content()
+        Box(Modifier.fillMaxSize()) {
+            content()
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .imePadding(),
+                contentAlignment = AbsoluteAlignment.TopRight,
+            ) {
+                alertOverlay()
+            }
+        }
     }
 }
 
