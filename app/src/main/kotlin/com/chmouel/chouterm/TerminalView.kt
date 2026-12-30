@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -195,7 +196,10 @@ internal class TerminalView(
         setDefaultFocusHighlightEnabled(false)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = connect()
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        dismissWheel()
+        connect()
+    }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
@@ -733,6 +737,34 @@ internal class TerminalView(
         }
     }
 
+    var wheel by mutableStateOf<WheelRequest?>(null)
+        private set
+
+    fun dismissWheel() {
+        wheel = null
+    }
+
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && wheel?.target?.current() == true) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dismissWheel()
+            return true
+        }
+        return super.onKeyPreIme(keyCode, event)
+    }
+
+    private fun finishTap(tap: TwoFingerTap) {
+        if (!tap.target.current() || !hasWindowFocus() || !acceptsInput()) return
+        val action = bindings.getValue(TerminalGesture.TwoTap)
+        if (action != GestureAction.Wheel) {
+            action.command(true)?.let(::runGesture)
+            return
+        }
+        val cursor = if (cursorX >= 0 && cursorY >= 0) topInset + cursorY * cellHeight else null
+        val bounds = wheelBounds(width, height, density, tap.center, cursor, cellHeight) ?: return
+        wheel = WheelRequest(tap.target, bounds)
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     private val touches = object : GestureDetector.SimpleOnGestureListener(), Runnable {
         private val slop = ViewConfiguration.get(context).scaledDoubleTapSlop
         private var pending: Runnable? = null
@@ -754,6 +786,7 @@ internal class TerminalView(
         fun canGesture() = validStart() && (canInspect() || acceptsInput())
 
         fun cancel() {
+            dismissWheel()
             stopScroll()
             pending?.let { removeCallbacks(it) }
             pending = null
@@ -875,6 +908,8 @@ internal class TerminalView(
 
     private var previewSize = style.size.toFloat()
     private var zooming = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var twoFingerTap: TwoFingerTap? = null
     private var twoFingerSwipe: TwoFingerSwipe? = null
     private var threeFingerSwipe: ThreeFingerSwipe? = null
     private var threeFingerActive = false
@@ -883,6 +918,7 @@ internal class TerminalView(
 
     private fun cancelZoom() {
         zooming = false
+        twoFingerTap = null
         twoFingerSwipe = null
         threeFingerSwipe = null
         threeFingerActive = false
@@ -894,6 +930,7 @@ internal class TerminalView(
     private val zoom = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
             if (!zooming || !canInspect() || twoFingerSwipe?.swiping == true || threeFingerActive) return false
+            twoFingerTap = null
             twoFingerSwipe = null
             return true
         }
@@ -916,12 +953,20 @@ internal class TerminalView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
         if (selectionTouch) return selection?.touch(event) ?: true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            twoFingerTap = if (acceptsInput() && bindings[TerminalGesture.TwoTap] != GestureAction.Off)
+                TwoFingerTap(event, session.inputTarget(), touchSlop) else null
+        } else if (twoFingerTap?.track(event) == false) twoFingerTap = null
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2 && !zooming) {
                 val valid = touches.validStart() && hasWindowFocus() && !picking && drawFrame != null
+                val tap = twoFingerTap
                 touches.cancel()
                 zooming = valid
-                if (valid) twoFingerSwipe = TwoFingerSwipe(event, density, bindings)
+                if (valid) {
+                    twoFingerTap = tap
+                    twoFingerSwipe = TwoFingerSwipe(event, density, bindings)
+                }
             } else if (event.pointerCount == 3 && zooming && !threeFingerActive) {
                 twoFingerSwipe = null
                 previewSize = style.size.toFloat()
@@ -943,6 +988,7 @@ internal class TerminalView(
         if (!threeFingerActive) zoom.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP && zooming) {
             val action = threeFingerSwipe?.action ?: twoFingerSwipe?.action
+            val tap = twoFingerTap?.takeUnless { twoFingerSwipe?.swiping == true }
             val wasThreeFinger = threeFingerActive
             twoFingerSwipe = null
             threeFingerSwipe = null
@@ -954,7 +1000,10 @@ internal class TerminalView(
             } else if (!wasThreeFinger && canInspect() && hasWindowFocus() && size != style.size) {
                 zooming = false
                 changeSize(size)
-            } else cancelZoom()
+            } else {
+                cancelZoom()
+                if (tap != null && tap.paired && !wasThreeFinger) finishTap(tap)
+            }
         }
         val handled = gestures.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) touches.finishSwipe(event)

@@ -73,6 +73,7 @@ internal data class Library(
     val secondaryEnabled: Boolean = true,
     val backgroundMinutes: Int = BackgroundSessions.DEFAULT_MINUTES,
     val gestures: Map<TerminalGesture, GestureAction> = defaultGestures,
+    val wheel: List<WheelAction> = defaultWheel,
 ) {
     val usesPin get() = keys.any { it.protection == KeyProtection.Pin }
     val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
@@ -108,6 +109,7 @@ internal class Hosts(private val context: Context) {
         val keys = data.optJSONArray("keys") ?: JSONArray()
         val snippets = data.optJSONArray("snippets") ?: JSONArray()
         val gestures = data.optJSONObject("gestures")
+        val wheel = data.optJSONArray("wheel")
         val keyboard = data.optString("keyboard").takeIf { it.isNotBlank() }?.let {
             KeyboardLayout.parse(it, KeySize.valueOf(data.getString("keySize")), data.getString("prefix"))
         } ?: KeyboardLayout.default
@@ -130,7 +132,10 @@ internal class Hosts(private val context: Context) {
                 .takeIf { it >= BackgroundSessions.UNLIMITED } ?: BackgroundSessions.DEFAULT_MINUTES,
             TerminalGesture.entries.associateWith { gesture ->
                 val action = gestures?.optString(gesture.name)
-                GestureAction.entries.find { it.name == action } ?: gesture.default
+                gesture.actions.find { it.name == action } ?: gesture.default
+            },
+            defaultWheel.mapIndexed { index, fallback ->
+                WheelAction.entries.find { it.name == wheel?.optString(index) } ?: fallback
             })
     }
 
@@ -155,6 +160,7 @@ internal class Hosts(private val context: Context) {
             JSONObject().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
                 .put("backgroundMinutes", library.backgroundMinutes)
                 .put("gestures", JSONObject(library.gestures.entries.associate { it.key.name to it.value.name }))
+                .put("wheel", JSONArray(library.wheel.map { it.name }))
                 .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)

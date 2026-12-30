@@ -21,6 +21,7 @@ You can change or disable these defaults in **Settings** under **Gestures**.
 
 | Other gestures | What they do |
 | --- | --- |
+| Tap the terminal with two fingers | Open the action wheel. Hold a slice to change its shortcut. |
 | Swipe left or right with three fingers | Switch between live Herdr agents on the current host |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |

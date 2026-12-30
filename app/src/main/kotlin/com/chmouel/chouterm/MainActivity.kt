@@ -553,6 +553,39 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             }
         }
     }
+    val view = terminalView
+    val request = view?.wheel
+    val wheelAllowed = status == ShellState.Active && resumed && !overlayOpen
+    if (request != null && (!wheelAllowed || !request.target.current(model))) {
+        SideEffect { if (view.wheel === request) view.dismissWheel() }
+    } else if (wheelAllowed) {
+        val epoch by current.inputEpoch.collectAsState()
+        var editing by remember(current, live?.channel, epoch) { mutableStateOf<Int?>(null) }
+        if (request != null) {
+            val target = request.target
+            ActionWheel(view, request, library.wheel, hostColors[current.host.color],
+                enabled = { it.available(live, tabs.size, uploadStatus != null) },
+                edit = { if (target.current(model)) editing = it }) { action ->
+                if (!target.current(model) ||
+                    !action.available(current.layout.value, tabs.size, model.transfers.status.value != null)) return@ActionWheel
+                when (action) {
+                    WheelAction.NewTab -> model.navigate(current, "new_tab")
+                    WheelAction.Workspaces -> jump = true
+                    WheelAction.Search -> searching = true
+                    WheelAction.CopyOutput -> view.copyLastOutput()
+                    WheelAction.Upload -> pickFile(UploadSource.Files, target)
+                    WheelAction.Hosts -> hosts = true
+                    WheelAction.Keyboard -> view.press(target, "keyboard", library.keyboard.prefix)
+                    WheelAction.Snippets -> snippets = true
+                    WheelAction.NextTab -> model.navigate(current, "next_tab")
+                    WheelAction.NextPane -> model.navigate(current, "next_pane")
+                    WheelAction.NextAgent -> model.navigate(current, "next_agent")
+                    WheelAction.Commands -> palette = true
+                }
+            }
+        }
+        editing?.let { slot -> WheelPicker(library.wheel, slot, model::wheel) { editing = null } }
+    }
     if (showing) {
         BackHandler { picking = false }
         Box(Modifier.fillMaxSize().clickable { picking = false }.safeDrawingPadding().imePadding()

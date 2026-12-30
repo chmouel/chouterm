@@ -128,11 +128,15 @@ class HostsTest {
             TerminalGesture.TwoVertical to GestureAction.Off,
             TerminalGesture.ThreeHorizontal to GestureAction.Workspace,
             TerminalGesture.DoubleTap to GestureAction.Tab,
+            TerminalGesture.TwoTap to GestureAction.Off,
         )
-        store.save(Library(gestures = gestures))
+        val wheel = defaultWheel.reversed().toMutableList().apply { set(2, WheelAction.Snippets) }
+        store.save(Library(gestures = gestures, wheel = wheel))
+        assertEquals(wheel, store.load().wheel)
         assertEquals(gestures, store.load().gestures)
         store.save(Library())
         assertEquals(defaultGestures, store.load().gestures)
+        assertEquals(defaultWheel, store.load().wheel)
     }
 
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {

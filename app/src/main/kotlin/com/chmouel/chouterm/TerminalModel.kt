@@ -116,6 +116,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun keyboard(value: KeyboardLayout) = update(library.value.copy(keyboard = value))
 
+    fun wheel(value: List<WheelAction>) = update(library.value.copy(wheel = value))
     fun gestures(value: Map<TerminalGesture, GestureAction>) = update(library.value.copy(gestures = value))
 
     fun toggleWorkspace(hostId: String, spaceId: String) = update(library.value.toggleWorkspace(hostId, spaceId))

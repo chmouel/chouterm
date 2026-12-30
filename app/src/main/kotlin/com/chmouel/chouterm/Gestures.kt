@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -23,10 +24,11 @@ internal enum class GestureAction(val swipe: String, val tap: String = swipe) {
     Host("Switch hosts", "Next host"),
     Agent("Switch agents", "Next agent"),
     Keyboard("Toggle keyboard"),
+    Wheel("Action wheel"),
     Off("Off");
 
     fun command(forward: Boolean): String? = when (this) {
-        Off -> null
+        Off, Wheel -> null
         Keyboard -> "keyboard"
         else -> (if (forward) "next_" else "prev_") + name.lowercase()
     }
@@ -37,16 +39,21 @@ internal enum class TerminalGesture(val label: String, @DrawableRes val image: I
     TwoHorizontal("Two fingers · Left or right", R.drawable.gesture_two_horizontal, GestureAction.Workspace),
     TwoVertical("Two fingers · Up or down", R.drawable.gesture_two_vertical, GestureAction.Host),
     ThreeHorizontal("Three fingers · Left or right", null, GestureAction.Agent),
-    DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Keyboard);
+    DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Keyboard),
+    TwoTap("Two-finger tap", null, GestureAction.Wheel);
 
-    fun describe(action: GestureAction) = if (this == DoubleTap) action.tap else action.swipe
+    val actions get() = GestureAction.entries.filter { it != GestureAction.Wheel || this == TwoTap }
+
+    fun describe(action: GestureAction) = if (this == DoubleTap || this == TwoTap) action.tap else action.swipe
 }
 
 internal val defaultGestures = TerminalGesture.entries.associateWith { it.default }
 
 @Composable
-internal fun GestureSettings(bindings: Map<TerminalGesture, GestureAction>,
-    save: (Map<TerminalGesture, GestureAction>) -> Unit, dismiss: () -> Unit) {
+internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, GestureAction>) -> Unit,
+    saveWheel: (List<WheelAction>) -> Unit, accent: Color, dismiss: () -> Unit) {
+    val bindings = library.gestures
+    var wheelSettings by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<TerminalGesture?>(null) }
     FullScreen(dismiss) {
         Page("Gestures", dismiss) {
@@ -69,6 +76,9 @@ internal fun GestureSettings(bindings: Map<TerminalGesture, GestureAction>,
                                     color = if (action == GestureAction.Off) MaterialTheme.colorScheme.onSurfaceVariant
                                         else MaterialTheme.colorScheme.primary)
                             }
+                            if (gesture == TerminalGesture.TwoTap) {
+                                TextButton(onClick = { wheelSettings = true }) { Text("Edit wheel") }
+                            }
                             Glyph(R.drawable.ic_chevron_right, null)
                         }
                     }
@@ -81,10 +91,11 @@ internal fun GestureSettings(bindings: Map<TerminalGesture, GestureAction>,
             }
         }
     }
+    if (wheelSettings) WheelSettings(library.wheel, accent, saveWheel) { wheelSettings = false }
     editing?.let { gesture ->
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(gesture.label) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                for (action in GestureAction.entries) {
+                for (action in gesture.actions) {
                     val selected = bindings[gesture] == action
                     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(selected, role = Role.RadioButton) {
                         save(bindings + (gesture to action))
