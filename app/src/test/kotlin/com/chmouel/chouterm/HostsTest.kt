@@ -130,7 +130,11 @@ class HostsTest {
             TerminalGesture.DoubleTap to GestureAction.Tab,
             TerminalGesture.TwoTap to GestureAction.Off,
         )
-        val wheel = defaultWheel.reversed().toMutableList().apply { set(2, WheelAction.Snippets) }
+        val wheel = defaultWheel.reversed().toMutableList().apply {
+            set(2, WheelAction.Snippets)
+            set(3, WheelAction(key = ToolbarKey(KeyAction.Literal("hello"), label = "Say hello")))
+            set(4, WheelAction(key = ToolbarKey(KeyAction.Shortcut(listOf(KeyStep("a", modifierBits.getValue("ctrl")))))))
+        }
         store.save(Library(gestures = gestures, wheel = wheel))
         assertEquals(wheel, store.load().wheel)
         assertEquals(gestures, store.load().gestures)

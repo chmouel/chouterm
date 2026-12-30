@@ -34,13 +34,13 @@ internal enum class GestureAction(val swipe: String, val tap: String = swipe) {
     }
 }
 
-internal enum class TerminalGesture(val label: String, @DrawableRes val image: Int?, val default: GestureAction) {
+internal enum class TerminalGesture(val label: String, @DrawableRes val image: Int, val default: GestureAction) {
     OneHorizontal("One finger · Left or right", R.drawable.gesture_swipe, GestureAction.Tab),
     TwoHorizontal("Two fingers · Left or right", R.drawable.gesture_two_horizontal, GestureAction.Workspace),
     TwoVertical("Two fingers · Up or down", R.drawable.gesture_two_vertical, GestureAction.Host),
-    ThreeHorizontal("Three fingers · Left or right", null, GestureAction.Agent),
+    ThreeHorizontal("Three fingers · Left or right", R.drawable.gesture_three_horizontal, GestureAction.Agent),
     DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Keyboard),
-    TwoTap("Two-finger tap", null, GestureAction.Wheel);
+    TwoTap("Two-finger tap", R.drawable.gesture_two_tap, GestureAction.Wheel);
 
     val actions get() = GestureAction.entries.filter { it != GestureAction.Wheel || this == TwoTap }
 
@@ -66,9 +66,7 @@ internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, Gestu
                         color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            gesture.image?.let {
-                                Image(painterResource(it), null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium))
-                            }
+                            Image(painterResource(gesture.image), null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(gesture.label, style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -76,22 +74,23 @@ internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, Gestu
                                     color = if (action == GestureAction.Off) MaterialTheme.colorScheme.onSurfaceVariant
                                         else MaterialTheme.colorScheme.primary)
                             }
-                            if (gesture == TerminalGesture.TwoTap) {
-                                TextButton(onClick = { wheelSettings = true }) { Text("Edit wheel") }
-                            }
                             Glyph(R.drawable.ic_chevron_right, null)
                         }
                     }
                 }
                 Text("Swipe left or up to go forward, right or down to go back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { save(defaultGestures) }, enabled = bindings != defaultGestures,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Restore defaults") }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { wheelSettings = true }) { Text("Edit wheel") }
+                    TextButton(onClick = { save(defaultGestures) }, enabled = bindings != defaultGestures) {
+                        Text("Restore defaults")
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
             }
         }
     }
-    if (wheelSettings) WheelSettings(library.wheel, accent, saveWheel) { wheelSettings = false }
+    if (wheelSettings) WheelSettings(library.wheel, library.keyboard, library.snippets, accent, saveWheel) { wheelSettings = false }
     editing?.let { gesture ->
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(gesture.label) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {

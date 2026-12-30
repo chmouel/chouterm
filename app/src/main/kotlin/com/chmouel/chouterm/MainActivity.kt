@@ -235,6 +235,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+    var wheelKeyHandler: ((KeyAction) -> Unit)? = null
     CompositionLocalProvider(
         LocalAlertOverlay provides {
             if (resumed) {
@@ -529,6 +530,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             }
                         }
                     }
+                    wheelKeyHandler = ::press
                     val draft = remember { TextFieldState() }
                     if (composing) {
                         MessageComposer(draft, focus, dictate, { dictate = it }, showMic = !herdrBar,
@@ -568,23 +570,27 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 edit = { if (target.current(model)) editing = it }) { action ->
                 if (!target.current(model) ||
                     !action.available(current.layout.value, tabs.size, model.transfers.status.value != null)) return@ActionWheel
-                when (action) {
-                    WheelAction.NewTab -> model.navigate(current, "new_tab")
-                    WheelAction.Workspaces -> jump = true
-                    WheelAction.Search -> searching = true
-                    WheelAction.CopyOutput -> view.copyLastOutput()
-                    WheelAction.Upload -> pickFile(UploadSource.Files, target)
-                    WheelAction.Hosts -> hosts = true
-                    WheelAction.Keyboard -> view.press(target, "keyboard", library.keyboard.prefix)
-                    WheelAction.Snippets -> snippets = true
-                    WheelAction.NextTab -> model.navigate(current, "next_tab")
-                    WheelAction.NextPane -> model.navigate(current, "next_pane")
-                    WheelAction.NextAgent -> model.navigate(current, "next_agent")
-                    WheelAction.Commands -> palette = true
+                val builtin = action.builtin
+                if (builtin == null) {
+                    wheelKeyHandler?.invoke(action.key!!.action)
+                } else when (builtin) {
+                    WheelBuiltin.NewTab -> model.navigate(current, "new_tab")
+                    WheelBuiltin.Workspaces -> jump = true
+                    WheelBuiltin.Search -> searching = true
+                    WheelBuiltin.CopyOutput -> view.copyLastOutput()
+                    WheelBuiltin.Upload -> pickFile(UploadSource.Files, target)
+                    WheelBuiltin.Hosts -> hosts = true
+                    WheelBuiltin.Keyboard -> view.press(target, "keyboard", library.keyboard.prefix)
+                    WheelBuiltin.Snippets -> snippets = true
+                    WheelBuiltin.NextTab -> model.navigate(current, "next_tab")
+                    WheelBuiltin.NextPane -> model.navigate(current, "next_pane")
+                    WheelBuiltin.NextAgent -> model.navigate(current, "next_agent")
+                    WheelBuiltin.Commands -> palette = true
                 }
             }
         }
-        editing?.let { slot -> WheelPicker(library.wheel, slot, model::wheel) { editing = null } }
+        editing?.let { slot -> WheelPicker(library.wheel, slot, library.keyboard, library.snippets,
+            hostColors[current.host.color], model::wheel) { editing = null } }
     }
     if (showing) {
         BackHandler { picking = false }

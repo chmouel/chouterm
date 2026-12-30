@@ -171,7 +171,8 @@ private fun wedge(radius: Float, outer: Float): Path {
 
 @Composable
 internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, selected: Int?,
-    enabled: (WheelAction) -> Boolean, choose: (Int?) -> Unit, edit: (Int) -> Unit, modifier: Modifier) {
+    enabled: (WheelAction) -> Boolean, choose: (Int?) -> Unit, edit: (Int) -> Unit, modifier: Modifier,
+    snippets: List<Snippet> = emptyList()) {
     val base = Color(0xff101318)
     val ink = Color(0xfff6faf7)
     val surface = accent.copy(alpha = .08f).compositeOver(base)
@@ -200,7 +201,7 @@ internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, 
         actions.forEachIndexed { index, action ->
             val angle = index * PI / 3
             val distance = radius * (if (index == active) .665f else .635f)
-            val label = action.label(ssh)
+            val label = action.displayLabel(ssh, snippets)
             val available = enabled(action)
             val color = when {
                 index == active -> base

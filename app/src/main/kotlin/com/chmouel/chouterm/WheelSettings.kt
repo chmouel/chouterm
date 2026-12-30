@@ -21,7 +21,8 @@ import androidx.compose.ui.unit.dp
 private val positions = listOf("Top", "Upper right", "Lower right", "Bottom", "Lower left", "Upper left")
 
 @Composable
-internal fun WheelSettings(actions: List<WheelAction>, accent: Color, save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
+internal fun WheelSettings(actions: List<WheelAction>, keyboard: KeyboardLayout, snippets: List<Snippet>, accent: Color,
+    save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
     FullScreen(dismiss) {
         Page("Action wheel", dismiss) {
@@ -40,12 +41,12 @@ internal fun WheelSettings(actions: List<WheelAction>, accent: Color, save: (Lis
                                 val center = Offset(radius, radius)
                                 if ((point - center).getDistance() <= radius) select(WheelBounds(center, radius).slot(point))
                             }
-                        })
+                        }, snippets)
                 } else Column {
                     actions.forEachIndexed { index, action ->
                         ListItem(supportingContent = { Text(positions[index]) },
                             leadingContent = { KeyIcon(action.icon, null, 24.dp) },
-                            modifier = Modifier.clickable { editing = index }) { Text(action.label) }
+                            modifier = Modifier.clickable { editing = index }) { Text(action.displayLabel(false, snippets)) }
                     }
                 }
             }
@@ -53,14 +54,19 @@ internal fun WheelSettings(actions: List<WheelAction>, accent: Color, save: (Lis
                 modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Restore defaults") }
         }
     }
-    editing?.let { slot -> WheelPicker(actions, slot, save) { editing = null } }
+    editing?.let { slot -> WheelPicker(actions, slot, keyboard, snippets, accent, save) { editing = null } }
 }
 
 @Composable
-internal fun WheelPicker(actions: List<WheelAction>, slot: Int, save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
+internal fun WheelPicker(actions: List<WheelAction>, slot: Int, keyboard: KeyboardLayout, snippets: List<Snippet>,
+    accent: Color, save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
+    var editingKey by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(positions[slot]) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-            for (action in WheelAction.entries) {
+            TextButton(onClick = { editingKey = true }) {
+                Text(if (actions[slot].key == null) "Choose a keyboard action" else "Edit keyboard action")
+            }
+            for (action in WheelBuiltin.entries.map { WheelAction(builtin = it) }) {
                 val checked = actions[slot] == action
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(checked, role = Role.RadioButton) {
                     save(actions.toMutableList().apply { set(slot, action) })
@@ -73,4 +79,12 @@ internal fun WheelPicker(actions: List<WheelAction>, slot: Int, save: (List<Whee
             }
         }
     }, confirmButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+    if (editingKey) KeySheet(actions[slot].key, keyboard, snippets, accent, true, false,
+        dismiss = { editingKey = false }, remove = { editingKey = false }, duplicate = {}, done = { key ->
+            val saved = if (key.action is KeyAction.LinkedSnippet && key.label == null)
+                key.copy(label = key.action.description(snippets)) else key
+            save(actions.toMutableList().apply { set(slot, WheelAction(key = saved)) })
+            editingKey = false
+            dismiss()
+        })
 }

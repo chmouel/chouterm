@@ -135,7 +135,7 @@ internal class Hosts(private val context: Context) {
                 gesture.actions.find { it.name == action } ?: gesture.default
             },
             defaultWheel.mapIndexed { index, fallback ->
-                WheelAction.entries.find { it.name == wheel?.optString(index) } ?: fallback
+                parseWheelAction(wheel?.opt(index), fallback)
             })
     }
 
@@ -160,7 +160,7 @@ internal class Hosts(private val context: Context) {
             JSONObject().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
                 .put("backgroundMinutes", library.backgroundMinutes)
                 .put("gestures", JSONObject(library.gestures.entries.associate { it.key.name to it.value.name }))
-                .put("wheel", JSONArray(library.wheel.map { it.name }))
+                .put("wheel", JSONArray(library.wheel.map(::wheelActionJson)))
                 .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)

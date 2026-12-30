@@ -1,6 +1,8 @@
 package com.chmouel.chouterm
 
-internal enum class WheelAction(val label: String, val icon: String) {
+import org.json.JSONObject
+
+internal enum class WheelBuiltin(val label: String, val icon: String) {
     NewTab("New tab", "M7 3H17Q21 3 21 7V17Q21 21 17 21H7Q3 21 3 17V7Q3 3 7 3Z M8 12H16 M12 8V16"),
     Workspaces("Workspaces", stack),
     Search("Search", search),
@@ -28,6 +30,69 @@ internal enum class WheelAction(val label: String, val icon: String) {
         else -> true
     }
 }
+
+internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: ToolbarKey? = null) {
+    init { require((builtin == null) != (key == null)) }
+    val label get() = builtin?.label ?: key?.let { it.label ?: it.action.description(emptyList()) } ?: ""
+    val icon get() = builtin?.icon ?: key?.icon?.let(::keyIcon) ?: key?.action?.suggestedIcon()?.let(::keyIcon)
+        ?: key?.action?.let { when (it) {
+            is KeyAction.Literal -> keyIcon("text")
+            is KeyAction.Shortcut -> keyIcon("shortcut")
+            is KeyAction.LinkedSnippet -> keyIcon("snippets")
+            else -> null
+        } } ?: keyIcon("text")!!
+    fun label(ssh: Boolean) = builtin?.label(ssh) ?: label
+    fun displayLabel(ssh: Boolean, snippets: List<Snippet>) = builtin?.label(ssh)
+        ?: key?.label ?: key?.action?.description(snippets).orEmpty()
+    fun available(layout: CoreLayout?, shellCount: Int, uploading: Boolean) =
+        builtin?.available(layout, shellCount, uploading) ?: (key!!.action !is KeyAction.Herdr ||
+            layout != null || (key.action as KeyAction.Herdr).supportsSsh)
+
+    companion object {
+        val NewTab = WheelAction(WheelBuiltin.NewTab)
+        val Workspaces = WheelAction(WheelBuiltin.Workspaces)
+        val Search = WheelAction(WheelBuiltin.Search)
+        val CopyOutput = WheelAction(WheelBuiltin.CopyOutput)
+        val Upload = WheelAction(WheelBuiltin.Upload)
+        val Hosts = WheelAction(WheelBuiltin.Hosts)
+        val Keyboard = WheelAction(WheelBuiltin.Keyboard)
+        val Snippets = WheelAction(WheelBuiltin.Snippets)
+        val NextTab = WheelAction(WheelBuiltin.NextTab)
+        val NextPane = WheelAction(WheelBuiltin.NextPane)
+        val NextAgent = WheelAction(WheelBuiltin.NextAgent)
+        val Commands = WheelAction(WheelBuiltin.Commands)
+    }
+}
+
+internal fun wheelActionJson(action: WheelAction): Any = action.builtin?.name ?: JSONObject().put("key", action.key!!.json())
+
+internal fun parseWheelAction(value: Any?, fallback: WheelAction): WheelAction = try {
+    when (value) {
+        is String -> WheelBuiltin.entries.find { it.name == value }?.let { WheelAction(it) } ?: fallback
+        is JSONObject -> {
+            val raw = value.get("key")
+            val item = if (raw is String) ToolbarKey(namedAction(raw)) else {
+                val data = raw as JSONObject
+                val label = data.optString("label").takeIf { data.has("label") }
+                val icon = data.optString("icon").takeIf { data.has("icon") }
+                val action = when {
+                    data.has("shortcut") -> KeyAction.Shortcut((data.getJSONArray("shortcut").let { arr ->
+                        List(arr.length()) { KeyStep.parse(arr.getString(it)) }
+                    }).also { require(it.isNotEmpty()) })
+                    data.has("key") -> namedAction(data.getString("key"))
+                    data.has("send") -> sentAction(data.getString("send"))
+                    data.has("text") -> KeyAction.Literal(data.getString("text"))
+                    data.has("snippet") -> KeyAction.LinkedSnippet(data.getString("snippet"))
+                    data.has("action") -> KeyAction.Herdr(data.getString("action"))
+                    else -> error("Missing action")
+                }
+                ToolbarKey(action, label, icon)
+            }
+            WheelAction(key = item)
+        }
+        else -> fallback
+    }
+} catch (_: Exception) { fallback }
 
 internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction.Search,
     WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)

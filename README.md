@@ -15,13 +15,17 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 ## Gestures
 
-You can change or disable these defaults in **Settings** under **Gestures**.
+Tap the terminal with two fingers to open the action wheel. Hold a slice to change its shortcut.
 
-![Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.](docs/herdr-gestures.webp)
+<p align="center">
+  <img width="72%" src="docs/herdr-gestures.webp" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.">
+  <img width="24%" src="docs/action-wheel.png" alt="Action wheel with Copy output selected over a terminal session">
+</p>
+
+You can change or disable these defaults in **Settings** under **Gestures**.
 
 | Other gestures | What they do |
 | --- | --- |
-| Tap the terminal with two fingers | Open the action wheel. Hold a slice to change its shortcut. |
 | Swipe left or right with three fingers | Switch between live Herdr agents on the current host |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |
