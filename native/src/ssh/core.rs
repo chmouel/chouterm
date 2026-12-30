@@ -496,7 +496,12 @@ impl Viewer {
                 let Some(source) = self.snapshot.terminal(&focus.terminal) else {
                     return Ok(());
                 };
-                (focus.tab.clone(), Some(source.cwd.clone()))
+                let cwd = if workspace.is_some() {
+                    Some(source.cwd.clone())
+                } else {
+                    layout::pane_cwd(source)
+                };
+                (focus.tab.clone(), cwd)
             }
             None if workspace.is_some() => (String::new(), home),
             _ => return Ok(()),
@@ -1117,6 +1122,88 @@ mod tests {
             assert_eq!(viewer.notice, Some("Only some panes closed."));
         };
         tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn new_tab_opens_beside_the_source_in_the_focused_panes_directory() {
+        let (stream, mut peer) = tokio::io::duplex(8192);
+        let mut link = Link {
+            stream,
+            session: Session::default(),
+        };
+        let server = async {
+            handshake(&mut peer).await;
+            let shell = |id| {
+                json!({"address":id,"labels":{},"argv":["sh"],"cwd":"/home/test",
+                    "state":"live","created_ms":1,"screen":"exact","cols":80,"rows":24})
+            };
+            let mut focused = shell("b");
+            focused["foreground"] =
+                json!({"pid":42,"argv":["sh"],"name":"sh","cwd":"/work/my repo"});
+            let doc = json!({"version":4,"value":{"spaces":[{"id":"work","tabs":[
+                {"id":"split","root":{"children":[{"id":"left","content":{"terminal":"a"}},
+                    {"id":"right","content":{"terminal":"b"}}]}},
+                {"id":"next","root":{"id":"other","content":{"terminal":"c"}}}
+            ]}]}});
+            for (method, result) in [
+                (
+                    "events.subscribe",
+                    json!({"channel":1,"seq":0,"terminals":[shell("a"),focused,shell("c")]}),
+                ),
+                ("doc.get", doc),
+                ("terminal.attach", json!({"channel":2,"terminal":focused})),
+                ("terminal.run", shell("d")),
+            ] {
+                let request = next_request(&mut peer).await;
+                assert_eq!(request["method"], method);
+                if method == "terminal.run" {
+                    assert_eq!(request["params"]["cwd"], "/work/my repo");
+                }
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                peer.write_all(
+                    &Frame {
+                        channel: 0,
+                        kind: Kind::Data,
+                        payload: reply.to_string().into_bytes(),
+                    }
+                    .encode()
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+            let request = next_request(&mut peer).await;
+            assert_eq!(request["method"], "doc.set");
+            let tabs = &request["params"]["value"]["spaces"][0]["tabs"];
+            assert_eq!(tabs[0]["id"], "split");
+            assert_eq!(tabs[1]["root"]["content"]["terminal"], "d");
+            assert_eq!(tabs[2]["id"], "next");
+        };
+        let client = async {
+            let size = PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            };
+            let hint = Focus {
+                space: "work".into(),
+                tab: "split".into(),
+                pane: "right".into(),
+                ..Default::default()
+            };
+            let mut viewer = Viewer::new(&mut link, size, None, Some(hint))
+                .await
+                .unwrap();
+            viewer
+                .create_shell(&mut link, Some("test"), None, None)
+                .await
+                .unwrap();
+        };
+        tokio::select! {
+            () = server => (),
+            () = client => panic!("tab creation ended before writing the layout"),
+        }
     }
 
     #[tokio::test]

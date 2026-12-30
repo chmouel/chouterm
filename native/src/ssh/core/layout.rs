@@ -1,7 +1,7 @@
 use herdr_protocol::hc::{
     documents::{APP_DOCUMENT, Document, Documents},
     events::{DocumentKey, Snapshot},
-    generated::DocSetParams,
+    generated::{DocSetParams, Terminal},
     projection::{self, View},
 };
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,16 @@ pub struct Space {
 
 fn title(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).take(160).collect()
+}
+
+pub(super) fn pane_cwd(terminal: &Terminal) -> Option<String> {
+    terminal
+        .foreground
+        .iter()
+        .map(|f| &f.cwd)
+        .chain([&terminal.cwd])
+        .find(|path| path.starts_with('/') && path.len() <= 4096)
+        .cloned()
 }
 
 fn workspace_title(space: &Value) -> String {
@@ -178,13 +188,7 @@ impl Layout {
                         status: pane.agent_status,
                         id: node.node.clone(),
                         title: title(name),
-                        cwd: t
-                            .foreground
-                            .iter()
-                            .map(|f| &f.cwd)
-                            .chain([&t.cwd])
-                            .find(|path| path.starts_with('/') && path.len() <= 4096)
-                            .cloned(),
+                        cwd: pane_cwd(t),
                         terminal: t.address.clone(),
                         created: t.created_ms,
                     });
