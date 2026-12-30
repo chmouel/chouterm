@@ -20,6 +20,7 @@ pub(super) struct Block {
     pub title: Option<String>,
     reports: Option<BTreeMap<String, Report>>,
     foreground: Option<Foreground>,
+    pwd: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,6 +32,7 @@ struct Report {
 #[derive(Default, PartialEq)]
 struct Foreground {
     agent: Option<&'static str>,
+    cwd: Option<String>,
 }
 
 fn agent(name: &str) -> Option<&'static str> {
@@ -46,7 +48,19 @@ fn foreground(process: &Value) -> Foreground {
     let agent = ["script", "invoked_path", "argv0", "name"]
         .iter()
         .find_map(|field| process[field].as_str().and_then(agent));
-    Foreground { agent }
+    let cwd = process["cwd"]
+        .as_str()
+        .filter(|s| s.starts_with('/') && s.len() <= 4096 && !s.chars().any(char::is_control))
+        .map(str::to_owned);
+    Foreground { agent, cwd }
+}
+
+fn reported_directory(data: &Value) -> &str {
+    // Keep OSC 7 file URLs intact for Android's directoryPath decoder.
+    data["pwd"]
+        .as_str()
+        .filter(|s| s.len() <= 4096)
+        .unwrap_or_default()
 }
 
 fn report(record: &Value) -> Report {
@@ -65,6 +79,7 @@ impl Block {
         match method {
             "title" => self.title = Some(title(data["title"].as_str().unwrap_or_default())),
             "process" => self.foreground = Some(foreground(&data["foreground"])),
+            "pwd" => self.pwd = Some(reported_directory(data).to_owned()),
             "program_status" => {
                 let mut reports = BTreeMap::new();
                 for record in data["records"].as_array().into_iter().flatten() {
@@ -75,6 +90,13 @@ impl Block {
             }
             _ => {}
         }
+    }
+
+    pub fn cwd(&self) -> Option<&str> {
+        self.foreground
+            .as_ref()
+            .and_then(|p| p.cwd.as_deref())
+            .or_else(|| self.pwd.as_deref().filter(|s| !s.is_empty()))
     }
 
     pub fn agent(&self) -> Option<&'static str> {
@@ -114,6 +136,17 @@ impl Metadata {
         };
         let data = &event["payload"];
         let (key, kind, title_text, message) = match event["name"].as_str() {
+            Some("pwd_changed") => {
+                let Some(current) = &mut block.pwd else {
+                    return;
+                };
+                let next = reported_directory(data);
+                if current != next {
+                    next.clone_into(current);
+                    self.changed = true;
+                }
+                return;
+            }
             Some("process_changed") => {
                 let Some(current) = &mut block.foreground else {
                     return;
@@ -247,6 +280,26 @@ mod tests {
 
     fn event(name: &str, payload: Value) -> Value {
         json!({"block_id":"hidden","creator_name":TERMINAL,"name":name,"payload":payload})
+    }
+
+    #[test]
+    fn directory_follows_the_process_and_falls_back_to_the_latest_shell_report() {
+        let mut metadata = Metadata::default();
+        let block = metadata.blocks.entry("hidden".into()).or_default();
+        block.seed("pwd", &json!({"pwd":"/shell"}));
+        block.seed("process", &json!({"foreground":{"cwd":"/editor"}}));
+        assert_eq!(block.cwd(), Some("/editor"));
+        let url = "file://remote/my%20project";
+        metadata.event(&event("pwd_changed", json!({"pwd":url})));
+        metadata.event(&event(
+            "process_changed",
+            json!({"foreground":{"cwd":"/new"}}),
+        ));
+        assert_eq!(metadata.blocks["hidden"].cwd(), Some("/new"));
+        metadata.event(&event("process_changed", json!({"foreground":null})));
+        assert_eq!(metadata.blocks["hidden"].cwd(), Some(url));
+        metadata.event(&event("pwd_changed", json!({"pwd":""})));
+        assert_eq!(metadata.blocks["hidden"].cwd(), None);
     }
 
     #[test]

@@ -141,7 +141,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                     continue;
                 }
                 self.metadata.blocks.insert(id.to_owned(), Block::default());
-                for method in ["title", "program_status", "process"] {
+                for method in ["title", "program_status", "process", "pwd"] {
                     self.id += 1;
                     let request_id = self.id.to_string();
                     let request = json!({"type":"request","id":request_id,"method":format!("{TERMINAL}.{method}"),
@@ -350,6 +350,7 @@ fn display_metadata(layout: &mut Layout, blocks: &HashMap<String, Block>, focus:
                 }
                 pane.status = block.status();
                 pane.agent = block.agent().map(str::to_owned);
+                pane.cwd = block.cwd().map(str::to_owned);
             }
         }
         // Rex generates a label from the last eight characters of the window UUID.
@@ -947,6 +948,18 @@ mod tests {
             let packet = output.recv().await.unwrap();
             let layout: Value = serde_json::from_slice(&packet[1..]).unwrap();
             assert_eq!(layout["channel"], 1);
+            let current = layout["layout"]["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|space| space["id"] == original.space)
+                .unwrap();
+            assert!(
+                current["tabs"][0]["panes"][0]["cwd"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with('/')
+            );
             let snapshot = output.recv().await.unwrap();
             let mut term = crate::terminal::Terminal::from_snapshot(&snapshot[1..]).unwrap();
             assert_eq!(&term.frame(true).unwrap()[..2], &[80, 24]);

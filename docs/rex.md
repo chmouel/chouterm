@@ -22,6 +22,9 @@ The agent list uses the app name reported by the program or the foreground
 process Rex sees. You can find Codex, Claude Code, OpenCode, Pi and
 Antigravity across workspaces even when they don't report status.
 
+**Copy path** uses the foreground process's working directory. If Rex can't
+read it, ChouTerm uses the last directory reported by the shell.
+
 Switching tabs keeps your desktop selection in place. ChouTerm takes ownership
 of the visible block so it can resize the terminal to your phone. That changes
 the size other clients see too. If another client takes ownership, ChouTerm
@@ -39,9 +42,8 @@ These limits apply to ChouTerm's Rex support:
 
 - ChouTerm connects through the SSH account's local Rex socket. It has no
   selector for a shared socket, login server account or direct Rex connection.
-- Only terminal blocks appear. ChouTerm doesn't display plugin blocks,
-  reproduce floating layouts or track working directories. Files still
-  upload over SSH using SFTP.
+- Only terminal blocks appear. ChouTerm doesn't display plugin blocks or
+  reproduce floating layouts. Files still upload over SSH using SFTP.
 - Only the selected pane streams output. Returning to a pane or reconnecting
   loads a fresh Ghostty snapshot. ChouTerm limits the initial stream
   buffer to 128 MiB and waits up to 12 seconds for the initial snapshot.
