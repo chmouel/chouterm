@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val logoPink = Color(0xfff57ac8)
+private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
 internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xffefb565),
     Color(0xffe699bc), Color(0xffbcafff), logoPink)
 
@@ -111,6 +112,10 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
         library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
             val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }
+            val hostSession = current ?: shells.firstOrNull()
+            val hostState = hostSession?.state?.collectAsState()?.value
+            val hostLayout = hostSession?.layout?.collectAsState()?.value
+            val canReconnect = host.core && hostState == ShellState.Active && hostLayout?.focus != null
             val autoConnect = library.autoConnect == host.id
             var menu by remember(host.id) { mutableStateOf(false) }
             ListItem(headlineContent = {
@@ -139,6 +144,15 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                             DropdownMenuItem(text = { Text("Shell ${index + 1}") },
                                 leadingIcon = { if (shell === current) Glyph(R.drawable.ic_check, "Current") },
                                 onClick = { menu = false; model.select(shell); dismiss() })
+                        }
+                        if (host.core && hostSession != null) {
+                            if (canReconnect) DropdownMenuItem(text = { Text("Reconnect") },
+                                leadingIcon = { KeyIcon(keyIcon("refresh")!!, null, 24.dp) },
+                                onClick = { menu = false; model.reconnect(hostSession) })
+                            DropdownMenuItem(text = { Text("Disconnect from host") },
+                                leadingIcon = { KeyIcon(disconnectIcon, null, 24.dp) },
+                                onClick = { menu = false; model.close(hostSession) })
+                            HorizontalDivider()
                         }
                         if (!host.core && shells.isNotEmpty()) {
                             DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Glyph(R.drawable.ic_add, null) },

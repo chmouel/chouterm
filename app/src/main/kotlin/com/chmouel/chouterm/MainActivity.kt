@@ -155,7 +155,6 @@ internal fun List<TerminalSession>.shellTitle(shell: TerminalSession) =
 
 private val tabHeight = 40.dp
 private const val uploadIcon = "M12 16V3 M6 9L12 3L18 9 M3 15V21H21V15"
-private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
 
 @Composable
 private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotifications: () -> Unit) {
@@ -360,15 +359,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             DropdownMenuItem(text = { Text("Upload files…") }, leadingIcon = { KeyIcon(uploadIcon, null, 24.dp) },
                                 enabled = uploadStatus == null, onClick = { expanded = false; pickFile(UploadSource.Files, current.inputTarget()) })
                         }
-                    }
-                    if (current != null && core != null) {
-                        if (focused != null && status == ShellState.Active) DropdownMenuItem(
-                            text = { Text("Reconnect") }, leadingIcon = { KeyIcon(keyIcon("refresh")!!, null, 24.dp) },
-                            onClick = { expanded = false; model.reconnect(current) })
-                        DropdownMenuItem(text = { Text("Disconnect from host") },
-                            leadingIcon = { KeyIcon(disconnectIcon, null, 24.dp) },
-                            onClick = { expanded = false; model.close(current) })
-                        HorizontalDivider()
                     }
                     DropdownMenuItem(text = { Text("Hosts") }, leadingIcon = { Glyph(R.drawable.ic_terminal, null) },
                         onClick = { expanded = false; hosts = true })
