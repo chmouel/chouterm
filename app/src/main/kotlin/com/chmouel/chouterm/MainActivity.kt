@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.CancellationException
@@ -207,6 +208,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             }
         }
     }
+    var closing by remember { mutableStateOf<TerminalSession?>(null) }
+    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+    var wheelKeyHandler: ((KeyAction) -> Unit)? = null
     var handledAlert by rememberSaveable { mutableLongStateOf(alertOpened) }
     LaunchedEffect(alertOpened) {
         if (alertOpened < handledAlert) {
@@ -221,6 +225,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             picking = false
             palette = false
             snippets = false
+            terminalView?.closeHints()
         }
     }
     val primary = library.primaryKeyboard
@@ -232,9 +237,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         !hasCustomKeys && library.secondaryEnabled -> true
         else -> primary == KeyboardBar.Herdr
     }
-    var closing by remember { mutableStateOf<TerminalSession?>(null) }
-    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
-    var wheelKeyHandler: ((KeyAction) -> Unit)? = null
     CompositionLocalProvider(
         LocalAlertOverlay provides {
             if (resumed) {
@@ -351,6 +353,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         DropdownMenuItem(text = { Text("Workspaces") }, leadingIcon = { KeyIcon(stack, null, 24.dp) },
                             onClick = { expanded = false; jump = true })
                         if (!current.host.core || focused != null) {
+                            DropdownMenuItem(text = { Text("Hints") },
+                                leadingIcon = { KeyIcon(keyIcon("hints")!!, null, 24.dp) },
+                                onClick = { expanded = false; terminalView?.openHints(hostColors[current.host.color].toArgb()) })
                             DropdownMenuItem(text = { Text("Copy last output") },
                                 leadingIcon = { KeyIcon(keyIcon("copy_output")!!, null, 24.dp) },
                                 onClick = { expanded = false; terminalView?.copyLastOutput() })
@@ -427,6 +432,15 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     terminalView = view
                     onDispose { if (terminalView === view) terminalView = null }
                 }
+                val sessionEpoch = session.inputEpoch.collectAsState().value
+                LaunchedEffect(status, fullScreenOpen, showing, live?.channel, focused, sessionEpoch) {
+                    if (status != ShellState.Active || fullScreenOpen || showing ||
+                        (session.host.core && focused == null) ||
+                        view.hints?.target?.current(model) == false
+                    ) {
+                        view.closeHints(restore = status == ShellState.Active && !showing)
+                    }
+                }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = AbsoluteAlignment.TopRight) {
                     AndroidView(factory = { view },
                         update = { it.bind(live?.channel ?: 0L, showing, library.gestures) },
@@ -447,7 +461,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         }
                     }
                 }
-                if (status == ShellState.Active) key(core?.channel, session.inputEpoch.collectAsState().value) {
+                if (status == ShellState.Active) key(core?.channel, sessionEpoch) {
                     val target = remember { session.inputTarget() }
                     LaunchedEffect(view) {
                         if ((session.showKeyboard || view.keyboardVisible) && (!session.host.core || focused != null)) {
@@ -480,9 +494,17 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     var composing by remember(herdrBar) { mutableStateOf(false) }
                     var dictate by remember(herdrBar) { mutableStateOf(false) }
+                    val activeHints = view.hints
+                    LaunchedEffect(activeHints != null) {
+                        if (activeHints != null) {
+                            composing = false
+                            dictate = false
+                        }
+                    }
                     val focus = remember { FocusRequester() }
                     val keyboard = LocalSoftwareKeyboardController.current
                     fun toggleComposer() {
+                        view.closeHints()
                         dictate = false
                         composing = !composing
                         if (!composing) view.requestFocus()
@@ -499,10 +521,23 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (!target.current(model) || core?.channel != session.layout.value?.channel) return
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
-                                "snippets", "prefix" -> execute(action.id)
-                                "dictate" -> if (!herdrBar && composing) toggleComposer() else {
-                                    composing = true
-                                    dictate = true
+                                "hints" -> view.toggleHints(accent.toArgb())
+                                "esc" -> if (view.hints != null) view.closeHints()
+                                    else view.press(target, action.id, library.keyboard.prefix)
+                                "backspace" -> if (view.hints != null) view.hintsBackspace()
+                                    else view.press(target, action.id, library.keyboard.prefix)
+                                "enter" -> if (view.hints != null) view.insertHints(model)
+                                    else view.press(target, action.id, library.keyboard.prefix)
+                                "snippets", "prefix" -> {
+                                    view.closeHints()
+                                    execute(action.id)
+                                }
+                                "dictate" -> {
+                                    view.closeHints()
+                                    if (!herdrBar && composing) toggleComposer() else {
+                                        composing = true
+                                        dictate = true
+                                    }
                                 }
                                 "keyboard" -> if (!composing) view.press(target, action.id, library.keyboard.prefix)
                                     else if (view.keyboardVisible) keyboard?.hide() else {
@@ -511,7 +546,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                                     }
                                 else -> view.press(target, action.id, library.keyboard.prefix)
                             }
-                            is KeyAction.Herdr -> execute(if (action.supportsSsh) action.entry.id else action.command)
+                            is KeyAction.Herdr -> {
+                                view.closeHints()
+                                execute(if (action.supportsSsh) action.entry.id else action.command)
+                            }
                             is KeyAction.Literal -> view.sendMacro(target, action.text)
                             is KeyAction.Shortcut -> view.shortcut(target, action)
                             is KeyAction.LinkedSnippet -> {
@@ -522,6 +560,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     wheelKeyHandler = ::press
                     val draft = remember { TextFieldState() }
+                    if (activeHints != null && (!session.host.core || focused != null)) {
+                        HintsPanel(model, view, activeHints, accent)
+                    }
                     if (composing) {
                         MessageComposer(draft, focus, dictate, { dictate = it }, showMic = !herdrBar,
                             attach = if (uploadStatus == null) ({ pickFile(it, target) }) else null) {
@@ -576,6 +617,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     WheelBuiltin.NextPane -> model.navigate(current, "next_pane")
                     WheelBuiltin.NextAgent -> model.navigate(current, "next_agent")
                     WheelBuiltin.Commands -> palette = true
+                    WheelBuiltin.Hints -> view.toggleHints(hostColors[current.host.color].toArgb())
                 }
             }
         }

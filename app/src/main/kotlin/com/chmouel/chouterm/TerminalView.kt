@@ -11,9 +11,11 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -150,6 +152,8 @@ internal class TerminalView(
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
     var selection: TerminalSelection? = null
         private set
+    var hints by mutableStateOf<HintsSession?>(null)
+        private set
 
     private class Cell(val fg: Int, val bg: Int, val flags: Int, val text: String)
     private var renderedChannel: Long? = null
@@ -228,6 +232,18 @@ internal class TerminalView(
 
     private fun connect(rendered: Grid? = requested) {
         if (!isAttachedToWindow || windowVisibility != VISIBLE || width == 0 || height == 0) return
+        val cols = ((width - 2 * inset) / cellWidth).coerceIn(1, 1024)
+        val current = grid
+        if (hints != null && current != null && cols == current.cols && drawFrame != null) {
+            val anchor = if (hints?.initialLayout == true) {
+                hints?.initialLayout = false
+                if (cursorX >= 0) cursorY else -1
+            } else -1
+            viewport.layout(height, current.rows, current.cellHeight, anchor)
+            invalidate()
+            return
+        }
+        closeHints(restore = false)
         // Spread spare pixels across rows instead of leaving a gap above the keys.
         val gridHeight = style.keyboardResize.gridHeight(height, keyboardOverlap(), session.alternateScreen)
         val count = (gridHeight / minCellHeight).coerceIn(1, 512)
@@ -253,12 +269,12 @@ internal class TerminalView(
         val epoch = ++generation
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
-                if (session.host.rex && frame.grid != grid) {
+                if (hints == null && session.host.rex && frame.grid != grid) {
                     selection?.finish()
                     touches.cancel()
                     displayGrid(frame.grid)
                 }
-                if (selection == null) {
+                if (selection == null && hints == null) {
                     val alternate = frame.data[7] != 0
                     val changed = session.alternateScreen != alternate
                     if (changed) {
@@ -294,6 +310,7 @@ internal class TerminalView(
         clearModifiers()
         showKeyboardOnFocus = false
         selection?.finish()
+        closeHints(restore = false)
         retireEditor()
         actions.dismiss()
         generation++
@@ -391,6 +408,7 @@ internal class TerminalView(
         images?.draw(canvas, TerminalImages.ABOVE_TEXT, cellWidth, cellHeight, imagePaint, 0, gridHeight)
         canvas.restore()
         selection?.draw(canvas)
+        hints?.draw(canvas, grid?.cols ?: 0, rows.size, cellWidth, cellHeight, density, faces[1], ink.textSize, bg, ::isBlankCell)
         canvas.restore()
     }
 
@@ -413,6 +431,7 @@ internal class TerminalView(
         if (channel != boundChannel || blocked != picking) {
             touches.cancel()
             selection?.finish()
+            closeHints(restore = channel == boundChannel)
             showKeyboardOnFocus = false
             clearModifiers()
             if (channel != boundChannel) viewport.follow(-1, resume = true)
@@ -423,7 +442,7 @@ internal class TerminalView(
         }
     }
 
-    private fun bound() = selection == null && !picking && drawFrame != null &&
+    private fun bound() = selection == null && hints == null && !picking && drawFrame != null &&
         boundChannel == (session.layout.value?.channel ?: 0L)
 
     private fun canInspect() = bound() && !showingPreview && (session.canInput || session.state.value is ShellState.Ended)
@@ -507,6 +526,10 @@ internal class TerminalView(
     }
 
     fun press(target: InputTarget, id: String, prefix: String) {
+        if (id == "keyboard" && hints != null && target.current()) {
+            toggleKeyboard()
+            return
+        }
         if (!target.current() || !acceptsInput()) return
         beginInput()
         val bit = modifierBits[id]
@@ -552,6 +575,14 @@ internal class TerminalView(
         restartEditor()
     }
 
+    fun paste(target: InputTarget, text: String) {
+        if (!target.current() || !acceptsInput()) return
+        beginInput()
+        restartEditor()
+        clearModifiers()
+        session.paste(target, text)
+    }
+
     fun paste(text: String) {
         if (!acceptsInput()) return
         beginInput()
@@ -581,6 +612,34 @@ internal class TerminalView(
 
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
         retireEditor()
+        if (hints != null) {
+            info.inputType = android.text.InputType.TYPE_NULL
+            info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            return object : BaseInputConnection(this, false) {
+                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                    if (hints == null) return false
+                    if (!text.isNullOrEmpty()) {
+                        for (c in text) {
+                            val active = hints ?: break
+                            when (c) {
+                                in 'a'..'z', in 'A'..'Z' -> handleHintsTypeChar(active, c)
+                                '\n', '\r' -> insertHints()
+                            }
+                        }
+                    }
+                    return true
+                }
+
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    if (hints == null) return false
+                    if (beforeLength > 0) {
+                        hintsBackspace()
+                        return true
+                    }
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+            }
+        }
         info.configureTerminal(session.suggestions)
         val input = TerminalEditor(
             this, { acceptsInput() && isFocused && hasWindowFocus() && drawFrame != null },
@@ -593,6 +652,8 @@ internal class TerminalView(
     }
 
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val activeHints = hints
+        if (activeHints != null) return handleHintsKeyDown(activeHints, code, event)
         if (!acceptsInput()) return super.onKeyDown(code, event)
         beginInput()
         if (code == KeyEvent.KEYCODE_DEL && modifiers == 0 && event.hasNoModifiers()) {
@@ -711,6 +772,289 @@ internal class TerminalView(
         invalidate()
     }
 
+    private data class LinkCellQuery(
+        val lineIndex: Int,
+        val start: Int,
+        val end: Int,
+        val col: Int,
+        val row: Int,
+    )
+
+    private class HintSnapshot(
+        val lines: List<HintLine>,
+        val linkCells: List<LinkCellQuery>,
+        val linkRows: Map<Int, Array<Cell>>,
+        val cols: Int,
+        val rowCount: Int,
+    ) {
+        fun withLinks(uris: List<String?>): List<HintLine> {
+            if (linkCells.isEmpty()) return lines
+            val byLine = HashMap<Int, MutableList<OscLinkSpan>>()
+            for ((index, cell) in linkCells.withIndex()) {
+                val uri = uris.getOrNull(index)?.takeIf { it.isNotBlank() } ?: continue
+                val list = byLine.getOrPut(cell.lineIndex) { ArrayList() }
+                val prev = list.lastOrNull()
+                if (prev != null && prev.end == cell.start && prev.uri == uri) {
+                    list[list.lastIndex] = prev.copy(end = cell.end)
+                } else {
+                    list.add(OscLinkSpan(cell.start, cell.end, uri))
+                }
+            }
+            if (byLine.isEmpty()) return lines
+            return lines.mapIndexed { idx, line ->
+                val spans = byLine[idx]
+                if (spans == null) line else line.copy(oscLinks = spans)
+            }
+        }
+    }
+
+    private fun unchangedLinkRows(
+        frame: IntArray,
+        expectedCols: Int,
+        expectedRows: Int,
+        frozenRows: Map<Int, Array<Cell>>,
+    ): Set<Int> {
+        if (frame.size < 8 || frame[0] != expectedCols || frame[1] != expectedRows) return emptySet()
+        val mask = LINK or SPACER or 32
+        val intact = HashSet<Int>(frozenRows.size)
+        var offset = 8
+        while (offset < frame.size) {
+            val rowHeader = frame[offset++]
+            val y = rowHeader and 0xffff
+            val frozenRow = frozenRows[y]
+            var rowMatches = frozenRow != null && frozenRow.size == expectedCols
+            for (x in 0 until expectedCols) {
+                if (offset + 4 > frame.size) return intact
+                offset += 2
+                val flags = frame[offset++]
+                val length = frame[offset++]
+                if (length < 0 || offset + length > frame.size) return intact
+                if (rowMatches) {
+                    val expected = frozenRow!![x]
+                    if ((flags and mask) != (expected.flags and mask)) {
+                        rowMatches = false
+                    } else if (length == 0) {
+                        if (expected.text.isNotEmpty()) rowMatches = false
+                    } else if (String(frame, offset, length) != expected.text) {
+                        rowMatches = false
+                    }
+                }
+                offset += length
+            }
+            if (rowMatches) intact.add(y)
+        }
+        return intact
+    }
+
+    private fun isBlankCell(row: Int, col: Int): Boolean {
+        val r = rows.getOrNull(row) ?: return true
+        val cell = r.getOrNull(col) ?: return true
+        return cell.flags and SPACER == 0 && (cell.flags and 32 != 0 || cell.text.isBlank())
+    }
+
+    private fun snapshotHintLines(): HintSnapshot {
+        val cols = grid?.cols ?: rows.firstNotNullOfOrNull { it?.size } ?: 0
+        if (rows.isEmpty() || cols <= 0) return HintSnapshot(emptyList(), emptyList(), emptyMap(), cols, rows.size)
+        val lines = ArrayList<HintLine>()
+        val linkCells = ArrayList<LinkCellQuery>()
+        val linkRows = HashMap<Int, Array<Cell>>()
+        var y = 0
+        while (y < rows.size) {
+            val first = y
+            while (y < rows.lastIndex && y < wraps.size && wraps[y]) y++
+            val last = y
+            y++
+
+            val sb = StringBuilder()
+            var cap = 128
+            var cRows = IntArray(cap)
+            var cCols = IntArray(cap)
+            var cEndCols = IntArray(cap)
+            var count = 0
+
+            fun appendChar(ch: Char, r: Int, col: Int, endCol: Int) {
+                if (count == cap) {
+                    cap *= 2
+                    cRows = cRows.copyOf(cap)
+                    cCols = cCols.copyOf(cap)
+                    cEndCols = cEndCols.copyOf(cap)
+                }
+                sb.append(ch)
+                cRows[count] = r
+                cCols[count] = col
+                cEndCols[count] = endCol
+                count++
+            }
+
+            val lineIndex = lines.size
+            for (rowIdx in first..last) {
+                val row = rows[rowIdx] ?: continue
+                val rowLimit = if (rowIdx < last) {
+                    row.size
+                } else {
+                    var endCol = row.size
+                    while (endCol > 0) {
+                        val cell = row[endCol - 1]
+                        val blank = (cell.flags and SPACER == 0) && (cell.flags and LINK == 0) &&
+                            (cell.flags and 32 != 0 || cell.text.isBlank())
+                        if (blank) endCol-- else break
+                    }
+                    endCol
+                }
+                var rowHasLink = false
+                for (x in 0 until rowLimit) {
+                    val cell = row[x]
+                    if (cell.flags and SPACER != 0) continue
+                    val endCol = if (x + 1 < row.size && row[x + 1].flags and SPACER != 0) x + 1 else x
+                    val startChar = count
+                    val cellText = if (cell.flags and 32 != 0 || cell.text.isEmpty()) " " else cell.text
+                    for (ch in cellText) appendChar(ch, rowIdx, x, endCol)
+                    if (cell.flags and LINK != 0) {
+                        linkCells.add(LinkCellQuery(lineIndex, startChar, count, x, rowIdx))
+                        rowHasLink = true
+                    }
+                }
+                if (rowHasLink) {
+                    linkRows[rowIdx] = row.copyOf()
+                }
+            }
+            if (count > 0) {
+                lines.add(
+                    HintLine(
+                        text = sb.toString(),
+                        charRows = cRows.copyOf(count),
+                        charCols = cCols.copyOf(count),
+                        charEndCols = cEndCols.copyOf(count),
+                    ),
+                )
+            }
+        }
+        return HintSnapshot(lines, linkCells, linkRows, cols, rows.size)
+    }
+
+    fun toggleHints(accent: Int) {
+        if (hints != null) closeHints(restore = true) else openHints(accent)
+    }
+
+    fun openHints(accent: Int) {
+        selection?.finish()
+        if (picking || drawFrame == null || showingPreview || !session.canInput ||
+            boundChannel != (session.layout.value?.channel ?: 0L)) return
+        touches.cancel()
+        actions.dismiss()
+        clearModifiers()
+        val snapshot = snapshotHintLines()
+        val next = HintsSession(session.inputTarget(), accent, snapshot.lines)
+        hints = next
+        requestFocus()
+        restartEditor()
+        invalidate()
+        if (snapshot.linkCells.isNotEmpty()) {
+            val epoch = generation
+            val channel = boundChannel
+            val cells = snapshot.linkCells
+            val frozenRows = snapshot.linkRows
+            val expectedCols = snapshot.cols
+            val expectedRows = snapshot.rowCount
+            session.query({
+                val intactRows = unchangedLinkRows(frame(true), expectedCols, expectedRows, frozenRows)
+                if (intactRows.isEmpty()) {
+                    emptyList()
+                } else {
+                    cells.map { cell ->
+                        if (cell.row in intactRows) link(cell.col, cell.row) else null
+                    }
+                }
+            }) { uris ->
+                if (hints !== next || epoch != generation || channel != boundChannel) return@query
+                next.applyOscLinks(snapshot.withLinks(uris))
+                invalidate()
+            }
+        }
+    }
+
+    fun closeHints(restore: Boolean = true) {
+        if (hints == null) return
+        hints = null
+        hintsTouch = false
+        if (restore) session.redraw()
+        restartEditor()
+        invalidate()
+    }
+
+    fun insertHints(model: TerminalModel? = null): Boolean {
+        val active = hints ?: return false
+        val chosen = active.selectedMatches
+        if (chosen.isEmpty()) return false
+        val target = active.target
+        val valid = if (model != null) target.current(model) else target.current()
+        if (!valid) {
+            closeHints(restore = true)
+            return false
+        }
+        val text = formatHintInsert(chosen, active.pathOnlyIds)
+        if (text.toByteArray().size > TerminalActions.MAX_BYTES) {
+            Toast.makeText(context, "Selection too large", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        closeHints(restore = true)
+        if (text.isNotEmpty()) {
+            paste(target, text)
+            return true
+        }
+        return false
+    }
+
+    fun hintsBackspace(): Boolean {
+        val active = hints ?: return false
+        val changed = active.backspace()
+        if (changed) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            invalidate()
+        }
+        return changed
+    }
+
+    private fun handleHintsTypeChar(active: HintsSession, ch: Char) {
+        val prevSelected = active.selectedIds
+        active.typeChar(ch.uppercaseChar())
+        if (active.selectedIds != prevSelected) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+        invalidate()
+    }
+
+    private fun handleHintsKeyDown(active: HintsSession, code: Int, event: KeyEvent): Boolean {
+        when (code) {
+            KeyEvent.KEYCODE_ESCAPE -> {
+                closeHints(restore = true)
+                return true
+            }
+            KeyEvent.KEYCODE_DEL -> if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+                hintsBackspace()
+                return true
+            }
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+                    insertHints()
+                    return true
+                }
+        }
+        if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+            val unicode = event.getUnicodeChar(0)
+            val typed = when {
+                unicode in 'a'.code..'z'.code || unicode in 'A'.code..'Z'.code -> unicode.toChar()
+                unicode == 0 && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 'A' + (code - KeyEvent.KEYCODE_A)
+                else -> null
+            }
+            if (typed != null) {
+                handleHintsTypeChar(active, typed)
+                return true
+            }
+        }
+        return super.onKeyDown(code, event)
+    }
+
     private fun tap(px: Int, py: Int, longPress: Boolean): Boolean {
         val size = grid ?: return true
         if (rows.isEmpty()) return true
@@ -766,6 +1110,10 @@ internal class TerminalView(
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && wheel?.target?.current() == true) {
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dismissWheel()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && hints != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) closeHints(restore = true)
             return true
         }
         return super.onKeyPreIme(keyCode, event)
@@ -977,9 +1325,63 @@ internal class TerminalView(
     }
 
     private var selectionTouch = false
+    private var hintsTouch = false
+    private var hintsDownX = 0f
+    private var hintsDownY = 0f
+    private var hintsLastY = 0f
+    private var hintsPanned = false
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) selectionTouch = selection != null
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            selectionTouch = selection != null
+            hintsTouch = !selectionTouch && hints != null
+            if (hintsTouch) {
+                hintsDownX = event.x
+                hintsDownY = event.y
+                hintsLastY = event.y
+                hintsPanned = false
+            }
+        }
         if (selectionTouch) return selection?.touch(event) ?: true
+        if (hintsTouch || hints != null) {
+            if (!hintsTouch) return true
+            val active = hints ?: run {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    hintsTouch = false
+                }
+                return true
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> hintsPanned = true
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) {
+                    if (!hintsPanned && kotlin.math.hypot(event.x - hintsDownX, event.y - hintsDownY) > touchSlop) {
+                        hintsPanned = true
+                        hintsLastY = event.y
+                    } else if (hintsPanned) {
+                        val dy = (hintsLastY - event.y).roundToInt()
+                        if (dy != 0) {
+                            pan(dy)
+                            hintsLastY = event.y
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!hintsPanned) {
+                    val hit = active.hitTest(
+                        event.x - inset, event.y - topInset, grid?.cols ?: 0, rows.size,
+                        cellWidth, cellHeight, density, faces[1], ink.textSize, ::isBlankCell,
+                    )
+                    if (hit != null) {
+                        active.toggle(hit.id)
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        invalidate()
+                    }
+                    requestFocus()
+                }
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                hintsTouch = false
+            }
+            return true
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             twoFingerTap = if (acceptsInput() && bindings[TerminalGesture.TwoTap] != GestureAction.Off)
                 TwoFingerTap(event, session.inputTarget(), touchSlop) else null

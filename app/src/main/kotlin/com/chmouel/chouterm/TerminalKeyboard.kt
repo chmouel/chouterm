@@ -38,7 +38,9 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, v
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
         val bit = modifierBits[key.control] ?: 0
-        val active = view.modifiers and bit != 0 || (key.control == "autocomplete" && !view.suggestions)
+        val active = view.modifiers and bit != 0 ||
+            (key.control == "autocomplete" && !view.suggestions) ||
+            (key.control == "hints" && view.hints != null)
         val enabled = core || key.action !is KeyAction.Herdr || key.action.supportsSsh
         KeyButton(key, layout.size, snippets, accent, active, view.locked and bit != 0, enabled) { action(key.action) }
     }

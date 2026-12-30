@@ -16,7 +16,8 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
     NextTab("Next tab", keyIcon("next_tab")!!),
     NextPane("Next pane", keyIcon("next_pane")!!),
     NextAgent("Next agent", keyIcon("next_agent")!!),
-    Commands("Commands", keyIcon("prefix")!!);
+    Commands("Commands", keyIcon("prefix")!!),
+    Hints("Hints", keyIcon("hints")!!);
 
     fun label(ssh: Boolean) = if (ssh && this == NewTab) "New shell" else label
 
@@ -61,6 +62,7 @@ internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: Tool
         val NextPane = WheelAction(WheelBuiltin.NextPane)
         val NextAgent = WheelAction(WheelBuiltin.NextAgent)
         val Commands = WheelAction(WheelBuiltin.Commands)
+        val Hints = WheelAction(WheelBuiltin.Hints)
     }
 }
 

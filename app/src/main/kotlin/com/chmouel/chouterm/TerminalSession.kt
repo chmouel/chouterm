@@ -443,6 +443,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
 
     fun raw(target: InputTarget, text: String) = input(target) { text.toByteArray() }
 
+    fun paste(target: InputTarget, text: String) = input(target) { TerminalNative.paste(text.toByteArray()) }
+
     fun submit(target: InputTarget, text: String) = input(target) {
         val paste = TerminalNative.paste(text.toByteArray())
         if (paste.isEmpty()) paste else paste + TerminalNative.key(keyCodes.getValue("enter"), 0, byteArrayOf(), 0)
@@ -504,6 +506,14 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             if (!canInput || channel != layout.value?.channel) return@post
             TerminalNative.scroll(0)
             send(TerminalNative.paste(text.toByteArray()))
+            invalidate()
+        }
+    }
+
+    fun redraw() {
+        worker.post {
+            if (grid == null || closed) return@post
+            full = true
             invalidate()
         }
     }
