@@ -12,6 +12,9 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
   <img width="25%" src="docs/codex.jpg" alt="Codex running in ChouTerm with Herdr tabs and two rows of shortcuts">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Herdr agent list with Codex and Claude sessions">
 </p>
+<p align="center">
+  <img width="31%" src="docs/hints.png" alt="Hints labels on terminal links, paths, commits and IP addresses">
+</p>
 
 ## Gestures
 
@@ -40,6 +43,10 @@ ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Fon
 - Keep up to 50,000 lines of scrollback. Search the output without losing your place.
 - Copy the last command’s output or preview a multiline paste before sending it.
 - Tap links to preview their destination. In apps that support a mouse, taps work as clicks.
+- Hints adapts [kitty’s hints](https://sw.kovidgoyal.net/kitty/kittens/hints/) for mobile.
+  It labels on-screen links, paths, commits, IP addresses and words. Tap or
+  type a label to select a match, then copy it, insert it at the prompt or open
+  a link.
 - View images inline with the Kitty graphics protocol.
 - Share a photo or file with ChouTerm. It uploads the file over SFTP and pastes its path into the terminal. You decide when to press Enter.
 

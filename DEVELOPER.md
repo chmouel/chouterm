@@ -62,6 +62,9 @@ It reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
 native libraries and signing certificate before upload.
 
 The Android listing lives in [fastlane/metadata/android/en-US](fastlane/metadata/android/en-US).
-The README uses the same three screenshot files. Use demo sessions for
-captures and check the full image for private data. The GitHub social
-preview is [docs/social-preview.png](docs/social-preview.png).
+The Play Store listing uses the three PNGs in
+`fastlane/metadata/android/en-US/images/phoneScreenshots/`. The README also
+uses [docs/codex.jpg](docs/codex.jpg) and [docs/hints.png](docs/hints.png).
+Use demo sessions for captures and check the full image for private data.
+Capture a screen with `android screen capture --device=<serial> -o <path>`.
+The GitHub social preview is [docs/social-preview.png](docs/social-preview.png).
