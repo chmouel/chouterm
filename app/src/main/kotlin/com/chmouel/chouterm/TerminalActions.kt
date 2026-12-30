@@ -136,10 +136,7 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() })
         items["Show keyboard"] = { view.performClick() }
         if (line.isNotBlank()) items["Copy line"] = { copy(line) }
-        items["Copy last output"] = {
-            // The dialog owns focus until Android finishes dismissing it.
-            if (view.hasWindowFocus()) lastOutput() else outputOnFocus = true
-        }
+        items["Copy last output"] = ::requestLastOutput
         if (uri != null) items["Link actions"] = { link(uri) }
         val epoch = view.generation
         items[if (session.suggestions) "Disable suggestions" else "Enable suggestions"] = view::toggleSuggestions
@@ -149,6 +146,11 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
             show(AlertDialog.Builder(context).setTitle(title.ifBlank { "Terminal" })
                 .setItems(items.keys.toTypedArray()) { _, i -> items.values.elementAt(i)() })
         }
+    }
+
+    fun requestLastOutput() {
+        // A dialog or dropdown owns focus until Android finishes dismissing it.
+        if (view.hasWindowFocus()) lastOutput() else outputOnFocus = true
     }
 
     fun lastOutput() {

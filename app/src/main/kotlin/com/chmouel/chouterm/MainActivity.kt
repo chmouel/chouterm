@@ -195,6 +195,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     }
     var keyboardSettings by rememberSaveable { mutableStateOf(false) }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
+    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
@@ -280,10 +281,20 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         modifier = Modifier.size(iconSize), tint = MaterialTheme.colorScheme.onSurface)
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    if (current != null && !current.host.core) {
+                        DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Glyph(R.drawable.ic_add, null) },
+                            onClick = { expanded = false; model.open(current.host) })
+                    } else if (current != null && core != null && status == ShellState.Active && core.shared && focused != null) {
+                        DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { Glyph(R.drawable.ic_add, null) },
+                            onClick = { expanded = false; model.navigate(current, "new_tab") })
+                    }
                     if (current != null && status == ShellState.Active) {
-                        DropdownMenuItem(text = { Text("Go to…") }, leadingIcon = { KeyIcon(stack, null, 24.dp) },
+                        DropdownMenuItem(text = { Text("Workspaces") }, leadingIcon = { KeyIcon(stack, null, 24.dp) },
                             onClick = { expanded = false; jump = true })
                         if (!current.host.core || focused != null) {
+                            DropdownMenuItem(text = { Text("Copy last output") },
+                                leadingIcon = { KeyIcon(keyIcon("copy_output")!!, null, 24.dp) },
+                                onClick = { expanded = false; terminalView?.copyLastOutput() })
                             DropdownMenuItem(text = { Text("Search history") }, leadingIcon = { KeyIcon(search, null, 24.dp) },
                                 onClick = { expanded = false; searching = true })
                             DropdownMenuItem(text = { Text("Upload files…") }, leadingIcon = { KeyIcon(uploadIcon, null, 24.dp) },
@@ -361,6 +372,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         keyboardOverlap = { overlap.getBottom(density) },
                         changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
                     ) { model.navigate(session, it) }
+                }
+                DisposableEffect(view) {
+                    terminalView = view
+                    onDispose { if (terminalView === view) terminalView = null }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = AbsoluteAlignment.TopRight) {
                     AndroidView(factory = { view },

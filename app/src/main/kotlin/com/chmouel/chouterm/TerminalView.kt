@@ -482,6 +482,8 @@ internal class TerminalView(
         else performClick()
     }
 
+    fun copyLastOutput() = actions.requestLastOutput()
+
     fun toggleSuggestions() {
         session.suggestions = !session.suggestions
         suggestions = session.suggestions
