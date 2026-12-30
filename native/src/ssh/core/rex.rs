@@ -547,7 +547,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
         let root = json!({
             "alerts":self.control.metadata.drain(), "layout":layout, "focus":self.focus,
             "idle":[], "channel":self.channel(), "canCreateWorkspace":true,
-            "canTransfer":false, "notice":notice
+            "notice":notice
         });
         serde_json::to_writer(&mut packet, &root).map_err(|_| Failure::Rex)?;
         send(tx, packet).await
@@ -668,6 +668,45 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                         .await?;
                 }
             }
+            Selection::Transfer {
+                source,
+                destination,
+                ..
+            } => {
+                if channel == 0
+                    || source.space != sid
+                    || destination == sid
+                    || !self.layout.contains(&source)
+                    || !self
+                        .layout
+                        .spaces
+                        .iter()
+                        .any(|space| space.id == destination)
+                {
+                    return Err(Failure::Rex);
+                }
+                self.control
+                    .call(
+                        "session.transfer_window",
+                        json!({
+                            "session_id":sid, "window_id":source.tab,
+                            "to_session_id":destination, "focus":false
+                        }),
+                    )
+                    .await?;
+                // Rex closes the old stream. Follow the same block through the
+                // destination session so run() attaches it with a fresh channel.
+                let moved = self.focus.clone().filter(|f| f.tab == source.tab);
+                self.refresh().await?;
+                if let Some(mut target) = moved {
+                    target.space = destination;
+                    if !self.layout.switch(&target) {
+                        return Err(Failure::Rex);
+                    }
+                    self.focus = Some(target);
+                }
+                return Ok(());
+            }
             Selection::Move { from, to, .. } => {
                 let tabs = &self
                     .layout
@@ -756,6 +795,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                 publish = false
             }
             tokio::select! {
+                // A second workspace change can arrive while a refresh is reading
+                // the first one. Don't wait for unrelated traffic to publish it.
+                _ = std::future::ready(()), if self.control.dirty => {}
                 event = self.control.receive() => { event?; }
                 data = async { message(&mut stream.as_mut().unwrap().0).await }, if stream.is_some() => {
                     match data {
@@ -907,6 +949,20 @@ mod tests {
             .await
             .unwrap();
         let original = viewer.focus.clone().unwrap();
+        let process = viewer
+            .control
+            .call(
+                "com.superlogical.terminal.process",
+                json!({
+                    "session_id":original.space, "block_id":original.pane, "args":{}
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            process["foreground"]["name"], "cat",
+            "use an isolated cat block"
+        );
         let mut missing = original.clone();
         missing.terminal = "missing".into();
         let saved = serde_json::to_string(&missing).unwrap();
@@ -914,16 +970,14 @@ mod tests {
             .await
             .unwrap();
         assert!(resumed.focus.is_none());
-        viewer
-            .select(Selection::Action {
-                action: "new_tab".into(),
-                channel: 0,
-                version: 0,
-                nonce: String::new(),
-                name: None,
-            })
-            .await
-            .unwrap();
+        let new_tab = || Selection::Action {
+            action: "new_tab".into(),
+            channel: 0,
+            version: 0,
+            nonce: String::new(),
+            name: None,
+        };
+        viewer.select(new_tab()).await.unwrap();
         let new = viewer.focus.clone().unwrap();
         assert_ne!(new.tab, original.tab);
         viewer
@@ -1090,10 +1144,115 @@ mod tests {
                 reconnected.control.metadata.blocks[&original.pane].status(),
                 herdr_protocol::control::HerdrAgentStatus::Blocked
             );
+            reconnected.select(new_tab()).await.unwrap();
+            let background = reconnected.focus.clone().unwrap();
+            let empty = reconnected
+                .control
+                .call("session.create", json!({}))
+                .await
+                .unwrap();
+            let destination = empty["session_id"].as_str().unwrap();
+            transfer_round_trip(&commands, &mut output, &original, background, destination).await;
+            reconnected
+                .control
+                .call("session.destroy", json!({"session_id":destination}))
+                .await
+                .unwrap();
         };
         tokio::select! {
             r=viewer.run(dial,rx,tx)=>panic!("Rex stopped: {r:?}"),
             result=timeout(DEADLINE,test)=>result.unwrap(),
+        }
+    }
+
+    async fn transfer_round_trip(
+        commands: &mpsc::Sender<Input>,
+        output: &mut mpsc::Receiver<Vec<u8>>,
+        original: &Focus,
+        background: Focus,
+        destination: &str,
+    ) {
+        async fn next_layout(output: &mut mpsc::Receiver<Vec<u8>>) -> Value {
+            loop {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 0 {
+                    let layout: Value = serde_json::from_slice(&packet[1..]).unwrap();
+                    assert!(layout["notice"].is_null());
+                    return layout;
+                }
+            }
+        }
+
+        let transfer = |layout: &Value, source: Focus, space: &str| {
+            Input::Select(Selection::Transfer {
+                source,
+                destination: space.to_owned(),
+                channel: layout["channel"].as_u64().unwrap() as u32,
+                version: layout["layout"]["version"].as_u64().unwrap(),
+            })
+        };
+        let mut layout = next_layout(output).await;
+        let has_destination = |packet: &Value| {
+            packet["layout"]["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|space| space["id"] == destination)
+        };
+        while !has_destination(&layout) {
+            layout = next_layout(output).await;
+        }
+        let channel = layout["channel"].as_u64().unwrap();
+        commands
+            .send(transfer(&layout, background.clone(), destination))
+            .await
+            .unwrap();
+        loop {
+            layout = next_layout(output).await;
+            assert_eq!(layout["channel"], channel);
+            assert_eq!(layout["focus"]["terminal"], original.terminal);
+            if layout["layout"]["spaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == destination && s["tabs"][0]["id"] == background.tab)
+            {
+                break;
+            }
+        }
+        for space in [destination, original.space.as_str()] {
+            let channel = layout["channel"].as_u64().unwrap() as u32;
+            let source = serde_json::from_value(layout["focus"].clone()).unwrap();
+            commands
+                .send(transfer(&layout, source, space))
+                .await
+                .unwrap();
+            let (done, ack) = tokio::sync::oneshot::channel();
+            commands
+                .send(Input::Insert(channel, b"stale".to_vec(), done))
+                .await
+                .unwrap();
+            while layout["channel"] == channel {
+                layout = next_layout(output).await;
+            }
+            assert_eq!(layout["focus"]["space"], space);
+            assert_eq!(layout["focus"]["terminal"], original.terminal);
+            assert_eq!(layout["channel"], channel + 1);
+            let snapshot = output.recv().await.unwrap();
+            assert_eq!(snapshot[0], 3);
+            assert!(ack.await.is_err());
+            commands
+                .send(Input::Data(channel + 1, b"moved\r".to_vec()))
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            while !received.windows(5).any(|s| s == b"moved") {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 1 {
+                    received.extend_from_slice(&packet[1..]);
+                }
+            }
+            assert!(!received.windows(5).any(|s| s == b"stale"));
         }
     }
 }

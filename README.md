@@ -30,7 +30,7 @@ You can change or disable these defaults in **Settings** under **Gestures**.
 | Pinch | Change the font size |
 | Long-press text | Select text to copy or share |
 | Hold a tab and drag | Reorder tabs |
-| Long-press a tab | Copy its path, close it or move it to another Herdr workspace |
+| Long-press a tab | Copy its path, close it or move it to another workspace |
 | Tap the active split tab | Choose a pane |
 
 ## Terminal

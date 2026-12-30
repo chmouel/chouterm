@@ -8,7 +8,8 @@ and `/usr/local/bin` on the host.
 
 A Rex session appears as a workspace, a window as a tab and each terminal
 block as a pane. You can create and rename workspaces and tabs, reorder tabs
-and switch between panes. Closing a tab closes the terminal blocks you
+and move them between workspaces. Moving a tab keeps all its blocks running
+and preserves scrollback. Closing a tab closes the terminal blocks you
 confirmed. Disconnecting leaves them running. Automatically named tabs follow
 the terminal title set by your shell or program, even in the background.
 Renaming a tab gives it a fixed title.
@@ -32,10 +33,8 @@ fits that client's terminal size to your screen.
 
 ## Differences from Herdr
 
-The [Rex API](https://www.superlogical.com/rex/docs/reference/api) in
-revision 24 supports moving live windows between sessions with
-`session.transfer_window`. ChouTerm doesn't yet offer **Move to workspace**
-for Rex. The terminal write method accepts UTF-8, including control characters
+The [Rex API](https://www.superlogical.com/rex/docs/reference/api) accepts
+terminal input as UTF-8, including control characters
 and escape sequences. ChouTerm skips input it can't represent as UTF-8.
 
 These limits apply to ChouTerm's Rex support:

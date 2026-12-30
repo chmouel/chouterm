@@ -62,13 +62,12 @@ internal data class CoreLayout(
     val idle: List<Long> = emptyList(),
     private val emptySpaces: List<CoreSpace> = emptyList(),
     val canCreateWorkspace: Boolean = false,
-    val canTransfer: Boolean = true,
 ) {
     val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
 
-    val moveTargets = if (shared && canTransfer) (spaces + emptySpaces).filter { it.shared && it.id != space } else emptyList()
+    val moveTargets = if (shared) (spaces + emptySpaces).filter { it.shared && it.id != space } else emptyList()
 
     fun sameActionSource(other: CoreLayout?) = other != null && channel == other.channel &&
         version == other.version && space == other.space && focus == other.focus && shared == other.shared &&
@@ -133,7 +132,7 @@ internal data class CoreLayout(
             val (live, empty) = spaces.partition { it.tabs.isNotEmpty() }
             val coreLayout = CoreLayout(layout.getString("space"), layout.getLong("version"), live,
                 focus, root.getLong("channel"), root.optString("notice").takeUnless { root.isNull("notice") },
-                List(idle.length()) { idle.getLong(it) }, empty, root.getBoolean("canCreateWorkspace"), root.optBoolean("canTransfer", true))
+                List(idle.length()) { idle.getLong(it) }, empty, root.getBoolean("canCreateWorkspace"))
             val alertsArray = root.optJSONArray("alerts")
             val alerts = if (alertsArray == null) emptyList() else List(alertsArray.length()) { i ->
                 val item = alertsArray.getJSONObject(i)

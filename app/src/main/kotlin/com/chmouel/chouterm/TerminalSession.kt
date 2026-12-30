@@ -282,6 +282,10 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         if (!canInput || !current.sameActionSource(layout.value)) return
         val command = org.json.JSONObject().put("source", source.json()).put("destination", destination)
             .put("version", current.version).put("channel", current.channel).toString()
+        if (host.rex && current.focus?.tab == source.tab) {
+            switchTarget(command)
+            return
+        }
         worker.post {
             if (!SshNative.select(id, command)) end()
         }
