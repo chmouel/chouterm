@@ -21,6 +21,8 @@ pub(super) struct Actions {
     start: Option<Marker>,
     end: Option<Marker>,
     end_inclusive: bool,
+    command: Option<Marker>,
+    command_start_wrap: bool,
 }
 
 fn invisible_format(c: char) -> bool {
@@ -121,14 +123,10 @@ impl Marker {
         Ok(Self(marker))
     }
 
-    fn position(&self) -> Result<GhosttyPointCoordinate> {
+    fn position(&self, tag: GhosttyPointTag) -> Result<GhosttyPointCoordinate> {
         let mut pos = GhosttyPointCoordinate::default();
         unsafe {
-            check(ghostty_tracked_grid_ref_point(
-                self.0,
-                GHOSTTY_POINT_TAG_SCREEN,
-                &mut pos,
-            ))?;
+            check(ghostty_tracked_grid_ref_point(self.0, tag, &mut pos))?;
         }
         Ok(pos)
     }
@@ -145,24 +143,43 @@ pub(super) unsafe extern "C" fn prompt(
     let mut state = unsafe { &*data.cast::<RefCell<Replies>>() }.borrow_mut();
     let actions = &mut state.actions;
     match unsafe { (*event).kind } {
+        GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => {
+            if actions.end.is_none() {
+                actions.start = None;
+            }
+        }
+        GHOSTTY_SEMANTIC_PROMPT_INPUT_START => {
+            actions.command = Marker::cursor(term).ok();
+            actions.command_start_wrap = false;
+            unsafe {
+                let _ = ghostty_terminal_get(
+                    term,
+                    GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP,
+                    from_mut(&mut actions.command_start_wrap).cast(),
+                );
+            }
+        }
         GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => {
+            actions.command = None;
             actions.start = Marker::cursor(term).ok();
             actions.end = None;
         }
-        GHOSTTY_SEMANTIC_PROMPT_COMMAND_END if actions.start.is_some() && actions.end.is_none() => {
-            actions.end_inclusive = false;
-            if unsafe {
-                ghostty_terminal_get(
-                    term,
-                    GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP,
-                    from_mut(&mut actions.end_inclusive).cast(),
-                )
-            } == GHOSTTY_SUCCESS
-            {
-                actions.end = Marker::cursor(term).ok();
+        GHOSTTY_SEMANTIC_PROMPT_COMMAND_END => {
+            actions.command = None;
+            if actions.start.is_some() && actions.end.is_none() {
+                actions.end_inclusive = false;
+                if unsafe {
+                    ghostty_terminal_get(
+                        term,
+                        GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP,
+                        from_mut(&mut actions.end_inclusive).cast(),
+                    )
+                } == GHOSTTY_SUCCESS
+                {
+                    actions.end = Marker::cursor(term).ok();
+                }
             }
         }
-        GHOSTTY_SEMANTIC_PROMPT_PROMPT_START if actions.end.is_none() => actions.start = None,
         _ => {}
     }
 }
@@ -420,13 +437,13 @@ impl Terminal {
             .start
             .as_ref()
             .ok_or(GHOSTTY_NO_VALUE)?
-            .position()?;
+            .position(GHOSTTY_POINT_TAG_SCREEN)?;
         let mut end = state
             .actions
             .end
             .as_ref()
             .ok_or(GHOSTTY_NO_VALUE)?
-            .position()?;
+            .position(GHOSTTY_POINT_TAG_SCREEN)?;
         if state.actions.end_inclusive {
             end.x = end.x.checked_add(1).ok_or(GHOSTTY_INVALID_VALUE)?;
         }
@@ -445,6 +462,177 @@ impl Terminal {
             }
         }
         self.extract(start.x, start.y, end.x - 1, end.y)
+    }
+
+    // A shell's semantic prompt markers delimit editable command input. Mouse
+    // reporting takes precedence in the caller, so this is only used when the
+    // active program did not claim the tap.
+    pub fn command_cursor(&mut self, x: u16, y: u16) -> Result<Option<Vec<u8>>> {
+        if !primary(self.term) {
+            return Ok(None);
+        }
+        let state = self.replies.borrow();
+        let Some(command) = state.actions.command.as_ref() else {
+            return Ok(None);
+        };
+        let mut start = command.position(GHOSTTY_POINT_TAG_SCREEN)?;
+        let start_wrap = state.actions.command_start_wrap;
+        drop(state);
+
+        let bar = self.viewport()?;
+        let data = self.frame(true)?;
+        let cols = data[0] as usize;
+        let rows = data[1] as usize;
+        let offset = bar.offset as u32;
+        let active_top = bar.total.saturating_sub(bar.len);
+        if cols == 0 || rows == 0 || bar.offset != active_top {
+            return Ok(None);
+        }
+        if start_wrap && start.x as usize + 1 == cols {
+            start.x = cols as u16;
+        }
+        let (mut cursor_x, mut cursor_y) = (0u16, 0u16);
+        let mut pending_wrap = false;
+        unsafe {
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_CURSOR_X,
+                from_mut(&mut cursor_x).cast(),
+            ))?;
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_CURSOR_Y,
+                from_mut(&mut cursor_y).cast(),
+            ))?;
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP,
+                from_mut(&mut pending_wrap).cast(),
+            ))?;
+        }
+        if pending_wrap && usize::from(cursor_x) + 1 == cols {
+            cursor_x += 1;
+        }
+        let cursor_x = usize::from(cursor_x);
+        let cursor_y = usize::from(cursor_y);
+        if cursor_x > cols || cursor_y >= rows {
+            return Ok(None);
+        }
+        let cursor_screen_y = offset + cursor_y as u32;
+        let tap_screen_y = offset + u32::from(y);
+        if start.y > cursor_screen_y {
+            return Ok(None);
+        }
+
+        let mut wraps = vec![false; rows];
+        let mut cells = vec![vec![(false, false); cols]; rows];
+        let mut at = 8;
+        while at < data.len() {
+            let header = data[at] as u32;
+            at += 1;
+            let row = (header & 0xffff) as usize;
+            if row >= rows {
+                return Ok(None);
+            }
+            wraps[row] = header & 0x10000 != 0;
+            for col in 0..cols {
+                if at + 4 > data.len() {
+                    return Ok(None);
+                }
+                let flags = data[at + 2] as u32;
+                let len = data[at + 3] as usize;
+                at += 4;
+                if at + len > data.len() {
+                    return Ok(None);
+                }
+                cells[row][col] = (flags & (1 << 17) != 0, len != 0);
+                at += len;
+            }
+        }
+
+        let visible_start = start.y.saturating_sub(offset) as usize;
+        if visible_start >= rows
+            || cursor_y >= rows
+            || usize::from(x) >= cols
+            || tap_screen_y < start.y
+            || tap_screen_y < offset
+        {
+            return Ok(None);
+        }
+        let tap_y = (tap_screen_y - offset) as usize;
+        let mut end_y = visible_start;
+        while end_y + 1 < rows && wraps[end_y] {
+            end_y += 1;
+        }
+        if cursor_y > end_y {
+            return Ok(None);
+        }
+        let mut end_x = if wraps[end_y] {
+            cols
+        } else {
+            (0..cols)
+                .rev()
+                .find(|&col| cells[end_y][col].1 && !cells[end_y][col].0)
+                .map_or(0, |col| col + 1)
+        };
+        if cursor_y == end_y {
+            end_x = end_x.max(cursor_x);
+        }
+        if tap_y < visible_start
+            || tap_y > end_y
+            || (tap_y == visible_start && usize::from(x) < usize::from(start.x))
+            || (tap_y == end_y && usize::from(x) > end_x)
+        {
+            return Ok(None);
+        }
+
+        let start_col = if start.y < offset {
+            0
+        } else {
+            usize::from(start.x)
+        };
+        let offset_at = |row: usize, col: usize| -> Option<usize> {
+            if row < visible_start || row > end_y || col > cols {
+                return None;
+            }
+            let mut count = 0;
+            for current in visible_start..=row {
+                let first = if current == visible_start {
+                    start_col
+                } else {
+                    0
+                };
+                let last = if current == row { col } else { cols };
+                if first > last {
+                    return None;
+                }
+                count += cells[current][first..last]
+                    .iter()
+                    .filter(|(spacer, _)| !spacer)
+                    .count();
+            }
+            Some(count)
+        };
+        let Some(target) = offset_at(tap_y, usize::from(x)) else {
+            return Ok(None);
+        };
+        let Some(cursor) = offset_at(cursor_y, cursor_x) else {
+            return Ok(None);
+        };
+        let distance = target as isize - cursor as isize;
+        if distance.unsigned_abs() > 524_288 {
+            return Ok(None);
+        }
+        let key = if distance < 0 {
+            GHOSTTY_KEY_ARROW_LEFT
+        } else {
+            GHOSTTY_KEY_ARROW_RIGHT
+        };
+        let mut encoded = Vec::new();
+        for _ in 0..distance.unsigned_abs() {
+            encoded.extend(self.key(key, 0, b"", 0)?);
+        }
+        Ok(Some(encoded))
     }
 
     pub fn extract(&self, x: u16, y: u32, last_x: u16, last_y: u32) -> Result<String> {
@@ -613,6 +801,39 @@ mod tests {
         let mut t = Terminal::new(4, 3).unwrap();
         t.write(b"\x1b]133;C\x07abcd\x1b]133;D\x07");
         assert_eq!(t.last_output().unwrap(), "abcd");
+    }
+
+    #[test]
+    fn prompt_taps_move_within_a_soft_wrapped_command() {
+        let mut t = Terminal::new(8, 5).unwrap();
+        assert!(t.command_cursor(2, 0).unwrap().is_none());
+        t.write(b"\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijklmnopqr\x1b[?25l");
+        assert_eq!(
+            t.command_cursor(4, 0).unwrap().unwrap(),
+            b"\x1b[D".repeat(16)
+        );
+
+        // The command buffer can extend past the caret after the user moves
+        // left, so tapping its suffix must also move the caret right.
+        t.write(b"\x1b[2D");
+        assert_eq!(t.command_cursor(3, 2).unwrap().unwrap(), b"\x1b[C");
+
+        t.write(b"\x1b]133;C\x07");
+        assert!(t.command_cursor(4, 0).unwrap().is_none());
+
+        let mut skipped_output_start = Terminal::new(8, 3).unwrap();
+        skipped_output_start.write(b"\x1b]133;A\x07$ \x1b]133;B\x07cmd\x1b]133;D\x07");
+        assert!(skipped_output_start.command_cursor(3, 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn prompt_taps_follow_wrapped_input_into_scrollback() {
+        let mut t = Terminal::new(8, 3).unwrap();
+        t.write(b"\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijklmnopqrstuvwx");
+        assert_eq!(
+            t.command_cursor(4, 0).unwrap().unwrap(),
+            b"\x1b[D".repeat(14)
+        );
     }
 
     #[test]

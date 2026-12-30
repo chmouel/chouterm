@@ -203,6 +203,24 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_mouse(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_commandCursor(
+    mut env: JNIEnv,
+    _: JObject,
+    x: jint,
+    y: jint,
+) -> jbyteArray {
+    if !(0..1024).contains(&x) || !(0..512).contains(&y) {
+        return null_mut();
+    }
+    with_terminal(&mut env, |t| {
+        Ok(t.command_cursor(x as u16, y as u16).ok().flatten())
+    })
+    .flatten()
+    .and_then(|bytes| env.byte_array_from_slice(&bytes).ok())
+    .map_or(null_mut(), |array| array.into_raw())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_key(
     mut env: JNIEnv,
     _: JObject,

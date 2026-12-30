@@ -836,7 +836,15 @@ internal class TerminalView(
                     return@Runnable
                 }
                 session.pointer(x, y, 0) {
-                    if (token == generation && channel == boundChannel && hasWindowFocus() && canInspect()) tap(x, y, false)
+                    if (token == generation && channel == boundChannel && hasWindowFocus() && canInspect()) {
+                        val size = grid ?: return@pointer
+                        val col = (x / cellWidth).coerceIn(0, size.cols - 1)
+                        val row = (y / cellHeight).coerceIn(0, size.rows - 1)
+                        session.commandCursor(col, row) { moved ->
+                            if (token != generation || channel != boundChannel || !hasWindowFocus() || !canInspect()) return@commandCursor
+                            if (moved) restartEditor() else tap(x, y, false)
+                        }
+                    }
                 }
             }
             if (bindings[TerminalGesture.DoubleTap] == GestureAction.Off) click.run()

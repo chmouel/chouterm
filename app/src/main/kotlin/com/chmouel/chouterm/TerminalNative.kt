@@ -13,6 +13,7 @@ internal object TerminalNative {
     external fun idleOutput(packet: ByteArray): String?
     external fun write(data: ByteArray)
     external fun mouse(x: Int, y: Int, lines: Int): ByteArray?
+    external fun commandCursor(x: Int, y: Int): ByteArray?
     external fun scroll(delta: Int): Boolean
     external fun key(key: Int, mods: Int, text: ByteArray, base: Int): ByteArray
     external fun paste(text: ByteArray): ByteArray

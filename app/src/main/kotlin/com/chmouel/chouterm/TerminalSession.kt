@@ -522,6 +522,22 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         }
     }
 
+    fun commandCursor(x: Int, y: Int, result: (Boolean) -> Unit) {
+        val target = inputTarget()
+        worker.post {
+            val bytes = if (grid != null && target.current()) TerminalNative.commandCursor(x, y) else null
+            val handled = bytes != null && target.current()
+            if (handled) {
+                TerminalNative.scroll(0)
+                if (target.current()) {
+                    send(bytes, target.channel)
+                    invalidate()
+                }
+            }
+            main.post { result(handled) }
+        }
+    }
+
     private fun output(bytes: ByteArray) {
         TerminalNative.write(bytes)
         val raw = TerminalNative.notifications()
