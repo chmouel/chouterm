@@ -39,6 +39,8 @@ internal const val search = "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21"
 internal const val robot = "M4 7H20V20H4Z M12 3V7 M9 12V14 M15 12V14 M2 12V15 M22 12V15"
 private const val terminal = "M4 5L11 12L4 19 M12 19H21"
 
+private data class RenameTarget(val spaceId: String, val tabId: String?, val current: String)
+
 @Composable
 internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session: TerminalSession, dismiss: () -> Unit) {
     val layout = session.layout.collectAsState().value
@@ -48,9 +50,11 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
     val query = rememberTextFieldState()
     val filter = query.text.toString().trim()
     var agents by remember { mutableStateOf(false) }
+    var renaming by remember(session, layout?.channel, layout?.version) { mutableStateOf<RenameTarget?>(null) }
     val library by model.library.collectAsState()
     val collapsed = library.hosts.find { it.id == session.host.id }?.collapsedWorkspaces.orEmpty()
     val spaces = remember(layout) { layout?.spaces.orEmpty().sortedByDescending { it.id == layout?.space } }
+    val sharedSpaces = remember(spaces) { spaces.filter { it.shared }.mapTo(mutableSetOf()) { it.id } }
     val all = remember(spaces) { spaces.flatMap { it.destinations } }
     val workers = remember(all) { all.filter { it.pane.agent != null }.sortedByDescending { it.pane.status == "blocked" } }
     LaunchedEffect(filter, agents) { list.scrollToItem(0) }
@@ -74,7 +78,7 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp).heightIn(min = 60.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = dismiss) { Glyph(R.drawable.ic_close, "Close") }
-                    Text("Jump to", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
+                    Text("Workspaces", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold)
                     Row(Modifier.widthIn(max = 144.dp).background(colors.surfaceContainerHigh, CircleShape)
                         .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -120,8 +124,10 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                             for (space in spaces.filter { it.title.contains(filter, ignoreCase = true) }) {
                                 val active = layout.space == space.id
                                 val resume = space.resume(if (active) current else session.lastFocus[space.id])
+                                val canRename = session.canInput && space.shared
                                 item(key = "match:" + space.id) {
-                                    WorkspaceRow(space, resume, active, false, { jump(resume) })
+                                    WorkspaceRow(space, resume, active, false, { jump(resume) },
+                                        rename = if (canRename) ({ renaming = RenameTarget(space.id, null, space.title) }) else null)
                                 }
                             }
                         }
@@ -137,7 +143,11 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                             }
                         }
                         items(results, key = { "pane:" + it.focus.encode() }) { item ->
-                            DestinationRow(item, current == item.focus, true) { jump(item) }
+                            val canRename = session.canInput && item.focus.space in sharedSpaces
+                            DestinationRow(item, current == item.focus, true,
+                                rename = if (canRename) ({ renaming = RenameTarget(item.focus.space, item.tab.id, item.tab.title) }) else null) {
+                                jump(item)
+                            }
                         }
                     } else if (layout != null) {
                         if (spaces.isEmpty() && visibleShells.isEmpty()) {
@@ -147,20 +157,33 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                             val active = layout.space == space.id
                             val resume = space.resume(if (active) current else session.lastFocus[space.id])
                             val show = space.id !in collapsed
+                            val canRename = session.canInput && space.shared
                             item(key = "space:" + space.id) {
-                                WorkspaceRow(space, resume, active, show, { jump(resume) }) {
-                                    model.toggleWorkspace(session.host.id, space.id)
-                                }
+                                WorkspaceRow(space, resume, active, show, { jump(resume) },
+                                    toggle = { model.toggleWorkspace(session.host.id, space.id) },
+                                    rename = if (canRename) ({ renaming = RenameTarget(space.id, null, space.title) }) else null)
                             }
                             if (show) {
                                 items(space.destinations, key = { "pane:" + it.focus.encode() }) { item ->
                                     Column(Modifier.padding(start = 16.dp)) {
                                         if (item.tab.panes.size > 1 && item.pane == item.tab.panes.first()) {
-                                            Text(item.tab.title, Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
-                                                style = MaterialTheme.typography.labelLarge, color = colors.primary,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                Text(item.tab.title, Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.labelLarge, color = colors.primary,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (canRename) IconButton(
+                                                    onClick = { renaming = RenameTarget(space.id, item.tab.id, item.tab.title) },
+                                                    modifier = Modifier.size(36.dp),
+                                                ) {
+                                                    Glyph(R.drawable.ic_edit, "Rename ${item.tab.title}", Modifier.size(18.dp))
+                                                }
+                                            }
                                         }
-                                        DestinationRow(item, current == item.focus, false) { jump(item) }
+                                        DestinationRow(item, current == item.focus, false,
+                                            rename = if (canRename && item.tab.panes.size == 1) ({
+                                                renaming = RenameTarget(space.id, item.tab.id, item.tab.title)
+                                            }) else null) { jump(item) }
                                     }
                                 }
                             }
@@ -180,7 +203,51 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                 }
             }
         }
+        val target = renaming
+        if (target != null && layout != null) {
+            RenameDialog(
+                title = if (target.tabId == null) "Rename workspace" else "Rename tab",
+                label = if (target.tabId == null) "Workspace name" else "Tab name",
+                initial = target.current,
+                dismiss = { renaming = null },
+            ) { next ->
+                renaming = null
+                if (session === model.selected.value && session in model.tabs.value) {
+                    session.rename(layout, target.spaceId, next, target.tabId)
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun RenameDialog(title: String, label: String, initial: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    val trimmed = name.trim()
+    val ready = trimmed.isNotEmpty() && trimmed != initial
+    fun submit() {
+        if (ready) save(trimmed)
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        icon = { Glyph(R.drawable.ic_edit, null, Modifier.size(24.dp)) },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
+                    Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    label = { Text(label) })
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+        },
+        confirmButton = {
+            Button(enabled = ready, onClick = { submit() }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -269,7 +336,7 @@ private fun RowScope.Segment(label: String, active: Boolean, attention: Boolean,
 
 @Composable
 private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean, expanded: Boolean,
-    open: () -> Unit, toggle: (() -> Unit)? = null) {
+    open: () -> Unit, toggle: (() -> Unit)? = null, rename: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val count = space.tabs.size
     val attention = space.destinations.count { it.pane.attention }
@@ -300,6 +367,11 @@ private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean,
                 .padding(horizontal = 8.dp, vertical = 3.dp).semantics { contentDescription = "$attention need attention" },
                 style = MaterialTheme.typography.labelMedium, color = colors.onErrorContainer)
         }
+        if (rename != null) {
+            IconButton(onClick = rename, modifier = Modifier.size(40.dp)) {
+                Glyph(R.drawable.ic_edit, "Rename ${space.title}", Modifier.size(18.dp))
+            }
+        }
         if (toggle != null) {
             VerticalDivider(Modifier.height(26.dp), color = colors.outline.copy(alpha = .3f))
             IconButton(onClick = toggle, modifier = Modifier.padding(end = 4.dp).size(48.dp)) {
@@ -311,24 +383,26 @@ private fun WorkspaceRow(space: CoreSpace, resume: Destination, active: Boolean,
 }
 
 @Composable
-private fun DestinationRow(item: Destination, active: Boolean, context: Boolean, open: () -> Unit) {
+private fun DestinationRow(item: Destination, active: Boolean, context: Boolean,
+    rename: (() -> Unit)? = null, open: () -> Unit) {
     val pane = item.pane
     val title = if (item.tab.panes.size > 1) pane.title else item.tab.title
     val subtitle = listOfNotNull(item.workspace.takeIf { context }, item.tab.title.takeIf { context && it != title },
         pane.agent ?: pane.title.takeIf { it != title },
         pane.terminal.takeIf { item.tab.panes.count { it.title == pane.title } > 1 }).distinct().joinToString("  ·  ")
     JumpRow(title, subtitle, if (pane.agent == null) terminal else robot, active, pane.status, null, open,
-        agentMark(pane.agent))
+        agentMark(pane.agent), rename)
 }
 
 @Composable
 private fun JumpRow(title: String, subtitle: String, icon: String, active: Boolean, status: String?,
-    hostColor: Color?, open: () -> Unit, mark: AgentMark? = null) {
+    hostColor: Color?, open: () -> Unit, mark: AgentMark? = null, rename: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if (active) colors.secondaryContainer else colors.surfaceContainerLow)
         .semantics { selected = active }.clickable(onClick = open).heightIn(min = 56.dp)
-        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(start = 14.dp, end = if (rename != null) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
         if (hostColor != null) Box(Modifier.size(10.dp).background(hostColor, CircleShape))
         else if (mark != null) AgentIcon(mark, Modifier.size(20.dp), describe = false)
         else KeyIcon(icon, null, 20.dp, colors.primary)
@@ -345,5 +419,10 @@ private fun JumpRow(title: String, subtitle: String, icon: String, active: Boole
                 color = if (blocked) colors.onErrorContainer else colors.onSurfaceVariant)
         }
         if (active) Glyph(R.drawable.ic_check, "Current terminal", Modifier.padding(start = 6.dp).size(18.dp))
+        if (rename != null) {
+            IconButton(onClick = rename, modifier = Modifier.size(40.dp)) {
+                Glyph(R.drawable.ic_edit, "Rename $title", Modifier.size(18.dp))
+            }
+        }
     }
 }

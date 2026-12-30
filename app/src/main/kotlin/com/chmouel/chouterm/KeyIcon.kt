@@ -44,7 +44,7 @@ private const val workspace = "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 "
 private const val agentHead = "M4 6H20V16H4Z M12 2V6 M9 10V12 M15 10V12 "
 
 internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
-    "goto" -> "M3 4H13 M3 10H9 M3 16H7 M19 13A5 5 0 1 1 9 13A5 5 0 1 1 19 13 M18 17L22 21"
+    "goto" -> stack
     "search" -> search
     "agent" -> robot
     "prev_agent" -> agentHead + "M9 19L6 21L9 23 M6 21H18"

@@ -126,6 +126,13 @@ pub enum Selection {
         to: String,
         version: u64,
     },
+    Rename {
+        space: String,
+        tab: Option<String>,
+        name: String,
+        version: u64,
+        channel: u32,
+    },
 }
 
 pub struct Core {
@@ -969,6 +976,42 @@ impl Viewer {
                         }
                         self.fetch(link).await?;
                         self.reload_layout(link).await?;
+                    }
+                    dirty = true;
+                }
+                Some(Input::Select(Selection::Rename {
+                    space,
+                    tab,
+                    name,
+                    version,
+                    channel,
+                })) => {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty()
+                        || trimmed.chars().count() > 160
+                        || trimmed.chars().any(char::is_control)
+                    {
+                        self.notice = Some("Invalid name");
+                    } else {
+                        let params = self
+                            .docs
+                            .get(&document_key())
+                            .filter(|_| channel != 0 && channel == self.channel)
+                            .and_then(|d| match tab.as_deref() {
+                                Some(tab) => self.layout.rename_tab(d, version, &space, tab, trimmed),
+                                None => self.layout.rename_workspace(d, version, &space, trimmed),
+                            });
+                        self.notice = Some("Layout changed. Rename cancelled.");
+                        if let Some(params) = params {
+                            if matches!(
+                                link.call(Request::doc_set(params)).await?,
+                                Some(Response::DocSet(_))
+                            ) {
+                                self.notice = None;
+                            }
+                            self.fetch(link).await?;
+                            self.reload_layout(link).await?;
+                        }
                     }
                     dirty = true;
                 }

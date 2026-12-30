@@ -291,6 +291,16 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         }
     }
 
+    fun rename(current: CoreLayout, spaceId: String, name: String, tabId: String? = null) {
+        if (!canInput || !current.sameActionSource(layout.value)) return
+        val command = org.json.JSONObject().put("space", spaceId).put("name", name)
+            .put("version", current.version).put("channel", current.channel)
+        if (tabId != null) command.put("tab", tabId)
+        worker.post {
+            if (!SshNative.select(id, command.toString())) end()
+        }
+    }
+
     private val idleSettings = mutableMapOf<Long, Pair<Grid?, Appearance?>>()
 
     private fun receive(bytes: ByteArray) {

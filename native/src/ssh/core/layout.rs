@@ -549,6 +549,73 @@ impl Layout {
         tabs.insert(destination, moved);
         doc.write(&document_key(), value).ok()
     }
+
+    pub fn rename_workspace(
+        &self,
+        doc: &Document,
+        version: u64,
+        space: &str,
+        name: &str,
+    ) -> Option<DocSetParams> {
+        use herdr_protocol::hc::edits::{Change, Edit};
+        use projection::SpaceLocation;
+        if version != self.version
+            || version != doc.version
+            || !self.spaces.iter().any(|s| s.id == space && s.shared)
+        {
+            return None;
+        }
+        let edit = Edit {
+            key: document_key(),
+            change: Change::RenameSpace {
+                space: SpaceLocation {
+                    key: document_key(),
+                    space: space.to_owned(),
+                    virtual_space: false,
+                },
+                name: name.to_owned(),
+            },
+        };
+        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
+    }
+
+    pub fn rename_tab(
+        &self,
+        doc: &Document,
+        version: u64,
+        space: &str,
+        tab: &str,
+        name: &str,
+    ) -> Option<DocSetParams> {
+        use herdr_protocol::hc::edits::{Change, Edit};
+        use projection::{SpaceLocation, TabLocation};
+        if version != self.version
+            || version != doc.version
+            || !self
+                .spaces
+                .iter()
+                .find(|s| s.id == space && s.shared)
+                .is_some_and(|s| s.tabs.iter().any(|t| t.id == tab))
+        {
+            return None;
+        }
+        let edit = Edit {
+            key: document_key(),
+            change: Change::RenameTab {
+                tab: TabLocation {
+                    space: SpaceLocation {
+                        key: document_key(),
+                        space: space.to_owned(),
+                        virtual_space: false,
+                    },
+                    tab: tab.to_owned(),
+                    virtual_tab: false,
+                },
+                name: name.to_owned(),
+            },
+        };
+        doc.write(edit.key(), edit.apply(&doc.value).ok()?).ok()
+    }
 }
 
 #[cfg(test)]
@@ -869,6 +936,21 @@ mod tests {
             next.transfer(updated.get(&document_key()).unwrap(), 6, &source, "other")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn renaming_workspace_and_tab_requires_shared_space_and_current_version() {
+        let (snapshot, docs, _) = fixture();
+        let layout = Layout::read(&snapshot, &docs, "work", true).unwrap();
+        let doc = docs.get(&document_key()).unwrap();
+        let renamed_space = layout.rename_workspace(doc, 5, "work", "Renamed").unwrap();
+        assert_eq!(renamed_space.value["spaces"][1]["name"], "Renamed");
+        assert!(layout.rename_workspace(doc, 4, "work", "Stale").is_none());
+        assert!(layout.rename_workspace(doc, 5, "missing", "Nope").is_none());
+        let renamed_tab = layout.rename_tab(doc, 5, "work", "edit", "Build").unwrap();
+        assert_eq!(renamed_tab.value["spaces"][1]["tabs"][0]["name"], "Build");
+        assert!(layout.rename_tab(doc, 4, "work", "edit", "Stale").is_none());
+        assert!(layout.rename_tab(doc, 5, "work", "missing", "Nope").is_none());
     }
 
     #[test]
