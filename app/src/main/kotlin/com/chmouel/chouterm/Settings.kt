@@ -73,10 +73,10 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             Section("Input")
             Link("Gestures", "Customize swipes and double-tap") { page = "gestures" }
             val primary = library.primaryKeyboard
-            Choice("Primary keyboard", KeyboardBar.entries.map { it.name }, primary.ordinal) {
+            Choice("Primary keyboard", KeyboardBar.entries.map { it.label }, primary.ordinal) {
                 model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
             }
-            Choice("Secondary keyboard", listOf(primary.other.name, "Off"), if (library.secondaryEnabled) 0 else 1) {
+            Choice("Secondary keyboard", listOf(primary.other.label, "Off"), if (library.secondaryEnabled) 0 else 1) {
                 model.keyboardBars(primary, it == 0)
             }
             if (library.secondaryEnabled) Text("Swipe down on the shortcut bar to switch keyboards.",

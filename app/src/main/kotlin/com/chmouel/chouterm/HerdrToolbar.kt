@@ -58,7 +58,7 @@ import kotlin.math.abs
 
 // Claim vertical motion before a child key can click on release. Leave horizontal drags to the row or pager.
 internal fun Modifier.toolbarSwipe(herdr: Boolean, toggle: () -> Unit) = semantics {
-    customActions = listOf(CustomAccessibilityAction(if (herdr) "Show custom keyboard" else "Show Herdr key bar") {
+    customActions = listOf(CustomAccessibilityAction(if (herdr) "Show custom keyboard" else "Show compact keyboard") {
         toggle()
         true
     })

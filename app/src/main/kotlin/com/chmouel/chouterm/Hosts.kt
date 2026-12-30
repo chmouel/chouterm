@@ -56,8 +56,8 @@ internal data class VaultKey(
     val protection: KeyProtection = KeyProtection.Biometric,
 )
 
-internal enum class KeyboardBar {
-    Custom, Herdr;
+internal enum class KeyboardBar(val label: String) {
+    Custom("Custom"), Herdr("Compact");
 
     val other get() = if (this == Custom) Herdr else Custom
 }
