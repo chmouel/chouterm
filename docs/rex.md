@@ -18,6 +18,10 @@ report status with OSC 7501 can notify you when they finish, fail or need
 your input. Terminal notifications (OSC 9 and 777) also work in hidden panes.
 Open an alert to jump to the pane that sent it.
 
+The agent list uses the app name reported by the program or the foreground
+process Rex sees. You can find Codex, Claude Code, OpenCode, Pi and
+Antigravity across workspaces even when they don't report status.
+
 Switching tabs keeps your desktop selection in place. ChouTerm takes ownership
 of the visible block so it can resize the terminal to your phone. That changes
 the size other clients see too. If another client takes ownership, ChouTerm

@@ -24,7 +24,7 @@ You can change or disable these defaults in **Settings** under **Gestures**.
 
 | Other gestures | What they do |
 | --- | --- |
-| Swipe left or right with three fingers | Switch between live Herdr agents on the current host |
+| Swipe left or right with three fingers | Switch between live agents on the current host |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |
 | Pinch | Change the font size |
@@ -43,7 +43,7 @@ ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Fon
 - View images inline with the Kitty graphics protocol.
 - Share a photo or file with ChouTerm. It uploads the file over SFTP and pastes its path into the terminal. You decide when to press Enter.
 
-## Keyboard and Herdr
+## Keyboard and shortcuts
 
 By default, opening the keyboard scrolls the prompt into view without resizing your shell. Full-screen apps like Vim resize to fit.
 
@@ -51,7 +51,7 @@ Choose your own two rows of shortcuts or the Compact key bar as your primary key
 
 All hosts share your custom layout. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. Add a mic key to dictate a command and review it before sending. You can choose an icon or label for each key and share layouts as JSON.
 
-The jump key finds shells, Herdr workspaces and running agents on the current host. The prefix key opens the Herdr command palette. In a plain SSH session, it sends your configured prefix.
+The jump key finds shells, workspaces and running agents on the current host. With Herdr or Rex, the prefix key opens the command palette. In a plain SSH session, it sends your configured prefix.
 
 ## Connections
 

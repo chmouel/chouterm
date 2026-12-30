@@ -141,7 +141,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                     continue;
                 }
                 self.metadata.blocks.insert(id.to_owned(), Block::default());
-                for method in ["title", "program_status"] {
+                for method in ["title", "program_status", "process"] {
                     self.id += 1;
                     let request_id = self.id.to_string();
                     let request = json!({"type":"request","id":request_id,"method":format!("{TERMINAL}.{method}"),
@@ -349,6 +349,7 @@ fn display_metadata(layout: &mut Layout, blocks: &HashMap<String, Block>, focus:
                     pane.title.clone_from(value);
                 }
                 pane.status = block.status();
+                pane.agent = block.agent().map(str::to_owned);
             }
         }
         // Rex generates a label from the last eight characters of the window UUID.
@@ -1068,6 +1069,10 @@ mod tests {
                 Some(title)
             );
             assert!(reconnected.control.metadata.drain().is_empty());
+            assert_eq!(
+                reconnected.control.metadata.blocks[&original.pane].agent(),
+                Some("codex")
+            );
             assert_eq!(
                 reconnected.control.metadata.blocks[&original.pane].status(),
                 herdr_protocol::control::HerdrAgentStatus::Blocked

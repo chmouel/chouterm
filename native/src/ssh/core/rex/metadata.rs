@@ -4,6 +4,7 @@ use super::super::{
 };
 use super::{TERMINAL, title};
 use herdr_protocol::control::HerdrAgentStatus as Status;
+use herdr_protocol::hc::projection::agent_kind;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -17,27 +18,58 @@ pub(super) struct Metadata {
 #[derive(Default)]
 pub(super) struct Block {
     pub title: Option<String>,
-    reports: Option<BTreeMap<String, Status>>,
+    reports: Option<BTreeMap<String, Report>>,
+    foreground: Option<Foreground>,
 }
 
-fn status(record: &Value) -> Status {
-    match record["state"].as_str() {
+#[derive(Clone, Copy, PartialEq)]
+struct Report {
+    status: Status,
+    agent: Option<&'static str>,
+}
+
+#[derive(Default, PartialEq)]
+struct Foreground {
+    agent: Option<&'static str>,
+}
+
+fn agent(name: &str) -> Option<&'static str> {
+    let name = name.rsplit(['/', '\\']).next()?.trim().to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "codex-raw" | "codex.js" => Some("codex"),
+        "claude code" => Some("claude"),
+        name => agent_kind(name),
+    }
+}
+
+fn foreground(process: &Value) -> Foreground {
+    let agent = ["script", "invoked_path", "argv0", "name"]
+        .iter()
+        .find_map(|field| process[field].as_str().and_then(agent));
+    Foreground { agent }
+}
+
+fn report(record: &Value) -> Report {
+    let status = match record["state"].as_str() {
         Some("blocked" | "error") => Status::Blocked,
         Some("done") => Status::Done,
         Some("working") => Status::Working,
         _ => Status::Idle,
-    }
+    };
+    let agent = record["app"].as_str().and_then(agent);
+    Report { status, agent }
 }
 
 impl Block {
     pub fn seed(&mut self, method: &str, data: &Value) {
         match method {
             "title" => self.title = Some(title(data["title"].as_str().unwrap_or_default())),
+            "process" => self.foreground = Some(foreground(&data["foreground"])),
             "program_status" => {
                 let mut reports = BTreeMap::new();
                 for record in data["records"].as_array().into_iter().flatten() {
                     let id = record["id"].as_str().unwrap_or_default();
-                    reports.insert(id.to_owned(), status(record));
+                    reports.insert(id.to_owned(), report(record));
                 }
                 self.reports = Some(reports);
             }
@@ -45,11 +77,20 @@ impl Block {
         }
     }
 
+    pub fn agent(&self) -> Option<&'static str> {
+        // Rex sends the root record first, followed by its named tasks.
+        self.reports
+            .iter()
+            .flat_map(|reports| reports.values())
+            .find_map(|r| r.agent)
+            .or_else(|| self.foreground.as_ref()?.agent)
+    }
+
     pub fn status(&self) -> Status {
         self.reports
             .iter()
             .flat_map(|reports| reports.values())
-            .copied()
+            .map(|r| r.status)
             .max_by_key(|s| match s {
                 Status::Blocked => 3,
                 Status::Working => 2,
@@ -73,6 +114,27 @@ impl Metadata {
         };
         let data = &event["payload"];
         let (key, kind, title_text, message) = match event["name"].as_str() {
+            Some("process_changed") => {
+                let Some(current) = &mut block.foreground else {
+                    return;
+                };
+                let next = foreground(&data["foreground"]);
+                if *current != next {
+                    *current = next;
+                    self.changed = true;
+                }
+                return;
+            }
+            Some("child_exited") => {
+                if let Some(process) = &mut block.foreground {
+                    self.changed |= std::mem::take(process) != Foreground::default();
+                }
+                if let Some(reports) = &mut block.reports {
+                    self.changed |= !reports.is_empty();
+                    reports.clear();
+                }
+                return;
+            }
             Some("title_changed") => {
                 let Some(current) = &mut block.title else {
                     return;
@@ -105,18 +167,19 @@ impl Metadata {
                     return;
                 };
                 let record = &data["record"];
-                let next = status(record);
+                let next = report(record);
                 // Until the initial reply, reports are part of the baseline.
                 let Some(reports) = &mut block.reports else {
                     return;
                 };
-                if reports.insert(key.to_owned(), next) == Some(next) {
+                let previous = reports.insert(key.to_owned(), next);
+                self.changed |= previous != Some(next);
+                if previous.is_some_and(|old| old.status == next.status) {
                     return;
                 }
-                self.changed = true;
                 self.pending
                     .retain(|(k, a)| a.terminal != id || k.as_deref() != Some(key));
-                let (kind, fallback) = match next {
+                let (kind, fallback) = match next.status {
                     Status::Done => ("done", "Agent finished"),
                     Status::Blocked if record["state"] == "error" => ("blocked", "Program failed"),
                     Status::Blocked => (
@@ -184,6 +247,53 @@ mod tests {
 
     fn event(name: &str, payload: Value) -> Value {
         json!({"block_id":"hidden","creator_name":TERMINAL,"name":name,"payload":payload})
+    }
+
+    #[test]
+    fn reported_agent_overrides_the_foreground_until_removed() {
+        let mut metadata = Metadata::default();
+        let block = metadata.blocks.entry("hidden".into()).or_default();
+        block.seed(
+            "process",
+            &json!({"foreground":{"script":"/tools/codex.js","name":"node"}}),
+        );
+        assert_eq!(block.agent(), Some("codex"));
+        block.seed(
+            "program_status",
+            &json!({"records":[{"state":"done","app":"Claude Code"}]}),
+        );
+        assert_eq!(block.agent(), Some("claude"));
+        metadata.event(&event(
+            "program_status_changed",
+            json!({
+                "id":"", "record":{"state":"done","app":"pi"}
+            }),
+        ));
+        assert!(metadata.changed);
+        assert_eq!(metadata.blocks["hidden"].agent(), Some("pi"));
+        assert!(metadata.drain().is_empty());
+        metadata.event(&event("program_status_removed", json!({"ids":[""]})));
+        assert_eq!(metadata.blocks["hidden"].agent(), Some("codex"));
+        for (name, expected) in [
+            ("zsh", None),
+            ("/bin/opencode", Some("opencode")),
+            ("cargo", None),
+        ] {
+            metadata.event(&event(
+                "process_changed",
+                json!({"foreground":{"argv0":name}}),
+            ));
+            assert_eq!(metadata.blocks["hidden"].agent(), expected);
+        }
+        metadata.event(&event(
+            "process_changed",
+            json!({"foreground":{"name":"codex-raw"}}),
+        ));
+        metadata.event(&event("child_exited", json!({})));
+        assert_eq!(metadata.blocks["hidden"].agent(), None);
+        metadata.drain();
+        metadata.event(&event("child_exited", json!({})));
+        assert!(!metadata.changed);
     }
 
     #[test]

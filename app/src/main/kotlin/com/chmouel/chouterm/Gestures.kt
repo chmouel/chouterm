@@ -104,8 +104,8 @@ internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, Gestu
                         Column(Modifier.padding(vertical = 6.dp)) {
                             Text(gesture.describe(action), style = MaterialTheme.typography.bodyLarge)
                             val detail = when (action) {
-                                GestureAction.Agent -> "Live Herdr agents on this host"
-                                GestureAction.Workspace -> "Herdr workspaces on this host"
+                                GestureAction.Agent -> "Live agents on this host"
+                                GestureAction.Workspace -> "Workspaces on this host"
                                 GestureAction.Host -> "Connected hosts only"
                                 else -> null
                             }
