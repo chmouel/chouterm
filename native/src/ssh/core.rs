@@ -307,7 +307,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
 // Keep recent PTYs at their phone geometry. Reattaching can make a TUI
 // reflow and repaint its entire transcript on every tab switch.
 const MAX_IDLE: usize = 3;
-const MAX_HERDR_ALERTS: usize = 16;
+const MAX_CORE_ALERTS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AlertKind {
@@ -336,7 +336,7 @@ impl AlertKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-struct HerdrAlert {
+struct CoreAlert {
     terminal: String,
     created: u64,
     kind: &'static str,
@@ -347,7 +347,7 @@ struct HerdrAlert {
 #[derive(Default)]
 struct StatusTracker {
     states: HashMap<(String, u64), Option<AlertKind>>,
-    pending: VecDeque<HerdrAlert>,
+    pending: VecDeque<CoreAlert>,
 }
 
 impl StatusTracker {
@@ -406,10 +406,10 @@ impl StatusTracker {
                                 .and_then(|s| s.msg.as_deref())
                                 .map(|s| sanitize_notification_text(s, MAX_NOTIFICATION_BODY))
                                 .unwrap_or_default();
-                            if self.pending.len() >= MAX_HERDR_ALERTS {
+                            if self.pending.len() >= MAX_CORE_ALERTS {
                                 self.pending.pop_front();
                             }
-                            self.pending.push_back(HerdrAlert {
+                            self.pending.push_back(CoreAlert {
                                 terminal: t.address.clone(),
                                 created: t.created_ms,
                                 kind: kind.as_str(),
@@ -442,7 +442,7 @@ impl StatusTracker {
         }
     }
 
-    fn drain(&mut self) -> Vec<HerdrAlert> {
+    fn drain(&mut self) -> Vec<CoreAlert> {
         self.pending.drain(..).collect()
     }
 
@@ -1653,7 +1653,7 @@ mod tests {
         // Initial snapshot is baseline: no alerts emitted.
         assert!(tracker.drain().is_empty());
 
-        let mut push = |notification: Notification| -> Vec<HerdrAlert> {
+        let mut push = |notification: Notification| -> Vec<CoreAlert> {
             let old = snapshot.seq();
             snapshot.apply(notification.clone()).unwrap();
             tracker.observe(&notification, &snapshot, old);
@@ -1692,7 +1692,7 @@ mod tests {
         // t2 enters done -> alerts done.
         assert_eq!(
             push(status_event(13, "t2", "done", "Claude", "Finished patch")),
-            vec![HerdrAlert {
+            vec![CoreAlert {
                 terminal: "t2".into(),
                 created: 200,
                 kind: "done",
@@ -1707,7 +1707,7 @@ mod tests {
         // Unattached pane t3 enters blocked -> alerts blocked.
         assert_eq!(
             push(status_event(15, "t3", "blocked", "Codex", "Needs approval")),
-            vec![HerdrAlert {
+            vec![CoreAlert {
                 terminal: "t3".into(),
                 created: 300,
                 kind: "blocked",
@@ -1723,7 +1723,7 @@ mod tests {
         assert!(push(status_event(17, "t3", "working", "Codex", "Retrying")).is_empty());
         assert_eq!(
             push(status_event(18, "t3", "error", "Codex", "Failed again")),
-            vec![HerdrAlert {
+            vec![CoreAlert {
                 terminal: "t3".into(),
                 created: 300,
                 kind: "blocked",

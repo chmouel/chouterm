@@ -8,7 +8,16 @@ internal data class CoreAlert(
     val kind: String,
     val title: String,
     val message: String,
-)
+) {
+    val source get() = if (kind == "terminal") AlertSource.Terminal else AlertSource.Agent
+    val body get() = message.ifEmpty {
+        when (kind) {
+            "blocked" -> "Agent needs attention"
+            "done" -> "Agent finished"
+            else -> ""
+        }
+    }
+}
 
 internal data class CorePacket(
     val layout: CoreLayout,

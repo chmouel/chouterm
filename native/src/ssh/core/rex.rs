@@ -1,3 +1,4 @@
+mod metadata;
 use super::{
     Core, DEADLINE, Failure, Focus, Input, Layout, PtySize, Result, Selection,
     layout::{Pane, Space, Tab, title},
@@ -5,6 +6,7 @@ use super::{
 use crate::ssh::Connection;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
+use metadata::{Block, Metadata};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -52,8 +54,7 @@ async fn message<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut Socket<S>) -> Resul
 struct Control<S> {
     ws: Socket<S>,
     dirty: bool,
-    titles: HashMap<String, String>,
-    titles_changed: bool,
+    metadata: Metadata,
     id: u64,
 }
 
@@ -68,18 +69,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
             } else {
                 event
             };
-            let payload = &event["payload"];
-            if event["type"] == "block_event"
-                && payload["creator_name"] == TERMINAL
-                && payload["name"] == "title_changed"
-                && let Some(id) = payload["block_id"].as_str()
-                && let Some(value) = payload["payload"]["title"].as_str()
-            {
-                let value = title(value);
-                if self.titles.get(id) != Some(&value) {
-                    self.titles.insert(id.to_owned(), value);
-                    self.titles_changed = true;
-                }
+            if event["type"] == "block_event" {
+                self.metadata.event(&event["payload"]);
             }
             self.dirty |= matches!(
                 event["type"].as_str(),
@@ -132,24 +123,30 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                 .await?;
             layout.spaces.push(space(&view)?);
         }
-        timeout(DEADLINE, self.load_titles(&layout))
+        timeout(DEADLINE, self.load_metadata(&layout))
             .await
             .map_err(|_| Failure::Timeout)??;
         Ok(layout)
     }
 
-    // Pipeline the initial title queries so opening a workspace costs one round trip
-    // for all its panes. Later changes arrive as block events, even for hidden tabs.
-    async fn load_titles(&mut self, layout: &Layout) -> Result<()> {
+    // Pipeline the initial queries for all new blocks. Subsequent updates
+    // arrive on the control connection, even for panes without a data stream.
+    async fn load_metadata(&mut self, layout: &Layout) -> Result<()> {
         let mut live = HashSet::new();
-        let mut pending = HashSet::new();
+        let mut pending = HashMap::new();
         for space in &layout.spaces {
             for pane in space.tabs.iter().flat_map(|tab| &tab.panes) {
                 let id = pane.id.as_str();
-                live.insert(id);
-                if !self.titles.contains_key(id) && pending.insert(id) {
-                    let request = json!({"type":"request","id":id,"method":"com.superlogical.terminal.title",
+                if !live.insert(id) || self.metadata.blocks.contains_key(id) {
+                    continue;
+                }
+                self.metadata.blocks.insert(id.to_owned(), Block::default());
+                for method in ["title", "program_status"] {
+                    self.id += 1;
+                    let request_id = self.id.to_string();
+                    let request = json!({"type":"request","id":request_id,"method":format!("{TERMINAL}.{method}"),
                         "payload":{"session_id":space.id,"block_id":id,"args":{}}});
+                    pending.insert(request_id, (id, method));
                     self.ws
                         .feed(Message::text(request.to_string()))
                         .await
@@ -157,23 +154,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
                 }
             }
         }
+        self.metadata
+            .blocks
+            .retain(|id, _| live.contains(id.as_str()));
         self.ws.flush().await.map_err(|_| Failure::Transport)?;
         while !pending.is_empty() {
             let response = self.receive().await?;
             if response["type"] == "event" {
                 continue;
             }
-            let id = response["id"].as_str().ok_or(Failure::Rex)?;
-            if response["type"] != "response" || !pending.remove(id) {
+            if response["type"] != "response" {
                 return Err(Failure::Rex);
             }
-            if let Some(value) = response["payload"]["title"].as_str() {
-                self.titles
-                    .entry(id.to_owned())
-                    .or_insert_with(|| title(value));
-            }
+            let request_id = response["id"].as_str().ok_or(Failure::Rex)?;
+            let (id, method) = pending.remove(request_id).ok_or(Failure::Rex)?;
+            // An unsupported query has no payload. Start from an empty baseline
+            // so that later events for the field still work.
+            self.metadata
+                .blocks
+                .get_mut(id)
+                .unwrap()
+                .seed(method, &response["payload"]);
         }
-        self.titles.retain(|id, _| live.contains(id.as_str()));
         Ok(())
     }
 
@@ -339,11 +341,14 @@ fn space(view: &Value) -> Result<Space> {
     })
 }
 
-fn display_titles(layout: &mut Layout, titles: &HashMap<String, String>, focus: Option<&Focus>) {
+fn display_metadata(layout: &mut Layout, blocks: &HashMap<String, Block>, focus: Option<&Focus>) {
     for tab in layout.spaces.iter_mut().flat_map(|space| &mut space.tabs) {
         for pane in &mut tab.panes {
-            if let Some(value) = titles.get(&pane.id).filter(|s| !s.trim().is_empty()) {
-                pane.title.clone_from(value);
+            if let Some(block) = blocks.get(&pane.id) {
+                if let Some(value) = block.title.as_ref().filter(|s| !s.trim().is_empty()) {
+                    pane.title.clone_from(value);
+                }
+                pane.status = block.status();
             }
         }
         // Rex generates a label from the last eight characters of the window UUID.
@@ -488,8 +493,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
             ws,
             id: 0,
             dirty: false,
-            titles: HashMap::new(),
-            titles_changed: false,
+            metadata: Metadata::default(),
         };
         if control.receive().await?["type"] != "welcome" {
             return Err(Failure::Rex);
@@ -530,11 +534,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
         }
     }
 
-    async fn publish(&self, tx: &mpsc::Sender<Vec<u8>>, notice: Option<&str>) -> Result<()> {
+    async fn publish(&mut self, tx: &mpsc::Sender<Vec<u8>>, notice: Option<&str>) -> Result<()> {
         let mut packet = vec![0];
         let mut layout = self.layout.clone();
-        display_titles(&mut layout, &self.control.titles, self.focus.as_ref());
-        let root = json!({"layout":layout,"focus":self.focus,"idle":[],"channel":self.channel(),"canCreateWorkspace":true,"canTransfer":false,"notice":notice});
+        display_metadata(
+            &mut layout,
+            &self.control.metadata.blocks,
+            self.focus.as_ref(),
+        );
+        let root = json!({
+            "alerts":self.control.metadata.drain(), "layout":layout, "focus":self.focus,
+            "idle":[], "channel":self.channel(), "canCreateWorkspace":true,
+            "canTransfer":false, "notice":notice
+        });
         serde_json::to_writer(&mut packet, &root).map_err(|_| Failure::Rex)?;
         send(tx, packet).await
     }
@@ -734,12 +746,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                     send(&tx, snapshot).await?;
                     records.forward(&tx, &tail).await?;
                     stream = Some((ws, records));
-                    self.control.titles_changed = false;
                     publish = false;
                 }
             }
-            if publish || self.control.titles_changed {
-                self.control.titles_changed = false;
+            if publish || self.control.metadata.changed {
                 self.publish(&tx, notice.take()).await?;
                 publish = false
             }
@@ -826,8 +836,13 @@ mod tests {
             pane: "b".into(),
             ..Default::default()
         };
-        let titles = HashMap::from([("b".into(), "Editor".into()), ("c".into(), "Tests".into())]);
-        display_titles(&mut layout, &titles, Some(&focus));
+        let mut blocks = HashMap::new();
+        for (id, name) in [("b", "Editor"), ("c", "Tests")] {
+            let mut block = Block::default();
+            block.seed("title", &json!({"title":name}));
+            blocks.insert(id.to_owned(), block);
+        }
+        display_metadata(&mut layout, &blocks, Some(&focus));
         let tabs = &layout.spaces[0].tabs;
         assert_eq!(tabs[0].title, "Editor");
         assert_eq!(tabs[0].panes[0].title, "shell");
@@ -1014,13 +1029,49 @@ mod tests {
                 }
             }
             // This viewer has no data stream and only sees server-wide events.
-            while resumed.control.titles.get(&original.pane) != Some(&title) {
+            while resumed.control.metadata.blocks[&original.pane]
+                .title
+                .as_ref()
+                != Some(&title)
+            {
                 resumed.control.receive().await.unwrap();
             }
-            let reconnected = Viewer::new(dial().await.unwrap(), size, "fresh:")
+            let reports = concat!(
+                "\x1b]7501;app=codex:state=working\x1b\\\r",
+                "\x1b]7501;app=codex:state=blocked:kind=permission\x1b\\\r",
+                "\x1b]777;notify;Build;Ready\x07\r"
+            );
+            other.control.write(&original, reports).await.unwrap();
+            let mut kinds = Vec::new();
+            while kinds.len() < 2 {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 0 {
+                    let packet: Value = serde_json::from_slice(&packet[1..]).unwrap();
+                    for alert in packet["alerts"].as_array().unwrap() {
+                        assert_eq!(alert["terminal"], original.pane);
+                        kinds.push(alert["kind"].as_str().unwrap().to_owned());
+                    }
+                }
+            }
+            assert_eq!(kinds, ["blocked", "terminal"]);
+            let mut hidden = Vec::new();
+            while hidden.len() < 2 {
+                resumed.control.receive().await.unwrap();
+                hidden.extend(resumed.control.metadata.drain().into_iter().map(|a| a.kind));
+            }
+            assert_eq!(hidden, kinds);
+            let mut reconnected = Viewer::new(dial().await.unwrap(), size, "fresh:")
                 .await
                 .unwrap();
-            assert_eq!(reconnected.control.titles[&original.pane], title);
+            assert_eq!(
+                reconnected.control.metadata.blocks[&original.pane].title,
+                Some(title)
+            );
+            assert!(reconnected.control.metadata.drain().is_empty());
+            assert_eq!(
+                reconnected.control.metadata.blocks[&original.pane].status(),
+                herdr_protocol::control::HerdrAgentStatus::Blocked
+            );
         };
         tokio::select! {
             r=viewer.run(dial,rx,tx)=>panic!("Rex stopped: {r:?}"),

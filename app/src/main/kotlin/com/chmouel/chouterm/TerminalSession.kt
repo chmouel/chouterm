@@ -421,9 +421,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
                 for (alert in alerts) {
                     val target = AlertTarget.HerdrPane(id, alert.terminal, alert.created)
                     val label = paneLabel(next, alert.terminal, alert.created)
-                    val fallback = if (alert.kind == "blocked") "Agent needs attention" else "Agent finished"
-                    val message = alert.message.ifEmpty { fallback }
-                    callback(AlertSource.Agent, target, label, alert.title, message, host.color)
+                    callback(alert.source, target, label, alert.title, alert.body, host.color)
                 }
             }
         }
@@ -578,7 +576,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     private fun output(bytes: ByteArray) {
         TerminalNative.write(bytes)
         val raw = TerminalNative.notifications()
-        if (raw != null) {
+        // Rex sends desktop notifications for every block on its control channel.
+        if (raw != null && !host.rex) {
             if (!host.core) {
                 emitOsc(AlertTarget.Shell(id), host.name, raw)
             } else {

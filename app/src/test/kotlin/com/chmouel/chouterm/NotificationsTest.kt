@@ -204,6 +204,19 @@ class NotificationsTest {
     }
 
     @Test
+    fun rexAlertsKeepTheirChannelAndBlockIdentity() {
+        val app = RuntimeEnvironment.getApplication()
+        val agent = CoreAlert("block:123", 0, "blocked", "Codex", "Permission requested")
+        val osc = agent.copy(kind = "terminal", title = "Build", message = "")
+        assertEquals(AlertSource.Agent, agent.source)
+        assertEquals(AlertSource.Terminal, osc.source)
+        assertEquals("", osc.body)
+        val target = AlertTarget.HerdrPane(7L, agent.terminal, agent.created)
+        val alert = TerminalAlert(1L, agent.source, target, "Work", agent.title, agent.body, 0)
+        assertEquals(target, parseAlertIntent(createAlertIntent(app, alert)))
+    }
+
+    @Test
     fun movedPaneResolvesAgainstCurrentLayoutAndStaleIntentReturnsNullOrNoOp() {
         val packet = byteArrayOf(0) + """{
             "channel": 4,

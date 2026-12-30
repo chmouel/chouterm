@@ -13,6 +13,11 @@ confirmed. Disconnecting leaves them running. Automatically named tabs follow
 the terminal title set by your shell or program, even in the background.
 Renaming a tab gives it a fixed title.
 
+While connected, ChouTerm receives alerts from all Rex panes. Programs that
+report status with OSC 7501 can notify you when they finish, fail or need
+your input. Terminal notifications (OSC 9 and 777) also work in hidden panes.
+Open an alert to jump to the pane that sent it.
+
 Switching tabs keeps your desktop selection in place. ChouTerm takes ownership
 of the visible block so it can resize the terminal to your phone. That changes
 the size other clients see too. If another client takes ownership, ChouTerm
@@ -31,12 +36,11 @@ These limits apply to ChouTerm's Rex support:
 - ChouTerm connects through the SSH account's local Rex socket. It has no
   selector for a shared socket, login server account or direct Rex connection.
 - Only terminal blocks appear. ChouTerm doesn't display plugin blocks,
-  reproduce floating layouts or track Rex program status, agent alerts or
-  working directories. Files still upload over SSH using SFTP.
+  reproduce floating layouts or track working directories. Files still
+  upload over SSH using SFTP.
 - Only the selected pane streams output. Returning to a pane or reconnecting
-  loads a fresh Ghostty snapshot. Notifications from hidden panes can be
-  missed. ChouTerm limits the initial stream buffer to 128 MiB and waits up
-  to 12 seconds for the initial snapshot.
+  loads a fresh Ghostty snapshot. ChouTerm limits the initial stream
+  buffer to 128 MiB and waits up to 12 seconds for the initial snapshot.
 - If the original block disappears during reconnect, select another tab.
   ChouTerm never resends input or uploads.
 
