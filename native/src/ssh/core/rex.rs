@@ -367,12 +367,24 @@ fn display_metadata(layout: &mut Layout, blocks: &HashMap<String, Block>, focus:
     }
 }
 
-async fn dial(connection: &Connection) -> Result<russh::ChannelStream<russh::client::Msg>> {
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+async fn dial(
+    connection: &Connection,
+    socket_path: &str,
+) -> Result<russh::ChannelStream<russh::client::Msg>> {
     let channel = connection.0.channel_open_session().await?;
+    let socket = if socket_path.is_empty() {
+        String::new()
+    } else {
+        format!(" -S {}", shell_quote(socket_path))
+    };
     channel
         .exec(
             false,
-            r#"env PATH="$PATH:$HOME/.local/bin:/usr/local/bin" rex __internal dial-stdio"#,
+            format!("env PATH=\"$PATH:$HOME/.local/bin:/usr/local/bin\" rex{socket} __internal dial-stdio"),
         )
         .await?;
     Ok(channel.into_stream())
@@ -382,16 +394,21 @@ pub(in crate::ssh) async fn open(
     connection: Arc<Connection>,
     size: PtySize,
     saved: &str,
+    socket_path: &str,
 ) -> Result<Core> {
+    if !socket_path.is_empty() && !socket_path.starts_with('/') {
+        return Err(Failure::Rex);
+    }
+    let socket_path = socket_path.to_owned();
     let (commands, rx) = mpsc::channel(64);
     let (tx, output) = mpsc::channel(8);
     let mut viewer = timeout(DEADLINE, async {
-        Viewer::new(dial(&connection).await?, size, saved).await
+        Viewer::new(dial(&connection, &socket_path).await?, size, saved).await
     })
     .await
     .map_err(|_| Failure::Timeout)??;
     let task = tokio::spawn(async move {
-        let _ = viewer.run(|| dial(&connection), rx, tx).await;
+        let _ = viewer.run(|| dial(&connection, &socket_path), rx, tx).await;
     });
     Ok(Core {
         commands,

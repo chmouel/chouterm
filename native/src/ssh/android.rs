@@ -69,6 +69,7 @@ async fn open(
     auth: Auth,
     size: PtySize,
     focus: Option<String>,
+    rex_socket: String,
 ) -> Result<(), Failure> {
     let stop = match SHELLS.lock().map_err(|_| Failure::Transport)?.get(&id) {
         Some(Slot::Opening(stop)) => stop.clone(),
@@ -77,7 +78,7 @@ async fn open(
     let result = tokio::select! {
         biased;
         _ = stop.notified() => return Err(Failure::Transport),
-        result = start(share, host, auth, size, focus) => result,
+        result = start(share, host, auth, size, focus, rex_socket) => result,
     };
     let mut slots = SHELLS.lock().map_err(|_| Failure::Transport)?;
     if slots.remove(&id).is_none() {
@@ -97,6 +98,7 @@ async fn start(
     auth: Auth,
     size: PtySize,
     focus: Option<String>,
+    rex_socket: String,
 ) -> Result<Arc<Shell>, Failure> {
     // The model only supplies a sibling from the same immutable host profile.
     let connection = if share == 0 {
@@ -105,7 +107,7 @@ async fn start(
         lookup(share).ok_or(Failure::Transport)?.connection.clone()
     };
     let backend = if let Some(saved) = focus.as_deref().and_then(|s| s.strip_prefix("rex:")) {
-        Backend::Core(super::core::rex::open(connection.clone(), size, saved).await?)
+        Backend::Core(super::core::rex::open(connection.clone(), size, saved, &rex_socket).await?)
     } else if let Some(saved) = focus {
         Backend::Core(Core::open(&connection, size, &saved).await?)
     } else {
@@ -138,6 +140,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
     width: jint,
     height: jint,
     focus: JString,
+    rex_socket: JString,
 ) -> jstring {
     let mut read = |s: &JString| env.get_string(s).map(String::from);
     let Ok(address) = read(&address) else {
@@ -153,6 +156,9 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
         return null_mut();
     };
     let Ok(private_key) = read(&key) else {
+        return null_mut();
+    };
+    let Ok(rex_socket) = read(&rex_socket) else {
         return null_mut();
     };
     let resume = if focus.is_null() {
@@ -180,14 +186,14 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
         width: width as u32,
         height: height as u32,
     };
-    let message = match IO.block_on(open(id, share, host, auth, size, resume)) {
+    let message = match IO.block_on(open(id, share, host, auth, size, resume, rex_socket)) {
         Ok(()) => return null_mut(),
         Err(Failure::FirstUse(key)) => format!("first {key}"),
         Err(Failure::Changed(key)) => format!("Host key changed. Connection blocked.\n{key}"),
         Err(Failure::Authentication) => "Authentication failed".into(),
         Err(Failure::InvalidKey) => "Invalid key or passphrase".into(),
         Err(Failure::Rex) => {
-            "Cannot open Rex. Check rex __internal dial-stdio on this host.".into()
+            "Cannot open Rex. Check rex __internal dial-stdio and the configured socket path on this host.".into()
         }
         Err(Failure::Core) => "Cannot open Herdr Core. Check hc on this host.".into(),
         Err(Failure::Shell) => "Server refused the terminal".into(),

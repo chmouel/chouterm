@@ -5,7 +5,8 @@ internal object SshNative {
 
     external fun reserve(id: Long)
     external fun open(id: Long, share: Long, address: String, port: Int, user: String,
-        fingerprint: String, password: String, key: String, cols: Int, rows: Int, w: Int, h: Int, coreFocus: String?): String?
+        fingerprint: String, password: String, key: String, cols: Int, rows: Int, w: Int, h: Int,
+        coreFocus: String?, rexSocket: String): String?
     external fun read(id: Long): ByteArray?
     external fun send(id: Long, data: ByteArray, channel: Long): Boolean
     external fun upload(id: Long, fd: Int, name: String): String?

@@ -161,7 +161,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             if (closed || state.value != ShellState.Connecting) return SshNative.close(id)
             val error = SshNative.open(id, share, remote.address, remote.port, remote.user,
                 remote.fingerprint, password, key, size.cols, size.rows,
-                size.cols * size.cellWidth, size.rows * size.cellHeight, if (host.rex) "rex:$coreFocus" else coreFocus)
+                size.cols * size.cellWidth, size.rows * size.cellHeight, if (host.rex) "rex:$coreFocus" else coreFocus,
+                if (host.rex) host.rexSocket else "")
             if (error != null) {
                 state.compareAndSet(ShellState.Connecting, openFailure(error, restoring != null && host.keyId.isEmpty()))
                 return

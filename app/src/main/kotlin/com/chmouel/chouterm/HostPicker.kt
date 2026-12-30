@@ -234,21 +234,29 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
         }
     }
     var backend by remember { mutableStateOf(host.backend) }
+    var rexSocket by remember { mutableStateOf(host.rexSocket) }
     var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
     var keyId by remember { mutableStateOf(host.keyId) }
     var password by remember(useKey) { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val same = existing && host.encrypted.isNotEmpty() && host.address == address.trim() && host.user == user.trim() && port.toIntOrNull() == host.port
+    val same = existing && host.encrypted.isNotEmpty() && host.address == address.trim() && host.user == user.trim() &&
+        port.toIntOrNull() == host.port
+    val sameCore = same && host.rexSocket == rexSocket.trim()
     val addressValid = address.trim().none { it.isWhitespace() || it.isISOControl() ||
         it.category == CharCategory.FORMAT || it in "/@" }
     val portValid = (port.toIntOrNull() ?: 0) in 1..65535
+    val socketValid = rexSocket.none(Char::isISOControl) &&
+        (rexSocket.isBlank() || rexSocket.trim().startsWith('/'))
+    val credentialsValid = if (useKey) library.keys.any { it.id == keyId }
+        else (same && host.keyId.isEmpty()) || password.isNotEmpty()
     val valid = address.isNotBlank() && addressValid && user.isNotBlank() && portValid &&
-        if (useKey) library.keys.any { it.id == keyId } else (same && host.keyId.isEmpty()) || password.isNotEmpty()
+        (backend != Backend.Rex || socketValid) && credentialsValid
     val draft = host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
         port = port.toIntOrNull() ?: 0, user = user.trim(), color = color, avatar = avatar,
-        backend = backend, focus = if (same && host.core && backend == host.backend) host.focus else "",
-        collapsedWorkspaces = if (same && host.core && backend == host.backend) host.collapsedWorkspaces else emptySet(),
+        backend = backend, focus = if (sameCore && host.core && backend == host.backend) host.focus else "",
+        collapsedWorkspaces = if (sameCore && host.core && backend == host.backend) host.collapsedWorkspaces else emptySet(),
+        rexSocket = if (backend == Backend.Rex) rexSocket.trim() else "",
         keyId = if (useKey) keyId else "")
     val pictureOnly = existing && avatar != host.avatar && password.isEmpty() && draft == host.copy(avatar = avatar)
     FullScreen(cancel, secure = true) {
@@ -343,6 +351,15 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                 ListItem(headlineContent = { Text(option.label) },
                     leadingContent = { RadioButton(backend == option, null) },
                     modifier = Modifier.selectable(backend == option, role = Role.RadioButton) { backend = option })
+            }
+            if (backend == Backend.Rex) {
+                Field("Rex socket path", rexSocket,
+                    error = when {
+                        rexSocket.any(Char::isISOControl) -> "Path can’t contain control characters"
+                        !socketValid -> "Enter an absolute socket path"
+                        else -> null
+                    },
+                    supporting = "Blank uses personal Rex. Linux shared socket: /run/rex/server.sock.") { rexSocket = it }
             }
             ListItem(headlineContent = { Text("Colour") }, supportingContent = {
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),

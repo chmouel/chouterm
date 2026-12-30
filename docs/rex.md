@@ -6,6 +6,12 @@ for that account. You don't need to open a Rex port. The remote shell must be
 able to run `rex __internal dial-stdio`. ChouTerm also checks `~/.local/bin`
 and `/usr/local/bin` on the host.
 
+Leave **Rex socket path** blank to use that SSH account's personal server.
+Set it to a socket path on the host to use another server, such as the shared
+server at `/run/rex/server.sock` on Linux or `/var/run/rex/server.sock` on
+FreeBSD. Shared-server access exposes its sessions to everyone allowed to
+open the socket, and programs run as the shared Rex account.
+
 A Rex session appears as a workspace, a window as a tab and each terminal
 block as a pane. You can create and rename workspaces and tabs, reorder tabs
 and move them between workspaces. Moving a tab keeps all its blocks running
@@ -39,8 +45,8 @@ and escape sequences. ChouTerm skips input it can't represent as UTF-8.
 
 These limits apply to ChouTerm's Rex support:
 
-- ChouTerm connects through the SSH account's local Rex socket. It has no
-  selector for a shared socket, login server account or direct Rex connection.
+- ChouTerm connects over SSH to the account's personal Rex server or a
+  configured local socket. It doesn't connect directly to Rex over Tailscale.
 - Only terminal blocks appear. ChouTerm doesn't display plugin blocks or
   reproduce floating layouts. Files still upload over SSH using SFTP.
 - Only the selected pane streams output. Returning to a pane or reconnecting

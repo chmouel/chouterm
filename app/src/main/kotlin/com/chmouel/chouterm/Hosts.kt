@@ -41,6 +41,7 @@ internal data class Profile(
     val focus: String = "",
     val collapsedWorkspaces: Set<String> = emptySet(),
     val avatar: String = "",
+    val rexSocket: String = "",
 ) {
     val core get() = backend != Backend.SSH
     val rex get() = backend == Backend.Rex
@@ -116,7 +117,8 @@ internal class Hosts(private val context: Context) {
             Profile(row.getString("name"), row.getString("address"), row.getInt("port"),
                 row.getString("user"), row.getInt("color").coerceIn(hostColors.indices), row.getString("encrypted"),
                 row.getString("pin"), row.getString("id"), row.optString("keyId"), row.backend(), row.optString("focus"),
-                buildSet { for (i in 0 until collapsed.length()) add(collapsed.getString(i)) }, row.optString("avatar"))
+                buildSet { for (i in 0 until collapsed.length()) add(collapsed.getString(i)) }, row.optString("avatar"),
+                row.optString("rexSocket"))
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
         val snippets = data.optJSONArray("snippets") ?: JSONArray()
@@ -158,6 +160,7 @@ internal class Hosts(private val context: Context) {
                 .put("port", host.port).put("user", host.user).put("color", host.color)
                 .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId)
                 .put("core", host.core).put("rex", host.rex).put("focus", host.focus).put("avatar", host.avatar)
+                .put("rexSocket", host.rexSocket)
                 .put("collapsedWorkspaces", JSONArray(host.collapsedWorkspaces)))
         }
         val keys = JSONArray()
