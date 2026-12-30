@@ -126,6 +126,7 @@ class HostsTest {
             TerminalGesture.OneHorizontal to GestureAction.Agent,
             TerminalGesture.TwoHorizontal to GestureAction.Host,
             TerminalGesture.TwoVertical to GestureAction.Off,
+            TerminalGesture.ThreeHorizontal to GestureAction.Workspace,
             TerminalGesture.DoubleTap to GestureAction.Tab,
         )
         store.save(Library(gestures = gestures))

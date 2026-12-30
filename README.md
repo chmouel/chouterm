@@ -15,14 +15,15 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 ## Gestures
 
-You can change or disable these defaults in **Settings** under **Gestures**. For example, you can use a swipe to cycle through live Herdr agents on the current host.
+You can change or disable these defaults in **Settings** under **Gestures**.
 
 ![Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.](docs/herdr-gestures.webp)
 
 | Other gestures | What they do |
 | --- | --- |
+| Swipe left or right with three fingers | Switch between live Herdr agents on the current host |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
-| Swipe down on the shortcut bar | Switch between your two rows and the Herdr key bar |
+| Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |
 | Pinch | Change the font size |
 | Long-press text | Select text to copy or share |
 | Hold a tab and drag | Reorder tabs |
@@ -43,7 +44,7 @@ ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Fon
 
 By default, opening the keyboard scrolls the prompt into view without resizing your shell. Full-screen apps like Vim resize to fit.
 
-Choose your own two rows of shortcuts or the Herdr key bar as your primary keyboard. You can swipe down to switch between them or turn the secondary keyboard off.
+Choose your own two rows of shortcuts or the Compact key bar as your primary keyboard. You can swipe down to switch between them or turn the secondary keyboard off.
 
 All hosts share your custom layout. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. Add a mic key to dictate a command and review it before sending. You can choose an icon or label for each key and share layouts as JSON.
 

@@ -32,10 +32,11 @@ internal enum class GestureAction(val swipe: String, val tap: String = swipe) {
     }
 }
 
-internal enum class TerminalGesture(val label: String, @DrawableRes val image: Int, val default: GestureAction) {
+internal enum class TerminalGesture(val label: String, @DrawableRes val image: Int?, val default: GestureAction) {
     OneHorizontal("One finger · Left or right", R.drawable.gesture_swipe, GestureAction.Tab),
     TwoHorizontal("Two fingers · Left or right", R.drawable.gesture_two_horizontal, GestureAction.Workspace),
     TwoVertical("Two fingers · Up or down", R.drawable.gesture_two_vertical, GestureAction.Host),
+    ThreeHorizontal("Three fingers · Left or right", null, GestureAction.Agent),
     DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Keyboard);
 
     fun describe(action: GestureAction) = if (this == DoubleTap) action.tap else action.swipe
@@ -58,7 +59,9 @@ internal fun GestureSettings(bindings: Map<TerminalGesture, GestureAction>,
                         color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Image(painterResource(gesture.image), null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium))
+                            gesture.image?.let {
+                                Image(painterResource(it), null, Modifier.size(76.dp).clip(MaterialTheme.shapes.medium))
+                            }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(gesture.label, style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
