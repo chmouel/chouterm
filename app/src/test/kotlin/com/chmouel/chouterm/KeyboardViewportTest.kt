@@ -4,6 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class KeyboardViewportTest {
+    @Test fun rexFitsTheActualPtyWithoutChangingTheRequestedSize() {
+        val phone = Grid(60, 40, 16, 32)
+        assertEquals(Grid(120, 45, 8, 16), phone.fit(120, 45))
+        assertEquals(Grid(40, 80, 8, 16), phone.fit(40, 80))
+        assertEquals(Grid(40, 24, 16, 32), phone.fit(40, 24))
+        assertEquals(phone, phone.fit(60, 40))
+    }
+
     @Test fun autoKeepsTheShellGridStableThroughoutKeyboardAnimation() {
         val mode = Appearance().keyboardResize
         assertEquals(KeyboardResize.Auto, mode)

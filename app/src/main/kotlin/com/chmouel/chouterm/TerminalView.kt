@@ -125,7 +125,8 @@ internal class TerminalView(
     private val fill = Paint()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var images: TerminalImages? = null
-    private val cellWidth = ink.measureText("M").roundToInt()
+    private val preferredCellWidth = ink.measureText("M").roundToInt()
+    private var cellWidth = preferredCellWidth
     private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
     private var cellHeight = minCellHeight
     private var baseline = 0f
@@ -134,6 +135,7 @@ internal class TerminalView(
     }
     internal val topInset get() = viewport.topInset
     private val inset = (4 * density).roundToInt()
+    private var requested: Grid? = null
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
     private var wraps = BooleanArray(0)
@@ -172,6 +174,9 @@ internal class TerminalView(
             val restoring = sessionId != view.session.id
             if (restoring) {
                 if (focus == null || focus != view.session.restoring?.focus) return
+                if (view.session.host.rex && grid != null) {
+                    view.requested?.fit(grid.cols, grid.rows)?.let(view::displayGrid)
+                }
             } else if (grid != view.grid || style != view.style ||
                 channel != (view.session.layout.value?.channel ?: 0L)) return
             view.rows = rows
@@ -211,26 +216,35 @@ internal class TerminalView(
         super.onDetachedFromWindow()
     }
 
-    private fun connect(rendered: Grid? = grid) {
+    private fun displayGrid(size: Grid) {
+        grid = size
+        cellWidth = size.cellWidth
+        cellHeight = size.cellHeight
+        ink.textSize = style.size * density * minOf(1f, cellWidth.toFloat() / preferredCellWidth,
+            cellHeight.toFloat() / minCellHeight)
+        baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
+        viewport.layout(height, size.rows, cellHeight, if (selection == null) cursorY else -1)
+    }
+
+    private fun connect(rendered: Grid? = requested) {
         if (!isAttachedToWindow || windowVisibility != VISIBLE || width == 0 || height == 0) return
         // Spread spare pixels across rows instead of leaving a gap above the keys.
         val gridHeight = style.keyboardResize.gridHeight(height, keyboardOverlap(), session.alternateScreen)
         val count = (gridHeight / minCellHeight).coerceIn(1, 512)
-        cellHeight = (gridHeight / count).coerceIn(minCellHeight, minCellHeight + 2)
-        viewport.layout(height, count, cellHeight, if (selection == null) cursorY else -1)
-        baseline = (cellHeight - ink.descent() - ink.ascent()) / 2
         val size = Grid(
-            ((width - 2 * inset) / cellWidth).coerceIn(1, 1024),
-            count, cellWidth, cellHeight,
+            ((width - 2 * inset) / preferredCellWidth).coerceIn(1, 1024),
+            count, preferredCellWidth, (gridHeight / count).coerceIn(minCellHeight, minCellHeight + 2),
         )
-        if (size == grid && size == rendered && drawFrame != null) {
+        if (size == requested && size == rendered && drawFrame != null) {
+            displayGrid(requireNotNull(grid))
             selection?.repositionToolbar()
             invalidate()
             return
         }
         selection?.finish()
         actions.dismiss()
-        grid = size
+        requested = size
+        displayGrid(size)
         renderedChannel = null
         if (drawFrame == null) {
             session.preview?.restore(this)
@@ -239,6 +253,11 @@ internal class TerminalView(
         val epoch = ++generation
         val draw = { frame: TerminalFrame ->
             if (epoch == generation) {
+                if (session.host.rex && frame.grid != grid) {
+                    selection?.finish()
+                    touches.cancel()
+                    displayGrid(frame.grid)
+                }
                 if (selection == null) {
                     val alternate = frame.data[7] != 0
                     val changed = session.alternateScreen != alternate
@@ -247,7 +266,7 @@ internal class TerminalView(
                         viewport.follow(-1, resume = true)
                     }
                     if (frame.grid != grid || changed && style.keyboardResize == KeyboardResize.Auto) {
-                        connect(frame.grid)
+                        connect(if (session.host.rex) requested else frame.grid)
                     }
                     if (frame.grid == grid) {
                         if (showingPreview) {

@@ -54,8 +54,8 @@ internal class TestSession {
 @Config(sdk = [35], manifest = Config.NONE, shadows = [TestSession::class])
 class HostSwitchTest {
     private val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
-    private val first = Profile("First", "first", 22, "user", 0, core = true)
-    private val second = Profile("Second", "second", 22, "user", 1, core = true)
+    private val first = Profile("First", "first", 22, "user", 0, backend = Backend.Herdr)
+    private val second = Profile("Second", "second", 22, "user", 1, backend = Backend.Herdr)
     private val ssh = Profile("Shell", "shell", 22, "user", 2)
 
     @After fun disconnect() = model.disconnectAll()

@@ -17,6 +17,16 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun JSONObject.backend() = when {
+    optBoolean("rex") -> Backend.Rex
+    optBoolean("core") -> Backend.Herdr
+    else -> Backend.SSH
+}
+
+internal enum class Backend(val label: String) {
+    SSH("SSH"), Herdr("Herdr Core"), Rex("Rex")
+}
+
 internal data class Profile(
     val name: String,
     val address: String,
@@ -27,11 +37,13 @@ internal data class Profile(
     val fingerprint: String = "",
     val id: String = UUID.randomUUID().toString(),
     val keyId: String = "",
-    val core: Boolean = false,
+    val backend: Backend = Backend.SSH,
     val focus: String = "",
     val collapsedWorkspaces: Set<String> = emptySet(),
     val avatar: String = "",
 ) {
+    val core get() = backend != Backend.SSH
+    val rex get() = backend == Backend.Rex
     val canAutoConnect get() = id.isNotBlank() && fingerprint.isNotBlank() && encrypted.isNotEmpty()
     val endpoint get() = "$address:$port"
     val identity get() = JSONArray(listOf(id, address, port, user)).toString().toByteArray()
@@ -103,7 +115,7 @@ internal class Hosts(private val context: Context) {
             val collapsed = row.optJSONArray("collapsedWorkspaces") ?: JSONArray()
             Profile(row.getString("name"), row.getString("address"), row.getInt("port"),
                 row.getString("user"), row.getInt("color").coerceIn(hostColors.indices), row.getString("encrypted"),
-                row.getString("pin"), row.getString("id"), row.optString("keyId"), row.optBoolean("core"), row.optString("focus"),
+                row.getString("pin"), row.getString("id"), row.optString("keyId"), row.backend(), row.optString("focus"),
                 buildSet { for (i in 0 until collapsed.length()) add(collapsed.getString(i)) }, row.optString("avatar"))
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
@@ -145,7 +157,7 @@ internal class Hosts(private val context: Context) {
             rows.put(JSONObject().put("id", host.id).put("name", host.name).put("address", host.address)
                 .put("port", host.port).put("user", host.user).put("color", host.color)
                 .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId)
-                .put("core", host.core).put("focus", host.focus).put("avatar", host.avatar)
+                .put("core", host.core).put("rex", host.rex).put("focus", host.focus).put("avatar", host.avatar)
                 .put("collapsedWorkspaces", JSONArray(host.collapsedWorkspaces)))
         }
         val keys = JSONArray()

@@ -1,0 +1,44 @@
+# Rex over SSH
+
+Choose **Rex** when you save a host. ChouTerm signs in over SSH and connects
+to the [personal Rex server](https://www.superlogical.com/rex/docs/linux/server-modes)
+for that account. You don't need to open a Rex port. The remote shell must be
+able to run `rex __internal dial-stdio`. ChouTerm also checks `~/.local/bin`
+and `/usr/local/bin` on the host.
+
+A Rex session appears as a workspace, a window as a tab and each terminal
+block as a pane. You can create and rename workspaces and tabs, reorder tabs
+and switch between panes. Closing a tab closes the terminal blocks you
+confirmed. Disconnecting leaves them running. Automatically named tabs follow
+the terminal title set by your shell or program, even in the background.
+Renaming a tab gives it a fixed title.
+
+Switching tabs keeps your desktop selection in place. ChouTerm takes ownership
+of the visible block so it can resize the terminal to your phone. That changes
+the size other clients see too. If another client takes ownership, ChouTerm
+fits that client's terminal size to your screen.
+
+## Differences from Herdr
+
+The [Rex API](https://www.superlogical.com/rex/docs/reference/api) in
+revision 24 supports moving live windows between sessions with
+`session.transfer_window`. ChouTerm doesn't yet offer **Move to workspace**
+for Rex. The terminal write method accepts UTF-8, including control characters
+and escape sequences. ChouTerm skips input it can't represent as UTF-8.
+
+These limits apply to ChouTerm's Rex support:
+
+- ChouTerm connects through the SSH account's local Rex socket. It has no
+  selector for a shared socket, login server account or direct Rex connection.
+- Only terminal blocks appear. ChouTerm doesn't display plugin blocks,
+  reproduce floating layouts or track Rex program status, agent alerts or
+  working directories. Files still upload over SSH using SFTP.
+- Only the selected pane streams output. Returning to a pane or reconnecting
+  loads a fresh Ghostty snapshot. Notifications from hidden panes can be
+  missed. ChouTerm limits the initial stream buffer to 128 MiB and waits up
+  to 12 seconds for the initial snapshot.
+- If the original block disappears during reconnect, select another tab.
+  ChouTerm never resends input or uploads.
+
+The transport follows [RexPocket's SSH design](https://github.com/leizhiyuan/rexpocket/blob/HEAD/docs/design/ssh-hosts.md).
+The protocol test uses Rex 0.1.0-preview.25 with API revision 24.

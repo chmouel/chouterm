@@ -36,6 +36,7 @@ pub enum Failure {
     Transport,
     Shell,
     Core,
+    Rex,
     Timeout,
 }
 

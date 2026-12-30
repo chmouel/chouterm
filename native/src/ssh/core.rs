@@ -1,4 +1,5 @@
 mod layout;
+pub(super) mod rex;
 use super::{Channel, ChannelMsg, Connection, Duration, Failure, Msg, PtySize, timeout};
 use crate::terminal::{
     MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, sanitize_notification_text,

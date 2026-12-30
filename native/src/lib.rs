@@ -102,6 +102,28 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_write(
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_restore(
+    env: JNIEnv,
+    _: JObject,
+    packet: JByteArray,
+) -> jintArray {
+    let Ok(bytes) = env.convert_byte_array(packet) else {
+        return null_mut();
+    };
+    let Some(snapshot) = bytes.strip_prefix(&[3]) else {
+        return null_mut();
+    };
+    let Ok(term) = Terminal::from_snapshot(snapshot) else {
+        return null_mut();
+    };
+    let Ok(size) = term.dimensions() else {
+        return null_mut();
+    };
+    SESSION.with_borrow_mut(|slot| *slot = Some(term));
+    int_array(&env, &size)
+}
+
 fn switch_pane(previous: u32, next: u32) {
     SESSION.with_borrow_mut(|slot| {
         IDLE.with_borrow_mut(|idle| {

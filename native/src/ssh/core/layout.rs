@@ -40,7 +40,7 @@ impl Focus {
     }
 }
 
-#[derive(Serialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct Pane {
     pub agent: Option<String>,
     pub status: herdr_protocol::control::HerdrAgentStatus,
@@ -51,21 +51,21 @@ pub struct Pane {
     pub created: u64,
 }
 
-#[derive(Serialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct Tab {
     pub id: String,
     pub title: String,
     pub panes: Vec<Pane>,
 }
 
-#[derive(Default, Serialize, PartialEq, Debug)]
+#[derive(Clone, Default, Serialize, PartialEq, Debug)]
 pub struct Layout {
     pub space: String,
     pub version: u64,
     pub spaces: Vec<Space>,
 }
 
-#[derive(Serialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, PartialEq, Debug)]
 pub struct Space {
     pub id: String,
     pub title: String,
@@ -73,7 +73,7 @@ pub struct Space {
     pub shared: bool,
 }
 
-fn title(raw: &str) -> String {
+pub(super) fn title(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).take(160).collect()
 }
 

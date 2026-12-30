@@ -104,7 +104,9 @@ async fn start(
     } else {
         lookup(share).ok_or(Failure::Transport)?.connection.clone()
     };
-    let backend = if let Some(saved) = focus {
+    let backend = if let Some(saved) = focus.as_deref().and_then(|s| s.strip_prefix("rex:")) {
+        Backend::Core(super::core::rex::open(connection.clone(), size, saved).await?)
+    } else if let Some(saved) = focus {
         Backend::Core(Core::open(&connection, size, &saved).await?)
     } else {
         let (reader, writer) = connection.shell(size).await?.split();
@@ -184,6 +186,9 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_open(
         Err(Failure::Changed(key)) => format!("Host key changed. Connection blocked.\n{key}"),
         Err(Failure::Authentication) => "Authentication failed".into(),
         Err(Failure::InvalidKey) => "Invalid key or passphrase".into(),
+        Err(Failure::Rex) => {
+            "Cannot open Rex. Check rex __internal dial-stdio on this host.".into()
+        }
         Err(Failure::Core) => "Cannot open Herdr Core. Check hc on this host.".into(),
         Err(Failure::Shell) => "Server refused the terminal".into(),
         Err(Failure::Timeout) => "retry Connection timed out".into(),

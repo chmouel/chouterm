@@ -77,6 +77,34 @@ impl Terminal {
         let mut t = Self::default();
         unsafe {
             check(ghostty_terminal_new(null(), &mut t.term, cols, lines))?;
+        }
+        t.initialize()?;
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
+        Ok(t)
+    }
+
+    pub fn from_snapshot(bytes: &[u8]) -> Result<Self> {
+        images::install_decoder();
+        let mut t = Self::default();
+        unsafe {
+            let mut decoder = null_mut();
+            check(ghostty_snapshot_decoder_new_buf(
+                null(),
+                &mut decoder,
+                bytes.as_ptr(),
+                bytes.len(),
+            ))?;
+            let result = ghostty_snapshot_decoder_decode(decoder, &mut t.term);
+            ghostty_snapshot_decoder_free(decoder);
+            check(result)?;
+        }
+        t.initialize()?;
+        Ok(t)
+    }
+
+    fn initialize(&mut self) -> Result<()> {
+        let t = self;
+        unsafe {
             t.init_render()?;
             check(ghostty_key_encoder_new(null(), &mut t.encoder))?;
             check(ghostty_mouse_encoder_new(null(), &mut t.mouse))?;
@@ -126,8 +154,24 @@ impl Terminal {
                 (&raw const images).cast(),
             ))?;
         }
-        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
-        Ok(t)
+        Ok(())
+    }
+
+    pub fn dimensions(&self) -> Result<[i32; 2]> {
+        let (mut cols, mut rows) = (0u16, 0u16);
+        unsafe {
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_COLS,
+                from_mut(&mut cols).cast(),
+            ))?;
+            check(ghostty_terminal_get(
+                self.term,
+                GHOSTTY_TERMINAL_DATA_ROWS,
+                from_mut(&mut rows).cast(),
+            ))?;
+        }
+        Ok([cols.into(), rows.into()])
     }
 
     fn init_render(&mut self) -> Result<()> {
@@ -486,6 +530,52 @@ fn rgb(c: GhosttyColorRgb) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_scrollback_survives_until_user_limit_is_applied() {
+        let mut t = Terminal::new(80, 24).unwrap();
+        let limit = 64 * 1024 * 1024usize;
+        unsafe {
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+                (&raw const limit).cast(),
+            ))
+            .unwrap();
+        }
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000)
+            .unwrap();
+        t.write(&b"line\r\n".repeat(18_000));
+        let total = t.viewport().unwrap().total;
+        assert!(total > 17_000, "{total}");
+        let mut len = 0;
+        let mut bytes = unsafe {
+            assert_eq!(
+                ghostty_snapshot_encode_buf(t.term, null_mut(), 0, &mut len),
+                GHOSTTY_OUT_OF_SPACE
+            );
+            vec![0; len]
+        };
+        unsafe {
+            check(ghostty_snapshot_encode_buf(
+                t.term,
+                bytes.as_mut_ptr(),
+                bytes.len(),
+                &mut len,
+            ))
+            .unwrap();
+        }
+        let mut restored = Terminal::from_snapshot(&bytes).unwrap();
+        assert_eq!(restored.dimensions().unwrap(), [80, 24]);
+        restored
+            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000)
+            .unwrap();
+        assert_eq!(restored.viewport().unwrap().total, total);
+        restored
+            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 1000)
+            .unwrap();
+        assert!(restored.viewport().unwrap().total < 1100);
+    }
 
     #[test]
     fn dirty_rows_include_graphemes_and_resolved_colours() {

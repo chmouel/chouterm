@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -126,7 +125,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     if (host.core) Surface(Modifier.padding(start = 8.dp), shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Text("Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        Text(if (host.rex) "Rex" else "Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -234,7 +233,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
             adjusting = withContext(Dispatchers.IO) { readAvatar(resolver, uri) }
         }
     }
-    var core by remember { mutableStateOf(host.core) }
+    var backend by remember { mutableStateOf(host.backend) }
     var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
     var keyId by remember { mutableStateOf(host.keyId) }
     var password by remember(useKey) { mutableStateOf("") }
@@ -248,8 +247,8 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
         if (useKey) library.keys.any { it.id == keyId } else (same && host.keyId.isEmpty()) || password.isNotEmpty()
     val draft = host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
         port = port.toIntOrNull() ?: 0, user = user.trim(), color = color, avatar = avatar,
-        core = core, focus = if (same && core) host.focus else "",
-        collapsedWorkspaces = if (same && core) host.collapsedWorkspaces else emptySet(),
+        backend = backend, focus = if (same && host.core && backend == host.backend) host.focus else "",
+        collapsedWorkspaces = if (same && host.core && backend == host.backend) host.collapsedWorkspaces else emptySet(),
         keyId = if (useKey) keyId else "")
     val pictureOnly = existing && avatar != host.avatar && password.isEmpty() && draft == host.copy(avatar = avatar)
     FullScreen(cancel, secure = true) {
@@ -340,10 +339,11 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                             onClick = { avatar = ""; applied = null; failed = false }) { Text("Remove") }
                     }
                 } })
-            ListItem(headlineContent = { Text("Herdr Core") },
-                supportingContent = { Text("Attach to Herdr workspaces instead of a plain shell") },
-                trailingContent = { Switch(core, null) },
-                modifier = Modifier.toggleable(core, role = Role.Switch) { core = it })
+            for (option in Backend.entries) {
+                ListItem(headlineContent = { Text(option.label) },
+                    leadingContent = { RadioButton(backend == option, null) },
+                    modifier = Modifier.selectable(backend == option, role = Role.RadioButton) { backend = option })
+            }
             ListItem(headlineContent = { Text("Colour") }, supportingContent = {
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {

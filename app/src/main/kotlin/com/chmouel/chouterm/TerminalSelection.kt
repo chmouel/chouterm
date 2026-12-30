@@ -66,6 +66,7 @@ internal class TerminalSelection(
                 actions.menu(view.lineAt(y), uri)
                 return@query
             }
+            if (frame[0] != cols || frame[1] != grid.rows) return@query finish()
             display(frame)
             val word = view.wordAt(x, y)
             start = top + word.first
@@ -81,6 +82,7 @@ internal class TerminalSelection(
             if (view.selection !== this) return@query
             if (!view.hasWindowFocus()) return@query finish()
             if (frame != null) {
+                if (frame[0] != cols || frame[1] != grid.rows) return@query finish()
                 display(frame)
                 val range = view.outputRange(if (frame[3] < 0) -1 else frame[4])
                 if (range != null) {

@@ -396,7 +396,7 @@ class NotificationsTest {
 class TerminalModelNotificationsTest {
     private val app = RuntimeEnvironment.getApplication() as ChouTermApp
     private val model = app.model
-    private val coreHost = Profile("Core", "core", 22, "user", 0, core = true)
+    private val coreHost = Profile("Core", "core", 22, "user", 0, backend = Backend.Herdr)
     private val sshHost = Profile("Shell", "shell", 22, "user", 1)
 
     @After

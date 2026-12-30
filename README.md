@@ -5,7 +5,7 @@
 <p align="center">An SSH terminal for Android</p>
 <p align="center"><a href="https://github.com/chmouel/chouterm/releases/latest">Download for Android 8 or newer</a> · <a href="https://github.com/chmouel/chouterm/releases">All builds and nightlies</a></p>
 
-Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/herdr-core), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
+Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/herdr-core) or [Rex](docs/rex.md), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
 
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
@@ -61,7 +61,7 @@ Sign in with a password or an SSH key. ChouTerm protects your keys with biometri
 
 Keep several hosts connected and return to the last shell or pane you used on each.
 
-When your phone switches networks, ChouTerm keeps the last screen visible while it reconnects to the same Herdr pane. It never resends keystrokes or uploads after a disconnect.
+When your phone switches networks, ChouTerm keeps the last screen visible while it reconnects to the same Herdr pane or Rex block. It never resends keystrokes or uploads after a disconnect.
 
 The background timeout starts at 90 minutes. You can set a different duration, remove the limit or disconnect as soon as you leave the app.
 

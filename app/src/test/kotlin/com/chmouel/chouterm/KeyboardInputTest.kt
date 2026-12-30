@@ -47,7 +47,7 @@ class KeyboardInputTest {
     }
 
     @Test fun staleTargetsCannotSendAfterSwitchOrDisconnect() {
-        val host = Profile("Test", "demo", 22, "user", 0, core = true)
+        val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr)
         val session = TerminalSession(host)
         val pane = CoreLayout("demo", 1, emptyList(), CoreFocus("demo", "tab", "pane", "shell", 1), 7, null)
         session.layout.value = pane
@@ -63,7 +63,7 @@ class KeyboardInputTest {
         session.state.value = ShellState.Ended("Disconnected")
         assertFalse(next.current())
         session.shortcut(next, KeyAction.Shortcut(listOf(KeyStep("x", 2))))
-        val ssh = TerminalSession(host.copy(core = false))
+        val ssh = TerminalSession(host.copy(backend = Backend.SSH))
         ssh.state.value = ShellState.Active
         val shell = ssh.inputTarget()
         assertTrue(shell.current())

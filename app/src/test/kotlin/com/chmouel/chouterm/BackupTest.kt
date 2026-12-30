@@ -14,8 +14,8 @@ class BackupTest {
     private val id = UUID.randomUUID().toString()
     private val key = BackupKey(id, "Work", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n", true)
     private val host = Profile("Test 👨‍💻", "example.org", 2222, "tester", 2, encrypted = "localOnly",
-        fingerprint = "pin", keyId = id, core = true, focus = "last pane")
-    private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", core = false)
+        fingerprint = "pin", keyId = id, backend = Backend.Herdr, focus = "last pane")
+    private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", backend = Backend.SSH)
     private val backup = Backup(listOf(host, login), listOf(key))
 
     @Test fun saveExplainsShortMissingAndMismatchedPasswords() {
@@ -38,6 +38,12 @@ class BackupTest {
         assertEquals(key.pem, result.keys.single().pem)
         assertTrue(result.keys.single().needsPassphrase)
         assertEquals(id, result.keys.single().id)
+    }
+
+    @Test fun rexIsDistinctFromHerdrOnTheSameHost() {
+        val rex = host.copy(id = UUID.randomUUID().toString(), backend = Backend.Rex)
+        val restored = Backup.read(Backup(listOf(rex), listOf(key)).encrypt(password).inputStream(), password)
+        assertTrue(restored.missing(Library(hosts = listOf(host))).hosts.single().rex)
     }
 
     @Test fun refusesWrongPasswordCorruptionAndTruncation() {

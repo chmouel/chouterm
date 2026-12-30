@@ -82,7 +82,7 @@ class HostsTest {
     }
 
     @Test fun workspaceExpansionIsRememberedPerHost() = runBlocking {
-        val first = host.copy(core = true)
+        val first = host.copy(backend = Backend.Herdr)
         val second = first.copy(id = "second")
         val library = Library(hosts = listOf(first, second))
         val store = Hosts(RuntimeEnvironment.getApplication())
@@ -98,7 +98,7 @@ class HostsTest {
 
     @Test fun startupUsesOnlyTheChosenTrustedHostWithLocalCredentials() = runBlocking {
         val store = Hosts(RuntimeEnvironment.getApplication())
-        val second = host.copy(id = "second", core = true, focus = "last pane")
+        val second = host.copy(id = "second", backend = Backend.Herdr, focus = "last pane")
         val library = Library(hosts = listOf(host, second))
         store.save(library)
         assertNull(store.load().startupHost)
@@ -145,7 +145,7 @@ class HostsTest {
 
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
-        val second = host.copy(id = "second", user = "other", encrypted = "other fixture", core = true,
+        val second = host.copy(id = "second", user = "other", encrypted = "other fixture", backend = Backend.Herdr,
             focus = CoreFocus("work", "build", "logs", "t3", 3).encode())
         val saved = Library(listOf(host, second), host.id, Appearance(true, 18, true, 2, 50000, KeyboardResize.Always))
         Hosts(app).save(saved)

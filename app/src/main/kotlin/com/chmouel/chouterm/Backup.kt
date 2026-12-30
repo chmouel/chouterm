@@ -22,7 +22,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
         val connections = hosts.filter { host ->
             (host.keyId.isEmpty() || host.keyId in available) && library.hosts.none {
                 it.id == host.id || (it.endpoint == host.endpoint && it.user == host.user &&
-                    it.core == host.core && it.name == host.name)
+                    it.backend == host.backend && it.name == host.name)
             }
         }
         return Backup(connections, add)
@@ -32,7 +32,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
         require(hosts.all { validLabel(it.name) && validLabel(it.user) && validAddress(it.address) } && keys.all { validLabel(it.name) })
         val rows = JSONArray(hosts.map {
             JSONObject().put("id", it.id).put("name", it.name).put("address", it.address)
-                .put("user", it.user).put("port", it.port).put("core", it.core)
+                .put("user", it.user).put("port", it.port).put("core", it.core).put("rex", it.rex)
                 .put("color", it.color).put("key", it.keyId).put("avatar", it.avatar)
         })
         val entries = JSONArray(keys.map {
@@ -111,7 +111,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
                     val address = label("address")
                     require(validAddress(address))
                     val host = Profile(label("name"), address, getInt("port"), label("user"), getInt("color"),
-                        id = id(), keyId = getString("key"), core = getBoolean("core"),
+                        id = id(), keyId = getString("key"), backend = backend(),
                         avatar = optString("avatar").takeIf { avatarBitmap(it) != null }.orEmpty())
                     require(host.port in 1..65535 && host.color in hostColors.indices)
                     require(host.keyId.isEmpty() || host.keyId in ids)

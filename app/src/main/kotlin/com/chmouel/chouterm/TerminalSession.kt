@@ -11,7 +11,13 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val cellHeight: Int)
+internal data class Grid(val cols: Int, val rows: Int, val cellWidth: Int, val cellHeight: Int) {
+    fun fit(columns: Int, lines: Int): Grid {
+        val scale = minOf(1f, cols.toFloat() / columns, rows.toFloat() / lines)
+        return Grid(columns, lines, (cellWidth * scale).toInt().coerceAtLeast(1),
+            (cellHeight * scale).toInt().coerceAtLeast(1))
+    }
+}
 
 internal data class TerminalFrame(
     val data: IntArray,
@@ -76,6 +82,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var grid: Grid? = null
+    // Rex can defer the phone's size request while another client owns the PTY.
+    private var rexGrid: Grid? = null
     private var screen: ((TerminalFrame) -> Unit)? = null
     private val imageCache = TerminalImageCache()
     private var full = false
@@ -153,7 +161,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             if (closed || state.value != ShellState.Connecting) return SshNative.close(id)
             val error = SshNative.open(id, share, remote.address, remote.port, remote.user,
                 remote.fingerprint, password, key, size.cols, size.rows,
-                size.cols * size.cellWidth, size.rows * size.cellHeight, coreFocus)
+                size.cols * size.cellWidth, size.rows * size.cellHeight, if (host.rex) "rex:$coreFocus" else coreFocus)
             if (error != null) {
                 state.compareAndSet(ShellState.Connecting, openFailure(error, restoring != null && host.keyId.isEmpty()))
                 return
@@ -193,6 +201,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         state.value = when {
             !host.core -> ShellState.Ended("Shell disconnected")
             (layout.value ?: restoring)?.focus != null -> ShellState.Reconnecting
+            host.rex -> ShellState.Ended("Rex disconnected")
             else -> ShellState.Ended("Herdr disconnected")
         }
         stopTransport()
@@ -214,8 +223,10 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             if (closed) return@post
             val first = grid == null
             if (size != grid) {
-                TerminalNative.resize(size.cols, size.rows, size.cellWidth, size.cellHeight)
                 grid = size
+                val actual = rexGrid
+                if (actual == null) TerminalNative.resize(size.cols, size.rows, size.cellWidth, size.cellHeight)
+                else resizeRex(actual.cols, actual.rows)
                 if (!first) resizeRemote(size)
             }
             if (style != appearance) {
@@ -341,8 +352,33 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         emitOsc(AlertTarget.HerdrPane(id, terminal, created), label, raw)
     }
 
+    private fun resizeRex(cols: Int, rows: Int) {
+        val size = requireNotNull(grid).fit(cols, rows)
+        TerminalNative.resize(cols, rows, size.cellWidth, size.cellHeight)
+        rexGrid = size
+        full = true
+    }
+
     private fun receive(bytes: ByteArray) {
         if (!host.core) return output(bytes)
+        if (host.rex && bytes[0].toInt() == 3) {
+            val size = TerminalNative.restore(bytes)
+            if (size == null || size[0] !in 1..1024 || size[1] !in 1..512) {
+                state.value = ShellState.Ended("Cannot read Rex terminal snapshot")
+                stopTransport()
+                main.post { onClosed?.invoke(id) }
+                return
+            }
+            appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
+            resizeRex(size[0], size[1])
+            restoring = null
+            return invalidate()
+        }
+        if (host.rex && bytes[0].toInt() == 4) {
+            fun dimension(offset: Int) = (bytes[offset].toInt() and 0xff) or (bytes[offset + 1].toInt() shl 8)
+            resizeRex(dimension(1), dimension(3))
+            return invalidate()
+        }
         if (bytes[0].toInt() == 1) return output(bytes.copyOfRange(1, bytes.size))
         if (bytes[0].toInt() == 2) return idleOutput(bytes)
         val packet = try { CoreLayout.decodePacket(bytes) } catch (_: Exception) { return end() }
@@ -361,6 +397,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         }
         if (changed) {
             invalidateInput()
+            rexGrid = null
             val keep = previous in next.idle
             if (keep) {
                 idleSettings[previous] = grid to appearance
@@ -502,7 +539,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         if (scroll != null && scroll.channel != (channel ?: 0L)) return
         val remote = canInput
         worker.post {
-            val size = grid ?: return@post
+            val size = rexGrid ?: grid ?: return@post
             if (closed || screen == null || channel != layout.value?.channel) return@post
             if (scroll?.stopped == true || momentum && (!canInput || scroll?.atEdge == true)) return@post
             val bytes = if (remote && canInput) TerminalNative.mouse(
@@ -562,7 +599,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
 
     private fun invalidate() {
         val replies = TerminalNative.replies()
-        if (replies.isNotEmpty()) send(replies)
+        if (!host.rex && replies.isNotEmpty()) send(replies)
         dirty = true
         scheduleFrame()
     }
@@ -579,7 +616,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             val channel = layout.value?.channel
             val data = TerminalNative.frame(full)
             val images = TerminalNative.images()?.let(imageCache::load)
-            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, requireNotNull(grid), channel ?: 0L)
+            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, rexGrid ?: requireNotNull(grid), channel ?: 0L)
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.

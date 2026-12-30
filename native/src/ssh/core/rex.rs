@@ -1,0 +1,1030 @@
+use super::{
+    Core, DEADLINE, Failure, Focus, Input, Layout, PtySize, Result, Selection,
+    layout::{Pane, Space, Tab, title},
+};
+use crate::ssh::Connection;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::{Mutex, mpsc},
+    time::timeout,
+};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+
+const DATA: &str = "rex.data.terminal.v1";
+const TERMINAL: &str = "com.superlogical.terminal";
+type Socket<S> = WebSocketStream<S>;
+
+async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
+    io: S,
+    path: &str,
+    protocol: &'static str,
+) -> Result<Socket<S>> {
+    let mut request = format!("ws://127.0.0.1:7297/api/{path}")
+        .into_client_request()
+        .map_err(|_| Failure::Rex)?;
+    request
+        .headers_mut()
+        .insert("Sec-WebSocket-Protocol", protocol.parse().unwrap());
+    let (ws, _) = client_async(request, io).await.map_err(|_| Failure::Rex)?;
+    Ok(ws)
+}
+
+async fn message<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut Socket<S>) -> Result<Message> {
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            Some(Ok(msg @ (Message::Text(_) | Message::Binary(_)))) => return Ok(msg),
+            _ => return Err(Failure::Transport),
+        }
+    }
+}
+
+struct Control<S> {
+    ws: Socket<S>,
+    dirty: bool,
+    titles: HashMap<String, String>,
+    titles_changed: bool,
+    id: u64,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
+    async fn receive(&mut self) -> Result<Value> {
+        let msg = message(&mut self.ws).await?;
+        let v: Value = serde_json::from_slice(&msg.into_data()).map_err(|_| Failure::Rex)?;
+        if v["type"] == "event" {
+            let event = &v["payload"];
+            let event = if event["type"] == "session_event" {
+                &event["payload"]["event"]
+            } else {
+                event
+            };
+            let payload = &event["payload"];
+            if event["type"] == "block_event"
+                && payload["creator_name"] == TERMINAL
+                && payload["name"] == "title_changed"
+                && let Some(id) = payload["block_id"].as_str()
+                && let Some(value) = payload["payload"]["title"].as_str()
+            {
+                let value = title(value);
+                if self.titles.get(id) != Some(&value) {
+                    self.titles.insert(id.to_owned(), value);
+                    self.titles_changed = true;
+                }
+            }
+            self.dirty |= matches!(
+                event["type"].as_str(),
+                Some(
+                    "session_created"
+                        | "session_destroyed"
+                        | "session_moved"
+                        | "session_view_changed"
+                        | "session_label_changed"
+                        | "block_closed"
+                        | "window_created"
+                        | "window_closed"
+                )
+            );
+        }
+        Ok(v)
+    }
+
+    async fn call(&mut self, method: &str, payload: Value) -> Result<Value> {
+        self.id += 1;
+        let id = self.id.to_string();
+        let request = json!({"type":"request","id":id,"method":method,"payload":payload});
+        timeout(DEADLINE, async {
+            self.ws
+                .send(Message::text(request.to_string()))
+                .await
+                .map_err(|_| Failure::Transport)?;
+            loop {
+                let v = self.receive().await?;
+                if v["type"] == "event" {
+                    continue;
+                }
+                if v["type"] != "response" || v["id"] != id || !v["error"].is_null() {
+                    return Err(Failure::Rex);
+                }
+                return Ok(v["payload"].clone());
+            }
+        })
+        .await
+        .map_err(|_| Failure::Timeout)?
+    }
+
+    async fn layout(&mut self) -> Result<Layout> {
+        self.dirty = false;
+        let list = self.call("session.list", json!({})).await?;
+        let mut layout = Layout::default();
+        for session in list["sessions"].as_array().ok_or(Failure::Rex)? {
+            let view = self
+                .call("session.view", json!({"session_id":session["session_id"]}))
+                .await?;
+            layout.spaces.push(space(&view)?);
+        }
+        timeout(DEADLINE, self.load_titles(&layout))
+            .await
+            .map_err(|_| Failure::Timeout)??;
+        Ok(layout)
+    }
+
+    // Pipeline the initial title queries so opening a workspace costs one round trip
+    // for all its panes. Later changes arrive as block events, even for hidden tabs.
+    async fn load_titles(&mut self, layout: &Layout) -> Result<()> {
+        let mut live = HashSet::new();
+        let mut pending = HashSet::new();
+        for space in &layout.spaces {
+            for pane in space.tabs.iter().flat_map(|tab| &tab.panes) {
+                let id = pane.id.as_str();
+                live.insert(id);
+                if !self.titles.contains_key(id) && pending.insert(id) {
+                    let request = json!({"type":"request","id":id,"method":"com.superlogical.terminal.title",
+                        "payload":{"session_id":space.id,"block_id":id,"args":{}}});
+                    self.ws
+                        .feed(Message::text(request.to_string()))
+                        .await
+                        .map_err(|_| Failure::Transport)?;
+                }
+            }
+        }
+        self.ws.flush().await.map_err(|_| Failure::Transport)?;
+        while !pending.is_empty() {
+            let response = self.receive().await?;
+            if response["type"] == "event" {
+                continue;
+            }
+            let id = response["id"].as_str().ok_or(Failure::Rex)?;
+            if response["type"] != "response" || !pending.remove(id) {
+                return Err(Failure::Rex);
+            }
+            if let Some(value) = response["payload"]["title"].as_str() {
+                self.titles
+                    .entry(id.to_owned())
+                    .or_insert_with(|| title(value));
+            }
+        }
+        self.titles.retain(|id, _| live.contains(id.as_str()));
+        Ok(())
+    }
+
+    async fn resize(&mut self, f: &Focus, size: PtySize) -> Result<()> {
+        let args = json!({
+            "columns": size.cols, "rows": size.rows,
+            "cell_width_px": size.width / size.cols.max(1),
+            "cell_height_px": size.height / size.rows.max(1),
+        });
+        self.call(
+            "com.superlogical.terminal.resize",
+            json!({
+                "session_id": f.space, "block_id": f.pane, "args": args,
+            }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn write(&mut self, f: &Focus, mut text: &str) -> Result<()> {
+        while !text.is_empty() {
+            // JSON can expand a single control character to six bytes.
+            let (chunk, rest) = text.split_at(text.floor_char_boundary(8192));
+            self.call(
+                "com.superlogical.terminal.write",
+                json!({"session_id":f.space,"block_id":f.pane,"args":{"data":chunk}}),
+            )
+            .await?;
+            text = rest;
+        }
+        Ok(())
+    }
+
+    async fn attach(
+        &mut self,
+        f: &Focus,
+        size: PtySize,
+        io: S,
+    ) -> Result<(Socket<S>, Records, Vec<u8>, Vec<u8>)> {
+        self.call("session.attach", json!({"session_id":f.space}))
+            .await?;
+        self.call(
+            "session.own_block",
+            json!({"session_id":f.space,"block_ids":[f.pane],"mode":"take"}),
+        )
+        .await?;
+        self.resize(f, size).await?;
+        let reply = self
+            .call(
+                "data.connect",
+                json!({
+                    "session_id": f.space, "block_id": f.pane,
+                    "data_ref_id": "terminal", "subprotocol": DATA,
+                }),
+            )
+            .await?;
+        let ticket = reply["ticket"].as_str().ok_or(Failure::Rex)?;
+        let mut hello = vec![1];
+        URL_SAFE_NO_PAD
+            .decode_vec(ticket.trim_end_matches('='), &mut hello)
+            .map_err(|_| Failure::Rex)?;
+        if hello.len() != 17 {
+            return Err(Failure::Rex);
+        }
+        let mut ws = connect(io, "data", DATA).await?;
+        ws.send(Message::binary(hello))
+            .await
+            .map_err(|_| Failure::Rex)?;
+        let welcome = message(&mut ws).await?.into_data();
+        if welcome.len() != 32 || welcome[0] != 0x81 {
+            return Err(Failure::Rex);
+        }
+        let nonce = u64::from_le_bytes(welcome[24..].try_into().unwrap());
+        let mut bytes = vec![3];
+        let mut pos = 10;
+        loop {
+            let msg = message(&mut ws).await?.into_data();
+            if bytes.len() + msg.len() > 128 * 1024 * 1024 {
+                return Err(Failure::Rex);
+            }
+            bytes.extend_from_slice(&msg);
+            if let Some(end) = snapshot_end(&bytes[1..], &mut pos)? {
+                let tail = bytes.split_off(end + 1);
+                return Ok((ws, Records::new(nonce), bytes, tail));
+            }
+        }
+    }
+}
+
+// GHOSTSNP begins with magic and version, followed by little-endian tag, length, CRC and payload.
+fn snapshot_end(bytes: &[u8], pos: &mut usize) -> Result<Option<usize>> {
+    if bytes.len() < 10 {
+        return Ok(None);
+    }
+    if !bytes.starts_with(b"GHOSTSNP") {
+        return Err(Failure::Rex);
+    }
+    while bytes.len() >= *pos + 10 {
+        let h = &bytes[*pos..];
+        let len = u32::from_le_bytes(h[2..6].try_into().unwrap()) as usize;
+        if len > 64 * 1024 * 1024 {
+            return Err(Failure::Rex);
+        }
+        if h.len() < 10 + len {
+            break;
+        }
+        *pos += 10 + len;
+        if h[..2] == [6, 0] {
+            return Ok(Some(*pos));
+        }
+    }
+    Ok(None)
+}
+
+fn space(view: &Value) -> Result<Space> {
+    fn id(v: &Value) -> Result<String> {
+        v.as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .ok_or(Failure::Rex)
+    }
+    fn label(v: &Value) -> String {
+        title(v["label"].as_str().unwrap_or_default())
+    }
+    let mut tabs = Vec::new();
+    let windows = match &view["windows"] {
+        Value::Null => &[][..],
+        Value::Array(windows) => windows.as_slice(),
+        _ => return Err(Failure::Rex),
+    };
+    for w in windows {
+        let mut panes = Vec::new();
+        for layer in w["layers"].as_array().ok_or(Failure::Rex)? {
+            for b in layer["blocks"].as_array().ok_or(Failure::Rex)? {
+                if b["creator_name"] != TERMINAL {
+                    continue;
+                }
+                let block = id(&b["block_id"])?;
+                panes.push(Pane {
+                    id: block.clone(),
+                    terminal: block,
+                    created: 0,
+                    title: label(b),
+                    cwd: None,
+                    agent: None,
+                    status: herdr_protocol::control::HerdrAgentStatus::Unknown,
+                });
+            }
+        }
+        if !panes.is_empty() {
+            tabs.push(Tab {
+                id: id(&w["window_id"])?,
+                title: label(w),
+                panes,
+            })
+        }
+    }
+    Ok(Space {
+        id: id(&view["session_id"])?,
+        title: label(view),
+        tabs,
+        shared: true,
+    })
+}
+
+fn display_titles(layout: &mut Layout, titles: &HashMap<String, String>, focus: Option<&Focus>) {
+    for tab in layout.spaces.iter_mut().flat_map(|space| &mut space.tabs) {
+        for pane in &mut tab.panes {
+            if let Some(value) = titles.get(&pane.id).filter(|s| !s.trim().is_empty()) {
+                pane.title.clone_from(value);
+            }
+        }
+        // Rex generates a label from the last eight characters of the window UUID.
+        if tab.title.trim().is_empty()
+            || tab
+                .title
+                .strip_prefix("Window ")
+                .is_some_and(|suffix| suffix.len() == 8 && tab.id.ends_with(suffix))
+        {
+            let selected = focus.and_then(|f| tab.panes.iter().find(|p| p.id == f.pane));
+            let pane = selected.unwrap_or(&tab.panes[0]);
+            tab.title.clone_from(&pane.title);
+        }
+    }
+}
+
+async fn dial(connection: &Connection) -> Result<russh::ChannelStream<russh::client::Msg>> {
+    let channel = connection.0.channel_open_session().await?;
+    channel
+        .exec(
+            false,
+            r#"env PATH="$PATH:$HOME/.local/bin:/usr/local/bin" rex __internal dial-stdio"#,
+        )
+        .await?;
+    Ok(channel.into_stream())
+}
+
+pub(in crate::ssh) async fn open(
+    connection: Arc<Connection>,
+    size: PtySize,
+    saved: &str,
+) -> Result<Core> {
+    let (commands, rx) = mpsc::channel(64);
+    let (tx, output) = mpsc::channel(8);
+    let mut viewer = timeout(DEADLINE, async {
+        Viewer::new(dial(&connection).await?, size, saved).await
+    })
+    .await
+    .map_err(|_| Failure::Timeout)??;
+    let task = tokio::spawn(async move {
+        let _ = viewer.run(|| dial(&connection), rx, tx).await;
+    });
+    Ok(Core {
+        commands,
+        output: Mutex::new(output),
+        task,
+    })
+}
+
+struct Viewer<S> {
+    control: Control<S>,
+    layout: Layout,
+    focus: Option<Focus>,
+    size: PtySize,
+    channel: u32,
+}
+
+async fn send(tx: &mpsc::Sender<Vec<u8>>, bytes: Vec<u8>) -> Result<()> {
+    tx.send(bytes).await.map_err(|_| Failure::Transport)
+}
+
+async fn output(tx: &mpsc::Sender<Vec<u8>>, bytes: &[u8]) -> Result<()> {
+    if !bytes.is_empty() {
+        let mut packet = vec![1];
+        packet.extend_from_slice(bytes);
+        send(tx, packet).await?;
+    }
+    Ok(())
+}
+
+// Rex interleaves APC records with PTY bytes. Only the data connection's
+// own nonce distinguishes them from escape sequences written by a program.
+struct Records {
+    prefix: Vec<u8>,
+    pending: Vec<u8>,
+}
+
+impl Records {
+    fn new(nonce: u64) -> Self {
+        Self {
+            prefix: format!("\x1b_rex1;{nonce};").into_bytes(),
+            pending: Vec::new(),
+        }
+    }
+
+    async fn forward(&mut self, tx: &mpsc::Sender<Vec<u8>>, bytes: &[u8]) -> Result<()> {
+        let mut pending = std::mem::take(&mut self.pending);
+        let mut data = if pending.is_empty() {
+            bytes
+        } else {
+            pending.extend_from_slice(bytes);
+            &pending
+        };
+        let mut pos = 0;
+        while let Some(offset) = data[pos..].iter().position(|&b| b == 0x1b) {
+            pos += offset;
+            let candidate = &data[pos..];
+            if self.prefix.starts_with(candidate) {
+                self.pending.extend_from_slice(candidate);
+                return output(tx, &data[..pos]).await;
+            }
+            let Some(body) = candidate.strip_prefix(self.prefix.as_slice()) else {
+                pos += 1;
+                continue;
+            };
+            let end = body.windows(2).take(4096).position(|w| w == b"\x1b\\");
+            let Some(end) = end else {
+                if body.len() <= 4096 {
+                    self.pending.extend_from_slice(candidate);
+                    return output(tx, &data[..pos]).await;
+                }
+                return Err(Failure::Rex);
+            };
+            output(tx, &data[..pos]).await?;
+            let record: Value = serde_json::from_slice(&body[..end]).map_err(|_| Failure::Rex)?;
+            if record["type"] == "resize" {
+                let cols = record["cols"].as_u64().ok_or(Failure::Rex)?;
+                let rows = record["rows"].as_u64().ok_or(Failure::Rex)?;
+                if !(1..=1024).contains(&cols) || !(1..=512).contains(&rows) {
+                    return Err(Failure::Rex);
+                }
+                let mut packet = vec![4];
+                packet.extend_from_slice(&(cols as u16).to_le_bytes());
+                packet.extend_from_slice(&(rows as u16).to_le_bytes());
+                send(tx, packet).await?;
+            }
+            data = &body[end + 2..];
+            pos = 0;
+        }
+        output(tx, data).await
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
+    async fn new(io: S, size: PtySize, saved: &str) -> Result<Self> {
+        let mut ws = connect(io, "control", "rex.control.v1").await?;
+        let hello = json!({"type":"hello","api_revision":24,"api_min_revision":0,"client":{"kind":"app","platform":"other","name":"ChouTerm","version":"1"}});
+        ws.send(Message::text(hello.to_string()))
+            .await
+            .map_err(|_| Failure::Rex)?;
+        let mut control = Control {
+            ws,
+            id: 0,
+            dirty: false,
+            titles: HashMap::new(),
+            titles_changed: false,
+        };
+        if control.receive().await?["type"] != "welcome" {
+            return Err(Failure::Rex);
+        }
+        control
+            .call("session.attach_all", json!({"event_scope":"all"}))
+            .await?;
+        let mut layout = control.layout().await?;
+        let initial = saved
+            .strip_prefix("fresh:")
+            .or_else(|| saved.strip_prefix("startup:"));
+        let target = serde_json::from_str::<Focus>(initial.unwrap_or(saved)).unwrap_or_default();
+        let focus = if layout.switch(&target) {
+            Some(target)
+        } else {
+            layout.space = layout
+                .spaces
+                .iter()
+                .find(|s| !s.tabs.is_empty())
+                .map(|s| s.id.clone())
+                .unwrap_or_default();
+            initial.and_then(|_| layout.resolve(&target, true))
+        };
+        Ok(Self {
+            control,
+            layout,
+            focus,
+            size,
+            channel: 0,
+        })
+    }
+
+    fn channel(&self) -> u32 {
+        if self.focus.is_some() {
+            self.channel
+        } else {
+            0
+        }
+    }
+
+    async fn publish(&self, tx: &mpsc::Sender<Vec<u8>>, notice: Option<&str>) -> Result<()> {
+        let mut packet = vec![0];
+        let mut layout = self.layout.clone();
+        display_titles(&mut layout, &self.control.titles, self.focus.as_ref());
+        let root = json!({"layout":layout,"focus":self.focus,"idle":[],"channel":self.channel(),"canCreateWorkspace":true,"canTransfer":false,"notice":notice});
+        serde_json::to_writer(&mut packet, &root).map_err(|_| Failure::Rex)?;
+        send(tx, packet).await
+    }
+
+    async fn refresh(&mut self) -> Result<()> {
+        let mut next = self.control.layout().await?;
+        next.space.clone_from(&self.layout.space);
+        next.version = self.layout.version;
+        if next != self.layout {
+            next.version += 1
+        }
+        if self.focus.as_ref().is_some_and(|f| !next.contains(f)) {
+            self.focus = None
+        }
+        if !next
+            .spaces
+            .iter()
+            .any(|s| s.id == next.space && !s.tabs.is_empty())
+        {
+            next.space = next
+                .spaces
+                .iter()
+                .find(|s| !s.tabs.is_empty())
+                .map(|s| s.id.clone())
+                .unwrap_or_default();
+        }
+        self.layout = next;
+        Ok(())
+    }
+
+    async fn select(&mut self, selection: Selection) -> Result<()> {
+        let (channel, version) = match &selection {
+            Selection::Focus {
+                channel, version, ..
+            }
+            | Selection::Action {
+                channel, version, ..
+            }
+            | Selection::Close {
+                channel, version, ..
+            }
+            | Selection::Move {
+                channel, version, ..
+            }
+            | Selection::Rename {
+                channel, version, ..
+            }
+            | Selection::Transfer {
+                channel, version, ..
+            } => (*channel, *version),
+        };
+        if channel != self.channel() || version != self.layout.version {
+            return Err(Failure::Rex);
+        }
+        let sid = self.layout.space.clone();
+        match selection {
+            Selection::Focus { target, .. } if self.layout.switch(&target) => {
+                self.focus = Some(target);
+                return Ok(());
+            }
+            Selection::Action { action, name, .. } => {
+                let shell = json!({"block":{"flavor":"com.superlogical.terminal.shell"}});
+                let (space, window) = match action.as_str() {
+                    "new_workspace" => {
+                        let v=self.control.call("session.create",json!({"label":name.unwrap_or_default(),"initial_windows":[{"layout":shell}]})).await?;
+                        (
+                            v["session_id"].as_str().ok_or(Failure::Rex)?.to_owned(),
+                            v["initial_windows"][0].clone(),
+                        )
+                    }
+                    "new_tab" if self.focus.is_some() => (
+                        sid.clone(),
+                        self.control
+                            .call(
+                                "session.new_window",
+                                json!({"session_id":sid,"layout":shell,"focus":false}),
+                            )
+                            .await?,
+                    ),
+                    _ => return Err(Failure::Rex),
+                };
+                self.refresh().await?;
+                let tab = window["window_id"].as_str().ok_or(Failure::Rex)?.to_owned();
+                let pane = window["block_ids"][0]
+                    .as_str()
+                    .ok_or(Failure::Rex)?
+                    .to_owned();
+                let target = Focus {
+                    space,
+                    tab,
+                    terminal: pane.clone(),
+                    pane,
+                    created: 0,
+                };
+                if !self.layout.switch(&target) {
+                    return Err(Failure::Rex);
+                }
+                self.focus = Some(target);
+                return Ok(());
+            }
+            Selection::Rename {
+                space, tab, name, ..
+            } => {
+                if let Some(tab) = tab {
+                    self.control
+                        .call(
+                            "session.set_window_label",
+                            json!({"session_id":space,"window_id":tab,"label":name}),
+                        )
+                        .await?;
+                } else {
+                    self.control
+                        .call(
+                            "session.set_label",
+                            json!({"session_id":space,"label":name}),
+                        )
+                        .await?;
+                }
+            }
+            Selection::Move { from, to, .. } => {
+                let tabs = &self
+                    .layout
+                    .spaces
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .ok_or(Failure::Rex)?
+                    .tabs;
+                let index = |id: &str| tabs.iter().position(|t| t.id == id).ok_or(Failure::Rex);
+                let dest = index(&to)?;
+                let before = tabs
+                    .get(dest + usize::from(index(&from)? < dest))
+                    .map(|t| &t.id);
+                self.control
+                    .call(
+                        "session.move_window",
+                        json!({"session_id":sid,"window_id":from,"before_window_id":before}),
+                    )
+                    .await?;
+            }
+            Selection::Close { close, .. } => {
+                let first = close.first().ok_or(Failure::Rex)?;
+                if first.space != sid
+                    || !close
+                        .iter()
+                        .all(|f| f.tab == first.tab && self.layout.contains(f))
+                {
+                    return Err(Failure::Rex);
+                }
+                // Close only confirmed block IDs. Another client may have added a split.
+                for f in close {
+                    self.control
+                        .call("block.close", json!({"session_id":sid,"block_id":f.pane}))
+                        .await?;
+                }
+            }
+            _ => return Err(Failure::Rex),
+        }
+        self.refresh().await
+    }
+
+    async fn run<F: Future<Output = Result<S>>>(
+        &mut self,
+        dial: impl Fn() -> F,
+        mut rx: mpsc::Receiver<Input>,
+        tx: mpsc::Sender<Vec<u8>>,
+    ) -> Result<()> {
+        let mut stream = None;
+        let mut attached: Option<Focus> = None;
+        let mut publish = true;
+        let mut notice = None;
+        loop {
+            if self.control.dirty {
+                self.refresh().await?;
+                publish = true;
+            }
+            if attached != self.focus {
+                stream = None;
+                if let Some(old) = attached.take()
+                    && self.layout.contains(&old)
+                {
+                    self.control
+                        .call(
+                            "session.disown_block",
+                            json!({"session_id":old.space,"block_ids":[old.pane]}),
+                        )
+                        .await?;
+                }
+                if let Some(f) = &self.focus {
+                    let (ws, mut records, snapshot, tail) = timeout(DEADLINE, async {
+                        self.control.attach(f, self.size, dial().await?).await
+                    })
+                    .await
+                    .map_err(|_| Failure::Timeout)??;
+                    self.channel = self.channel.checked_add(1).ok_or(Failure::Rex)?;
+                    attached = Some(f.clone());
+                    self.publish(&tx, None).await?;
+                    send(&tx, snapshot).await?;
+                    records.forward(&tx, &tail).await?;
+                    stream = Some((ws, records));
+                    self.control.titles_changed = false;
+                    publish = false;
+                }
+            }
+            if publish || self.control.titles_changed {
+                self.control.titles_changed = false;
+                self.publish(&tx, notice.take()).await?;
+                publish = false
+            }
+            tokio::select! {
+                event = self.control.receive() => { event?; }
+                data = async { message(&mut stream.as_mut().unwrap().0).await }, if stream.is_some() => {
+                    match data {
+                        Ok(msg) => stream.as_mut().unwrap().1.forward(&tx, &msg.into_data()).await?,
+                        Err(_) => {
+                            self.refresh().await?;
+                            if attached == self.focus {
+                                return Err(Failure::Transport);
+                            }
+                            publish = true;
+                        }
+                    }
+                }
+                input = rx.recv() => match input {
+                    None => return Ok(()),
+                    Some(Input::Resize(size)) => {
+                        self.size = size;
+                        if let Some(f) = &self.focus {
+                            self.control.resize(f, size).await?;
+                        }
+                    }
+                    Some(Input::Select(selection)) => {
+                        match self.select(selection).await {
+                            Err(Failure::Rex) => notice = Some("Rex could not apply that change"),
+                            result => result?,
+                        }
+                        publish = true;
+                    }
+                    Some(Input::Data(channel, bytes)) => {
+                        if let Some(f) = &self.focus && channel == self.channel
+                            && let Ok(text) = std::str::from_utf8(&bytes) {
+                            self.control.write(f, text).await?;
+                        }
+                    }
+                    Some(Input::Insert(channel, bytes, done)) => {
+                        if let Some(f) = &self.focus && channel == self.channel && !done.is_closed()
+                            && let Ok(text) = std::str::from_utf8(&bytes) {
+                            self.control.write(f, text).await?;
+                            let _ = done.send(());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_sessions_have_no_tabs() {
+        for view in [
+            json!({"session_id":"s"}),
+            json!({"session_id":"s","windows":null}),
+            json!({"session_id":"s","windows":[]}),
+        ] {
+            assert!(space(&view).unwrap().tabs.is_empty());
+        }
+        assert!(space(&json!({"session_id":"s","windows":false})).is_err());
+    }
+
+    #[test]
+    fn automatic_tabs_follow_the_selected_terminal_but_renamed_tabs_keep_their_label() {
+        let view = json!({"session_id":"s","windows":[
+            {"window_id":"window:1234-5678abcdef01","label":"Window abcdef01","layers":[{"blocks":[
+                {"creator_name":TERMINAL,"block_id":"a","label":"shell"},
+                {"creator_name":TERMINAL,"block_id":"b","label":"shell"}
+            ]}]},
+            {"window_id":"window:1234-5678abcdef02","label":"Build","layers":[{"blocks":[
+                {"creator_name":TERMINAL,"block_id":"c","label":"shell"}
+            ]}]}
+        ]});
+        let mut layout = Layout {
+            spaces: vec![space(&view).unwrap()],
+            ..Default::default()
+        };
+        let focus = Focus {
+            pane: "b".into(),
+            ..Default::default()
+        };
+        let titles = HashMap::from([("b".into(), "Editor".into()), ("c".into(), "Tests".into())]);
+        display_titles(&mut layout, &titles, Some(&focus));
+        let tabs = &layout.spaces[0].tabs;
+        assert_eq!(tabs[0].title, "Editor");
+        assert_eq!(tabs[0].panes[0].title, "shell");
+        assert_eq!(tabs[1].title, "Build");
+        assert_eq!(tabs[1].panes[0].title, "Tests");
+    }
+
+    #[tokio::test]
+    async fn resize_records_preserve_output_order_across_frame_boundaries() {
+        let bytes = b"\x1b[2Jbefore\x1b_rex1;42;{\"type\":\"resize\",\"cols\":300,\"rows\":40}\x1b\\after\x1b_rex1;7;{}\x1b\\";
+        for split in 0..=bytes.len() {
+            let mut records = Records::new(42);
+            let (tx, mut rx) = mpsc::channel(8);
+            records.forward(&tx, &bytes[..split]).await.unwrap();
+            records.forward(&tx, &bytes[split..]).await.unwrap();
+            let mut output = Vec::new();
+            while let Ok(packet) = rx.try_recv() {
+                match packet[0] {
+                    1 => output.extend_from_slice(&packet[1..]),
+                    4 => {
+                        assert_eq!(packet, [4, 44, 1, 40, 0]);
+                        assert_eq!(output, b"\x1b[2Jbefore");
+                        output.clear();
+                    }
+                    _ => panic!("unexpected packet"),
+                }
+            }
+            assert_eq!(output, b"after\x1b_rex1;7;{}\x1b\\");
+        }
+    }
+
+    #[test]
+    fn fragmented_snapshot_preserves_following_output() {
+        let bytes = b"GHOSTSNP\x01\0\x01\0\x02\0\0\0\0\0\0\0ab\x06\0\0\0\0\0\0\0\0\0prompt";
+        let mut pos = 10;
+        for i in 0..32 {
+            assert_eq!(snapshot_end(&bytes[..i], &mut pos), Ok(None))
+        }
+        assert_eq!(snapshot_end(bytes, &mut pos), Ok(Some(32)));
+        assert_eq!(&bytes[pos..], b"prompt");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHOUTERM_REX_TEST_SOCKET pointing at an isolated Rex server with a cat block"]
+    async fn live_terminal() {
+        use tokio::net::UnixStream;
+        let path = std::env::var("CHOUTERM_REX_TEST_SOCKET").unwrap();
+        let size = PtySize {
+            cols: 80,
+            rows: 24,
+            width: 640,
+            height: 384,
+        };
+        let dial = || async {
+            UnixStream::connect(&path)
+                .await
+                .map_err(|_| Failure::Transport)
+        };
+        let mut viewer = Viewer::new(dial().await.unwrap(), size, "fresh:")
+            .await
+            .unwrap();
+        let original = viewer.focus.clone().unwrap();
+        let mut missing = original.clone();
+        missing.terminal = "missing".into();
+        let saved = serde_json::to_string(&missing).unwrap();
+        let mut resumed = Viewer::new(dial().await.unwrap(), size, &saved)
+            .await
+            .unwrap();
+        assert!(resumed.focus.is_none());
+        viewer
+            .select(Selection::Action {
+                action: "new_tab".into(),
+                channel: 0,
+                version: 0,
+                nonce: String::new(),
+                name: None,
+            })
+            .await
+            .unwrap();
+        let new = viewer.focus.clone().unwrap();
+        assert_ne!(new.tab, original.tab);
+        viewer
+            .select(Selection::Close {
+                close: vec![new],
+                channel: 0,
+                version: viewer.layout.version,
+            })
+            .await
+            .unwrap();
+        viewer
+            .select(Selection::Focus {
+                target: original.clone(),
+                channel: 0,
+                version: viewer.layout.version,
+            })
+            .await
+            .unwrap();
+        let (tx, mut output) = mpsc::channel::<Vec<u8>>(8);
+        let (commands, rx) = mpsc::channel(8);
+        let test = async {
+            let packet = output.recv().await.unwrap();
+            let layout: Value = serde_json::from_slice(&packet[1..]).unwrap();
+            assert_eq!(layout["channel"], 1);
+            let snapshot = output.recv().await.unwrap();
+            let mut term = crate::terminal::Terminal::from_snapshot(&snapshot[1..]).unwrap();
+            assert_eq!(&term.frame(true).unwrap()[..2], &[80, 24]);
+            let (done, ack) = tokio::sync::oneshot::channel();
+            commands
+                .send(Input::Insert(2, b"stale".to_vec(), done))
+                .await
+                .unwrap();
+            assert!(ack.await.is_err());
+            let (done, ack) = tokio::sync::oneshot::channel();
+            drop(ack);
+            commands
+                .send(Input::Insert(1, b"stale".to_vec(), done))
+                .await
+                .unwrap();
+            let (done, ack) = tokio::sync::oneshot::channel();
+            commands
+                .send(Input::Insert(1, vec![0x80], done))
+                .await
+                .unwrap();
+            assert!(ack.await.is_err());
+            commands
+                .send(Input::Data(1, b"\x1b[M \x80!".to_vec()))
+                .await
+                .unwrap();
+            commands
+                .send(Input::Data(2, b"stale\r".to_vec()))
+                .await
+                .unwrap();
+            commands
+                .send(Input::Data(1, b"hello\r".to_vec()))
+                .await
+                .unwrap();
+            let mut received = Vec::new();
+            while !received.windows(5).any(|s| s == b"hello") {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 1 {
+                    received.extend_from_slice(&packet[1..])
+                }
+            }
+            assert!(!received.windows(5).any(|s| s == b"stale"));
+            let mut other = Viewer::new(dial().await.unwrap(), size, "fresh:")
+                .await
+                .unwrap();
+            let wider = PtySize {
+                cols: 120,
+                width: 960,
+                ..size
+            };
+            let _stream = other
+                .control
+                .attach(&original, wider, dial().await.unwrap())
+                .await
+                .unwrap();
+            loop {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 4 {
+                    assert_eq!(packet, [4, 120, 0, 24, 0]);
+                    break;
+                }
+            }
+            // cat echoes the OSC sequence to the PTY, triggering a Rex title event.
+            let title = format!("test-{}", rand::random::<u32>());
+            other
+                .control
+                .write(&original, &format!("\x1b]2;{title}\x07\r"))
+                .await
+                .unwrap();
+            loop {
+                let packet = output.recv().await.unwrap();
+                if packet[0] == 0 {
+                    let packet: Value = serde_json::from_slice(&packet[1..]).unwrap();
+                    if packet["layout"]["spaces"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|space| space["tabs"][0]["title"] == title)
+                    {
+                        break;
+                    }
+                }
+            }
+            // This viewer has no data stream and only sees server-wide events.
+            while resumed.control.titles.get(&original.pane) != Some(&title) {
+                resumed.control.receive().await.unwrap();
+            }
+            let reconnected = Viewer::new(dial().await.unwrap(), size, "fresh:")
+                .await
+                .unwrap();
+            assert_eq!(reconnected.control.titles[&original.pane], title);
+        };
+        tokio::select! {
+            r=viewer.run(dial,rx,tx)=>panic!("Rex stopped: {r:?}"),
+            result=timeout(DEADLINE,test)=>result.unwrap(),
+        }
+    }
+}
