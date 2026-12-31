@@ -13,7 +13,8 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Herdr agent list with Codex and Claude sessions">
 </p>
 <p align="center">
-  <img width="31%" src="docs/hints.png" alt="Hints labels on terminal links, paths, commits and IP addresses">
+  <img width="31%" src="docs/hints.png" alt="Pick text with Hints: select terminal paths, links and commits using letter labels">
+  <img width="31%" src="docs/pasteboard.png" alt="Find your copied commands: search clipboard history and pin reusable snippets">
 </p>
 
 ## Gestures
