@@ -13,7 +13,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, library: Library,
-    hostStyle: (String, Appearance?) -> Unit, dismiss: () -> Unit) {
+    model: TerminalModel, dismiss: () -> Unit) {
+    var dictation by rememberSaveable { mutableStateOf(false) }
     var hostId by rememberSaveable { mutableStateOf<String?>(null) }
     FullScreen(dismiss) {
         Page("Advanced", dismiss) {
@@ -26,7 +27,18 @@ internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, lib
                 save(style.copy(scrollPercent = it))
             }
             Toggle("Scroll to bottom on output", style.followOutput) { save(style.copy(followOutput = it)) }
-            Section("Keyboard")
+            Section("Input")
+            val primary = library.primaryKeyboard
+            Choice("Primary keyboard", KeyboardBar.entries.map { it.label }, primary.ordinal) {
+                model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
+            }
+            Choice("Secondary keyboard", listOf(primary.other.label, "Off"), if (library.secondaryEnabled) 0 else 1) {
+                model.keyboardBars(primary, it == 0)
+            }
+            if (library.secondaryEnabled) Text("Swipe down on the shortcut bar to switch keyboards.",
+                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Link("Dictation languages", "Choose languages and download offline models") { dictation = true }
             Choice("Resize terminal for keyboard", KeyboardResize.entries.map { it.name }, style.keyboardResize.ordinal) {
                 save(style.copy(keyboardResize = KeyboardResize.entries[it]))
             }
@@ -50,13 +62,14 @@ internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, lib
             }
         }
     }
+    if (dictation) DictationDialog(dismiss = { dictation = false })
     library.hosts.find { it.id == hostId }?.let { host ->
         val custom = library.hostStyles[host.id]
         FullScreen({ hostId = null }) {
             Page(host.name, { hostId = null }) {
-                Toggle("Use custom appearance", custom != null) { hostStyle(host.id, if (it) style else null) }
+                Toggle("Use custom appearance", custom != null) { model.hostStyle(host.id, if (it) style else null) }
                 if (custom == null) TerminalPreview(style)
-                else DisplaySettings(custom, { hostStyle(host.id, it) }, host = true)
+                else DisplaySettings(custom, { model.hostStyle(host.id, it) }, host = true)
             }
         }
     }
@@ -75,9 +88,9 @@ private fun DisplaySettings(style: Appearance, save: (Appearance) -> Unit, host:
     TerminalPreview(style)
     if (host) {
         Choice("Terminal theme", listOf("Dark", "Light"), if (style.light) 1 else 0) { save(style.copy(light = it == 1)) }
-        Choice("Font", listOf("JetBrains Mono", "System"), if (style.systemFont) 1 else 0) { save(style.copy(systemFont = it == 1)) }
         Measurement("Font size", "sp", style.size, fontSizes, listOf(10, 14, 18)) { save(style.copy(size = it)) }
     }
+    Choice("Font", listOf("JetBrains Mono", "System"), if (style.systemFont) 1 else 0) { save(style.copy(systemFont = it == 1)) }
     Link("Color palette", "Text, background and 16 ANSI colors") { palette = true }
     if (palette) Palette(style, save) { palette = false }
     Measurement("Line height", "%", style.lineHeightPercent, lineHeights, listOf(100, 125, 150)) {

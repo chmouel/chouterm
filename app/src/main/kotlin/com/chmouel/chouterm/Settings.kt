@@ -23,14 +23,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import kotlin.math.roundToInt
 
-private val fonts = listOf("JetBrains Mono Nerd Font", "System monospace")
-
 @Composable
 internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: TerminalModel, library: Library, saveFile: (ByteArray) -> Unit, dismiss: () -> Unit) {
     var style by remember { mutableStateOf(initial) }
     var size by remember { mutableFloatStateOf(initial.size.toFloat()) }
     var page by rememberSaveable { mutableStateOf("") }
-    var choosingFont by remember { mutableStateOf(false) }
     fun apply(value: Appearance) {
         style = value
         save(value)
@@ -41,9 +38,6 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         Page("Settings", dismiss) {
             Section("Appearance")
             Choice("Theme", listOf("Dark", "Light"), if (style.light) 1 else 0) { apply(style.copy(light = it == 1)) }
-            ListItem(headlineContent = { Text("Font") },
-                supportingContent = { Text(fonts[if (style.systemFont) 1 else 0]) },
-                modifier = Modifier.clickable { choosingFont = true })
             ListItem(headlineContent = { Text("Font size") },
                 trailingContent = { TextButton(onClick = { page = "size" }) { Text("${size.roundToInt()} sp") } },
                 supportingContent = {
@@ -52,21 +46,9 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
                         onValueChangeFinished = { apply(style.copy(size = size.roundToInt())) })
                 })
             TerminalPreview(style.copy(size = size.roundToInt()))
-            Link("Advanced", "Colors, cursor, scrollback and host overrides") { page = "advanced" }
             Section("Input")
             Link("Gestures", "Swipes, taps and action wheel") { page = "gestures" }
-            val primary = library.primaryKeyboard
-            Choice("Primary keyboard", KeyboardBar.entries.map { it.label }, primary.ordinal) {
-                model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
-            }
-            Choice("Secondary keyboard", listOf(primary.other.label, "Off"), if (library.secondaryEnabled) 0 else 1) {
-                model.keyboardBars(primary, it == 0)
-            }
-            if (library.secondaryEnabled) Text("Swipe down on the shortcut bar to switch keyboards.",
-                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Link("Custom keyboard", "Keys, shortcuts and terminal prefix") { page = "keyboard" }
-            Link("Dictation languages", "Choose languages and download offline models") { page = "dictation" }
             Link("Snippets", when (val n = library.snippets.size) { 0 -> "None saved"; 1 -> "1 saved"; else -> "$n saved" }) {
                 page = "snippets"
             }
@@ -77,9 +59,10 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
                 page = "keys"
             }
             Link("Backup and restore", "Hosts and SSH keys") { page = "backup" }
-            Section("About")
-            ListItem(headlineContent = { Text("ChouTerm") }, supportingContent = { Text("Version $version") })
-            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Link("Advanced", "Terminal appearance, scrolling and keyboards") { page = "advanced" }
+            Text("ChouTerm $version", Modifier.align(Alignment.CenterHorizontally).padding(16.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     when (page) {
@@ -87,33 +70,18 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             size = it.toFloat()
             apply(style.copy(size = it))
         }
-        "advanced" -> AdvancedSettings(style, ::apply, library, model::hostStyle) { page = "" }
-        "gestures" -> GestureSettings(library, model::gestures, model::wheel,
-            hostColors[model.selected.collectAsState().value?.host?.color ?: 0]) { page = "" }
+        "advanced" -> AdvancedSettings(style, ::apply, library, model) { page = "" }
         "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
             model.backgroundMinutes(it)
             page = ""
         }
+        "gestures" -> GestureSettings(library, model::gestures, model::wheel,
+            hostColors[model.selected.collectAsState().value?.host?.color ?: 0]) { page = "" }
         "keyboard" -> KeyboardEditor(library, model.selected.collectAsState().value?.host, model::keyboard) { page = "" }
-        "dictation" -> DictationDialog(dismiss = { page = "" })
         "snippets" -> Snippets(library.snippets, model::snippets, null) { page = "" }
         "backup" -> BackupPage(model, library, saveFile) { page = "" }
         "keys" -> KeyList(model, library) { page = "" }
     }
-    if (choosingFont) AlertDialog(onDismissRequest = { choosingFont = false }, title = { Text("Font") }, text = {
-        Column {
-            fonts.forEachIndexed { index, label ->
-                val selected = style.systemFont == (index == 1)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton) {
-                    apply(style.copy(systemFont = index == 1))
-                    choosingFont = false
-                }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected, null)
-                    Text(label, Modifier.padding(start = 16.dp))
-                }
-            }
-        }
-    }, confirmButton = { TextButton(onClick = { choosingFont = false }) { Text("Cancel") } })
 }
 
 @Composable
