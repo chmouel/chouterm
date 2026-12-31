@@ -115,6 +115,20 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         saves.trySend(value)
     }
 
+    fun hostStyle(id: String, value: Appearance?) {
+        val current = library.value
+        if (current.hosts.none { it.id == id }) return
+        val styles = if (value == null) current.hostStyles - id
+            else current.hostStyles + (id to Appearance().withDisplay(value))
+        update(current.copy(hostStyles = styles))
+    }
+
+    fun fontSize(id: String, size: Int) {
+        val current = library.value
+        val next = current.styleFor(id).copy(size = size)
+        if (id in current.hostStyles) hostStyle(id, next) else style(next)
+    }
+
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
 
     fun backgroundMinutes(value: Int) {
@@ -241,6 +255,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val current = library.value
         tabs.value.onHost(host.id).forEach(::close)
         update(current.copy(hosts = current.hosts.filterNot { it.id == host.id },
+            hostStyles = current.hostStyles - host.id,
             autoConnect = if (current.autoConnect == host.id) "" else current.autoConnect))
     }
 

@@ -13,6 +13,12 @@ private val webAddress = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CAS
 
 private fun Char.isHiddenControl() = isISOControl() || category == CharCategory.FORMAT || this == '\u2028' || this == '\u2029'
 
+internal fun pasteConfirmation(text: String, always: Boolean): String? = when {
+    text.any(Char::isISOControl) -> "Paste may run commands"
+    always -> "Paste into terminal?"
+    else -> null
+}
+
 internal fun directoryPath(value: String): String? {
     val path = if (value.startsWith("file://", ignoreCase = true)) {
         try {
@@ -124,9 +130,10 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
                 pasted()
             }
         }
-        if (text.any { it.isISOControl() }) {
+        val title = pasteConfirmation(text, view.style.confirmAll)
+        if (title != null) {
             if (confirm != null) confirm(send)
-            else show(AlertDialog.Builder(context).setTitle("Paste may run commands")
+            else show(AlertDialog.Builder(context).setTitle(title)
                 .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> send() })
         } else send()
     }

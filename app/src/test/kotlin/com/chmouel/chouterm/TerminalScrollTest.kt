@@ -14,6 +14,15 @@ import java.time.Duration
 class TerminalScrollTest {
     private val context = RuntimeEnvironment.getApplication()
 
+    @Test fun sensitivityScalesFractionalDragsInBothDirections() {
+        val slow = TerminalScroll(1, 20, speedPercent = 50)
+        assertEquals(0, slow.lines(20f))
+        assertEquals(1, slow.lines(20f))
+        val fast = TerminalScroll(1, 20, speedPercent = 250)
+        assertEquals(-2, fast.lines(-20f))
+        assertEquals(-3, fast.lines(-20f))
+    }
+
     @Test fun slowDragsKeepFractionalLinesAndDoNotCoast() {
         val scroll = TerminalScroll(1, 20)
         assertEquals(0, scroll.lines(15f))

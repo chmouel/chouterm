@@ -178,7 +178,7 @@ internal fun PasteboardScreen(board: Pasteboard, canPaste: Boolean, dismiss: () 
             }
         }
         confirming?.let { (text, send) ->
-            AlertDialog(onDismissRequest = { confirming = null }, title = { Text("Paste may run commands") },
+            AlertDialog(onDismissRequest = { confirming = null }, title = { Text(remember(text) { requireNotNull(pasteConfirmation(text, always = true)) }) },
                 text = {
                     Column {
                         Text(remember(text) { pasteboardSize(text) }, style = MaterialTheme.typography.labelMedium)

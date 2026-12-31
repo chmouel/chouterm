@@ -41,6 +41,13 @@ struct Replies {
     actions: actions::Actions,
     bytes: Vec<u8>,
     overflow: bool,
+    bell: bool,
+}
+
+unsafe extern "C" fn bell(_: GhosttyTerminal, data: *mut c_void) {
+    unsafe { &*data.cast::<RefCell<Replies>>() }
+        .borrow_mut()
+        .bell = true;
 }
 
 unsafe extern "C" fn reply(_: GhosttyTerminal, data: *mut c_void, buf: *const u8, len: usize) {
@@ -79,7 +86,7 @@ impl Terminal {
             check(ghostty_terminal_new(null(), &mut t.term, cols, lines))?;
         }
         t.initialize()?;
-        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000)?;
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 10000, &[-1; 18])?;
         Ok(t)
     }
 
@@ -119,6 +126,11 @@ impl Terminal {
                 t.term,
                 GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                 reply as *const c_void,
+            ))?;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_BELL,
+                bell as *const c_void,
             ))?;
             // Ghostty's default byte limit evicts history well before the line limit.
             let scrollback = 64 * 1024 * 1024usize;
@@ -202,7 +214,15 @@ impl Terminal {
         light: bool,
         cursor: GhosttyCursorStyle,
         history: usize,
+        colors: &[i32; 18],
     ) -> Result<()> {
+        fn color(rgb: i32) -> GhosttyColorRgb {
+            GhosttyColorRgb {
+                r: (rgb >> 16) as u8,
+                g: (rgb >> 8) as u8,
+                b: rgb as u8,
+            }
+        }
         let dark = GhosttyColorRgb {
             r: 16,
             g: 19,
@@ -213,8 +233,37 @@ impl Terminal {
             g: 231,
             b: 239,
         };
-        let (bg, fg) = if light { (pale, dark) } else { (dark, pale) };
+        let (mut bg, mut fg) = if light { (pale, dark) } else { (dark, pale) };
+        if colors[0] >= 0 {
+            fg = color(colors[0]);
+        }
+        if colors[1] >= 0 {
+            bg = color(colors[1]);
+        }
         unsafe {
+            check(ghostty_terminal_set(
+                self.term,
+                GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,
+                null(),
+            ))?;
+            if colors[2..].iter().any(|&rgb| rgb >= 0) {
+                let mut palette = [color(0); 256];
+                check(ghostty_terminal_get(
+                    self.term,
+                    GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT,
+                    from_mut(&mut palette).cast(),
+                ))?;
+                for (entry, &rgb) in palette.iter_mut().zip(&colors[2..]) {
+                    if rgb >= 0 {
+                        *entry = color(rgb);
+                    }
+                }
+                check(ghostty_terminal_set(
+                    self.term,
+                    GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,
+                    palette.as_ptr().cast(),
+                ))?;
+            }
             check(ghostty_terminal_set(
                 self.term,
                 GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
@@ -261,8 +310,9 @@ impl Terminal {
         Ok(())
     }
 
-    pub fn write(&mut self, bytes: &[u8]) {
+    pub fn write(&mut self, bytes: &[u8]) -> bool {
         unsafe { ghostty_terminal_vt_write(self.term, bytes.as_ptr(), bytes.len()) }
+        std::mem::take(&mut self.replies.borrow_mut().bell)
     }
 
     pub fn replies(&mut self) -> Result<Vec<u8>> {
@@ -539,9 +589,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bell_is_consumed_per_write_and_osc_terminators_are_silent() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        assert!(!t.write(b"\x1b]0;title\x07"));
+        assert!(t.write(b"\x07\x07"));
+        assert!(!t.write(b"next"));
+    }
+
+    #[test]
+    fn custom_colors_apply_to_existing_cells_and_reset() {
+        let mut t = Terminal::new(10, 4).unwrap();
+        t.write(b"A\x1b[31mB");
+        let before = t.frame(true).unwrap();
+        let mut colors = [-1; 18];
+        colors[0] = 0xabcdef;
+        colors[1] = 0x112233;
+        colors[3] = 0x445566;
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 1000, &colors)
+            .unwrap();
+        let after = t.frame(true).unwrap();
+        assert_eq!(after[2] & 0xffffff, colors[1]);
+        assert_eq!(after[9] & 0xffffff, colors[0]);
+        assert_eq!(after[14] & 0xffffff, colors[3]);
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 1000, &[-1; 18])
+            .unwrap();
+        assert_eq!(before, t.frame(true).unwrap());
+    }
+
+    #[test]
     fn restored_scrollback_survives_until_user_limit_is_applied() {
         let mut t = Terminal::new(80, 24).unwrap();
-        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000)
+        t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000, &[-1; 18])
             .unwrap();
         t.write(&b"line\r\n".repeat(18_000));
         let total = t.viewport().unwrap().total;
@@ -566,11 +644,11 @@ mod tests {
         let mut restored = Terminal::from_snapshot(&bytes).unwrap();
         assert_eq!(restored.dimensions().unwrap(), [80, 24]);
         restored
-            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000)
+            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000, &[-1; 18])
             .unwrap();
         assert_eq!(restored.viewport().unwrap().total, total);
         restored
-            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 1000)
+            .configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 1000, &[-1; 18])
             .unwrap();
         assert!(restored.viewport().unwrap().total < 1100);
     }
@@ -633,7 +711,8 @@ mod tests {
     fn theme_changes_preserve_pending_sequences_and_explicit_cursor() {
         let mut t = Terminal::new(16, 5).unwrap();
         t.write(b"\x1b[4 q\x1b]2;long");
-        t.configure(true, GHOSTTY_CURSOR_STYLE_BAR, 1000).unwrap();
+        t.configure(true, GHOSTTY_CURSOR_STYLE_BAR, 1000, &[-1; 18])
+            .unwrap();
         t.write(b" title\x07");
         assert_eq!(t.metadata(true).unwrap(), "long title");
         assert_eq!(

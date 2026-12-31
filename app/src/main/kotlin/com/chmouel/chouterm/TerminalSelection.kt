@@ -101,7 +101,17 @@ internal class TerminalSelection(
     private fun show() {
         ready = true
         mode = view.startActionMode(this, ActionMode.TYPE_FLOATING)
-        if (mode == null) finish()
+        if (mode == null) finish() else copySelection()
+    }
+
+    private fun copySelection() {
+        if (!view.style.copyOnSelect) return
+        val range = start..end
+        session.query({ selectedText(range.first, range.last, cols) }) { text ->
+            if (view.selection === this && view.hasWindowFocus() && range == start..end && draggingStart == null) {
+                actions.export(text, false)
+            }
+        }
     }
 
     private fun display(frame: IntArray) {
@@ -226,7 +236,9 @@ internal class TerminalSelection(
                 scroll()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val released = draggingStart != null && event.actionMasked == MotionEvent.ACTION_UP
                 draggingStart = null
+                if (released) copySelection()
                 edge = 0
                 mode?.invalidateContentRect()
             }

@@ -25,6 +25,7 @@ internal data class TerminalFrame(
     val images: TerminalImages?,
     val grid: Grid,
     val channel: Long,
+    val bell: Boolean = false,
 )
 
 internal sealed interface ShellState {
@@ -90,6 +91,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     private var full = false
     private var scheduled = false
     private var dirty = false
+    private var bellPending = false
 
     // A replacement owns a new native connection, VT and input epoch. Only display and navigation state travel.
     fun replacement(saved: Profile): TerminalSession {
@@ -232,9 +234,10 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
                 if (!first) resizeRemote(size)
             }
             if (style != appearance) {
-                TerminalNative.configure(style.light, style.cursor, style.history)
+                TerminalNative.applyStyle(style)
                 appearance = style
             }
+            if (screen !== draw) bellPending = false
             screen = draw
             full = true
             if (first) connect(host, size)
@@ -388,7 +391,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
                 main.post { onClosed?.invoke(id) }
                 return
             }
-            appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
+            appearance?.let(TerminalNative::applyStyle)
             resizeRex(size[0], size[1])
             restoring = null
             return invalidate()
@@ -415,6 +418,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             idleFocus.remove(channelId)
         }
         if (changed) {
+            bellPending = false
             invalidateInput()
             rexGrid = null
             val keep = previous in next.idle
@@ -427,7 +431,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             val restored = cached?.first
             if (restored != null) grid = restored
             else grid?.let { TerminalNative.resize(it.cols, it.rows, it.cellWidth, it.cellHeight) }
-            if (cached?.second != appearance) appearance?.let { TerminalNative.configure(it.light, it.cursor, it.history) }
+            if (cached?.second != appearance) appearance?.let(TerminalNative::applyStyle)
         }
         layout.value = next
         if (next.focus != restoring?.focus) restoring = null
@@ -610,7 +614,8 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     }
 
     private fun output(bytes: ByteArray) {
-        TerminalNative.write(bytes)
+        if (TerminalNative.write(bytes) && screen != null) bellPending = true
+        if (appearance?.followOutput == true) TerminalNative.scroll(0)
         val raw = TerminalNative.notifications()
         // Rex sends desktop notifications for every block on its control channel.
         if (raw != null && !host.rex) {
@@ -651,7 +656,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
             val channel = layout.value?.channel
             val data = TerminalNative.frame(full)
             val images = TerminalNative.images()?.let(imageCache::load)
-            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, rexGrid ?: requireNotNull(grid), channel ?: 0L)
+            val frame = TerminalFrame(data, TerminalNative.clipboard(), images, rexGrid ?: requireNotNull(grid),
+                channel ?: 0L, bellPending)
+            bellPending = false
             full = false
             dirty = false
             // Preserve row deltas without building a queue behind a busy UI.

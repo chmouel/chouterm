@@ -14,7 +14,7 @@ mod terminal;
 
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JObject},
+    objects::{JByteArray, JIntArray, JObject},
     sys::{jboolean, jbyteArray, jint, jintArray, jlong, jstring},
 };
 use std::{cell::RefCell, collections::HashMap, ffi::CStr, ptr::null_mut};
@@ -94,13 +94,11 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_write(
     mut env: JNIEnv,
     _: JObject,
     data: JByteArray,
-) {
-    if let Ok(bytes) = env.convert_byte_array(data) {
-        with_terminal(&mut env, |t| {
-            t.write(&bytes);
-            Ok(())
-        });
-    }
+) -> jboolean {
+    let Ok(bytes) = env.convert_byte_array(data) else {
+        return 0;
+    };
+    with_terminal(&mut env, |t| Ok(t.write(&bytes))).unwrap_or(false) as jboolean
 }
 
 #[unsafe(no_mangle)]
@@ -456,7 +454,12 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_configure(
     light: jboolean,
     cursor: jint,
     lines: jint,
+    palette: JIntArray,
 ) {
+    let mut colors = [-1; 18];
+    if env.get_int_array_region(&palette, 0, &mut colors).is_err() {
+        return;
+    }
     if !(0..=2).contains(&cursor) || lines < 0 {
         let _ = env.throw_new(
             "java/lang/IllegalArgumentException",
@@ -465,7 +468,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_configure(
         return;
     }
     with_terminal(&mut env, |t| {
-        t.configure(light != 0, cursor as u32, lines as usize)
+        t.configure(light != 0, cursor as u32, lines as usize, &colors)
     });
 }
 

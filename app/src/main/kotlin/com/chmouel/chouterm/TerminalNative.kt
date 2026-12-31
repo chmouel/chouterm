@@ -12,12 +12,13 @@ internal object TerminalNative {
         source: Supplier<ShortArray?>, preview: BiConsumer<String, String>): String?
     external fun version(): String
     external fun resize(cols: Int, rows: Int, width: Int, height: Int)
-    external fun configure(light: Boolean, cursor: Int, lines: Int)
+    fun applyStyle(style: Appearance) = configure(style.light, style.cursor, style.history, style.colors.toIntArray())
+    private external fun configure(light: Boolean, cursor: Int, lines: Int, colors: IntArray)
     external fun switchPane(previous: Long, next: Long)
     external fun dropPane(channel: Long)
     external fun idleOutput(packet: ByteArray): String?
     external fun restore(packet: ByteArray): IntArray?
-    external fun write(data: ByteArray)
+    external fun write(data: ByteArray): Boolean
     external fun mouse(x: Int, y: Int, lines: Int): ByteArray?
     external fun commandCursor(x: Int, y: Int): ByteArray?
     external fun scroll(delta: Int): Boolean

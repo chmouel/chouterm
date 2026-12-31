@@ -424,16 +424,17 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     if (current === model.selected.value) current.coreAction("new_workspace", core, name)
                 }
             }
-            key(current.id, library.appearance) {
+            val terminalStyle = library.styleFor(current.host.id)
+            key(current.id, terminalStyle) {
                 val session = current
                 val context = LocalContext.current
                 val density = LocalDensity.current
                 val overlap = WindowInsets.ime.exclude(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                 // Measure the toolbar with the terminal on the first frame to avoid resizing a cached shell twice.
                 val view = remember {
-                    TerminalView(context, session, library.appearance,
+                    TerminalView(context, session, terminalStyle,
                         keyboardOverlap = { overlap.getBottom(density) },
-                        changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
+                        changeSize = { size -> model.fontSize(session.host.id, size) },
                     ) { model.navigate(session, it) }.apply {
                         hasAgents = model::hasAgentTargets
                         sendToAgent = model::requestAgentSend

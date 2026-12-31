@@ -67,7 +67,7 @@ internal class TwoFingerSwipe(down: MotionEvent, private val density: Float,
 internal class TerminalView(
     context: Context,
     private val session: TerminalSession,
-    private val style: Appearance,
+    internal val style: Appearance,
     private val keyboardOverlap: () -> Int,
     private val changeSize: (Int) -> Unit,
     private val navigate: (String) -> Unit,
@@ -89,7 +89,7 @@ internal class TerminalView(
     private val fill = Paint()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var images: TerminalImages? = null
-    private val preferredCellWidth = ink.measureText("M").roundToInt()
+    private val preferredCellWidth = (ink.measureText("M") + style.spacing * density).roundToInt()
     private var cellWidth = preferredCellWidth
     private val minCellHeight = ceil((ink.descent() - ink.ascent()) * (style.lineHeightPercent / 100f)).toInt()
     private var cellHeight = minCellHeight
@@ -98,7 +98,7 @@ internal class TerminalView(
         rows.indexOfLast { row -> row?.any { it.flags and 32 == 0 && it.text.isNotBlank() } == true }
     }
     internal val topInset get() = viewport.topInset
-    private val inset = (4 * density).roundToInt()
+    private val inset = (style.padding * density).roundToInt()
     private var requested: Grid? = null
     private var grid: Grid? = null
     private var rows = emptyArray<Array<Cell>?>()
@@ -124,6 +124,42 @@ internal class TerminalView(
     private var cursorY = -1
     private var cursorStyle = 1
     private var cursorColor = 0
+    private var cursorHidden = false
+    private val blinkCursor = object : Runnable {
+        override fun run() {
+            if (!hasWindowFocus() || !isShown || cursorX < 0) return
+            cursorHidden = !cursorHidden
+            invalidate()
+            postDelayed(this, style.blinkMs.toLong())
+        }
+    }
+
+    private fun resetBlink() {
+        if (!style.blink) return
+        removeCallbacks(blinkCursor)
+        cursorHidden = false
+        if (cursorX >= 0 && hasWindowFocus() && isShown) postDelayed(blinkCursor, style.blinkMs.toLong())
+        invalidate()
+    }
+
+    private var lastBell = -1000L
+    private var flashUntil = 0L
+
+    private fun ringBell() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!hasWindowFocus() || !isShown || now - lastBell < 500) return
+        lastBell = now
+        when (style.bell) {
+            Bell.Off -> Unit
+            Bell.Vibrate -> performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            Bell.Flash -> {
+                flashUntil = now + 100
+                invalidate()
+                postInvalidateDelayed(100)
+            }
+        }
+    }
+
     var generation = 0
         private set
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
@@ -274,15 +310,18 @@ internal class TerminalView(
                         renderedChannel = frame.channel
                         session.preview = Preview(this, frame.channel)
                     }
+                    if (frame.bell && frame.channel == boundChannel) ringBell()
                     frame.clipboard?.let(actions::offerCopy)
                 }
             }
         }
+        if (drawFrame == null) resetBlink()
         drawFrame = draw
         session.attach(size, style, draw)
     }
 
     private fun disconnect() {
+        removeCallbacks(blinkCursor)
         renderedChannel?.let { session.preview = Preview(this, it) }
         renderedChannel = null
         touches.cancel()
@@ -305,7 +344,10 @@ internal class TerminalView(
             wraps = BooleanArray(frame[1])
         }
         bg = frame[2]
-        cursorX = if (frozen) -1 else frame[3]
+        val nextCursor = if (frozen) -1 else frame[3]
+        val moved = cursorX != nextCursor || cursorY != frame[4]
+        cursorX = nextCursor
+        if (moved) resetBlink()
         cursorY = frame[4]
         cursorStyle = frame[5]
         cursorColor = frame[6]
@@ -331,6 +373,7 @@ internal class TerminalView(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(bg)
+        val showCursor = !cursorHidden
         canvas.save()
         val scale = previewSize / style.size
         if (scale != 1f) canvas.scale(scale, scale, focusX, focusY)
@@ -350,7 +393,7 @@ internal class TerminalView(
                 val inverse = c.flags and 16 != 0
                 fill.color = if (inverse) c.fg else c.bg
                 if (fill.color != bg) canvas.drawRect(left, top, left + cellWidth, bottom, fill)
-                if (x != cursorX || y != cursorY) continue
+                if (!showCursor || x != cursorX || y != cursorY) continue
                 fill.color = cursorColor
                 when (cursorStyle) {
                     0 -> canvas.drawRect(left, top, left + 2 * density, bottom, fill)
@@ -373,7 +416,7 @@ internal class TerminalView(
             for ((x, cell) in row.withIndex()) {
                 if (cell.flags and 32 != 0 || cell.text.isEmpty()) continue
                 ink.color = when {
-                    x == cursorX && y == cursorY && cursorStyle == 1 -> bg
+                    showCursor && x == cursorX && y == cursorY && cursorStyle == 1 -> bg
                     cell.flags and 16 != 0 -> cell.bg
                     else -> cell.fg
                 }
@@ -389,6 +432,9 @@ internal class TerminalView(
         selection?.draw(canvas)
         hints?.draw(canvas, grid?.cols ?: 0, rows.size, cellWidth, cellHeight, density, faces[1], ink.textSize, bg, ::isBlankCell)
         canvas.restore()
+        if (android.os.SystemClock.uptimeMillis() < flashUntil) {
+            canvas.drawColor(0x55000000 or style.foreground)
+        }
     }
 
     override fun onCheckIsTextEditor() = true
@@ -577,6 +623,7 @@ internal class TerminalView(
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
+        resetBlink()
         if (hasWindowFocus) actions.focused()
         if (hasWindowFocus && isFocused) {
             restartEditor()
@@ -1159,7 +1206,7 @@ internal class TerminalView(
             }
             startX = event.x
             startY = event.y
-            motion = TerminalScroll(boundChannel, cellHeight, ::pan)
+            motion = TerminalScroll(boundChannel, cellHeight, ::pan, style.scrollPercent)
             vertical = null
             epoch = generation
             startChannel = boundChannel

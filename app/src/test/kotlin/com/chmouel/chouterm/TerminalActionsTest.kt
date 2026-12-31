@@ -5,6 +5,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalActionsTest {
+    @Test fun alwaysConfirmPreservesTheCommandWarning() {
+        assertNull(pasteConfirmation("hello", false))
+        assertEquals("Paste into terminal?", pasteConfirmation("hello", true))
+        for (always in listOf(false, true)) {
+            assertEquals("Paste may run commands", pasteConfirmation("hello\n", always))
+        }
+    }
+
     @Test fun directoryPathsDecodeOnlyFileUrisAndRejectHiddenControls() {
         assertEquals("/my repo/a+b", directoryPath("file://remote/my%20repo/a+b"))
         assertEquals("/my%20repo", directoryPath("/my%20repo"))

@@ -10,6 +10,7 @@ internal class TerminalScroll(
     val channel: Long,
     private val cellHeight: Int,
     private val pan: (Int) -> Int = { 0 },
+    private val speedPercent: Int = 100,
 ) {
     private var pixels = 0f
     private var glide: OverScroller? = null
@@ -22,7 +23,7 @@ internal class TerminalScroll(
     val gliding get() = !stopped && !atEdge && glide?.isFinished == false
 
     fun lines(delta: Float): Int {
-        pixels += delta
+        pixels += delta * (speedPercent / 100f)
         pixels -= pan(pixels.toInt())
         val count = (pixels / cellHeight).toInt()
         pixels -= count * cellHeight

@@ -14,13 +14,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 private val fonts = listOf("JetBrains Mono Nerd Font", "System monospace")
@@ -51,27 +51,8 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
                         steps = fontSizes.last - fontSizes.first - 1,
                         onValueChangeFinished = { apply(style.copy(size = size.roundToInt())) })
                 })
-            Link("Line height", "${style.lineHeightPercent}%") { page = "height" }
-            val mono = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }
-            Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-                color = if (style.light) Color(0xfffafafa) else Color(0xff101318)) {
-                Text("~/src $ ssh build.local\nbuild ~ $ ", Modifier.padding(16.dp),
-                    color = if (style.light) Color(0xff1f2328) else Color(0xffdee3e9),
-                    fontFamily = if (style.systemFont) FontFamily.Monospace else mono, fontSize = size.roundToInt().sp,
-                    lineHeight = (1.3f * style.lineHeightPercent / 100).em)
-            }
-            Section("Terminal")
-            Choice("Cursor", listOf("Bar", "Block", "Line"), style.cursor) { apply(style.copy(cursor = it)) }
-            Link("Scrollback lines", style.history.toString()) { page = "history" }
-            Choice("Resize terminal for keyboard", KeyboardResize.entries.map { it.name }, style.keyboardResize.ordinal) {
-                apply(style.copy(keyboardResize = KeyboardResize.entries[it]))
-            }
-            Text(when (style.keyboardResize) {
-                KeyboardResize.Off -> "Keep the terminal size fixed and scroll to show the cursor."
-                KeyboardResize.Auto -> "Resize full-screen apps like Vim. In a shell, scroll to show the cursor."
-                KeyboardResize.Always -> "Fit every terminal above the keyboard."
-            }, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TerminalPreview(style.copy(size = size.roundToInt()))
+            Link("Advanced", "Colors, cursor, scrollback and host overrides") { page = "advanced" }
             Section("Input")
             Link("Gestures", "Swipes, taps and action wheel") { page = "gestures" }
             val primary = library.primaryKeyboard
@@ -106,12 +87,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             size = it.toFloat()
             apply(style.copy(size = it))
         }
-        "height" -> NumberDialog("Line height (%)", style.lineHeightPercent, lineHeights, listOf(100, 125, 150), { page = "" }) {
-            apply(style.copy(lineHeightPercent = it))
-        }
-        "history" -> NumberDialog("Scrollback lines", style.history, scrollbackLines, listOf(1000, 10000, 50000), { page = "" }) {
-            apply(style.copy(history = it))
-        }
+        "advanced" -> AdvancedSettings(style, ::apply, library, model::hostStyle) { page = "" }
         "gestures" -> GestureSettings(library, model::gestures, model::wheel,
             hostColors[model.selected.collectAsState().value?.host?.color ?: 0]) { page = "" }
         "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
@@ -141,7 +117,21 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
 }
 
 @Composable
-private fun NumberDialog(title: String, initial: Int, range: IntRange, presets: List<Int>, dismiss: () -> Unit, save: (Int) -> Unit) {
+internal fun TerminalPreview(style: Appearance) {
+    val density = LocalDensity.current
+    val mono = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }
+    Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = Color(style.background or 0xff000000.toInt())) {
+        Text("~/src $ ssh build.local\nbuild ~ $ ", Modifier.padding(horizontal = style.padding.dp, vertical = 12.dp),
+            color = Color(style.foreground or 0xff000000.toInt()),
+            fontFamily = if (style.systemFont) FontFamily.Monospace else mono,
+            fontSize = with(density) { style.size.dp.toSp() },
+            letterSpacing = with(density) { style.spacing.dp.toSp() }, lineHeight = (1.3f * style.lineHeightPercent / 100).em)
+    }
+}
+
+@Composable
+internal fun NumberDialog(title: String, initial: Int, range: IntRange, presets: List<Int>, dismiss: () -> Unit, save: (Int) -> Unit) {
     var input by rememberSaveable { mutableStateOf(initial.toString()) }
     val value = input.toIntOrNull()?.takeIf { it in range }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
@@ -203,7 +193,7 @@ private fun BackgroundDialog(initial: Int, dismiss: () -> Unit, save: (Int) -> U
 }
 
 @Composable
-private fun Choice(title: String, options: List<String>, selected: Int, select: (Int) -> Unit) {
+internal fun Choice(title: String, options: List<String>, selected: Int, select: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -217,7 +207,7 @@ private fun Choice(title: String, options: List<String>, selected: Int, select: 
 }
 
 @Composable
-private fun Link(title: String, detail: String, open: () -> Unit) {
+internal fun Link(title: String, detail: String, open: () -> Unit) {
     ListItem(headlineContent = { Text(title) }, supportingContent = { Text(detail) },
         trailingContent = { Glyph(R.drawable.ic_chevron_right, null) }, modifier = Modifier.clickable(onClick = open))
 }

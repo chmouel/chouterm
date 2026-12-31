@@ -147,6 +147,22 @@ class HostsTest {
         assertEquals(defaultWheel, store.load().wheel)
     }
 
+    @Test fun hostDisplayOverridesKeepGlobalBehaviorAfterReload() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        val global = Appearance(scrollPercent = 175, history = 4321, followOutput = true, bell = Bell.Flash,
+            copyOnSelect = true, confirmAll = true, colors = List(18) { it * 1234 })
+        val custom = Appearance(systemFont = true, size = 17, light = true, cursor = 0, lineHeightPercent = 120,
+            blink = true, blinkMs = 350, spacing = 2, padding = 12, colors = List(18) { if (it == 17) 0xfedcba else -1 })
+        val saved = Library(hosts = listOf(host), appearance = global, hostStyles = mapOf(host.id to custom))
+        store.save(saved)
+        val loaded = store.load()
+        assertEquals(saved, loaded)
+        assertEquals(global, loaded.styleFor("other"))
+        assertEquals(custom.copy(scrollPercent = 175, history = 4321, followOutput = true, bell = Bell.Flash,
+            copyOnSelect = true, confirmAll = true), loaded.styleFor(host.id))
+        assertEquals(global, loaded.copy(hostStyles = emptyMap()).styleFor(host.id))
+    }
+
     @Test fun customTerminalMeasurementsSurviveReload() = runBlocking {
         val store = Hosts(RuntimeEnvironment.getApplication())
         for (style in listOf(Appearance(size = 7, history = 375, lineHeightPercent = 115),

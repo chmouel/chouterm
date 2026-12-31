@@ -69,6 +69,17 @@ class PasteboardInputTest {
             confirm!!()
             assertEquals(2, transport.pasted.size)
 
+            val strict = TerminalView(activity, session, Appearance(systemFont = true, confirmAll = true), { 0 }, {}, {})
+            activity.setContentView(strict)
+            main.idleFor(Duration.ofMillis(200))
+            confirm = null
+            strict.pasteFromPasteboard(session.inputTarget(), "single line") { confirm = it }
+            assertNotNull(confirm)
+            assertEquals(2, transport.pasted.size)
+            session.invalidateInput()
+            confirm!!()
+            assertEquals(2, transport.pasted.size)
+
             confirm = null
             ShadowToast.reset()
             actions.paste(session.inputTarget(), "é".repeat(TerminalActions.MAX_BYTES / 2 + 1), { confirm = it })

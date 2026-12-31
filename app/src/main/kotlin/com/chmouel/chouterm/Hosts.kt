@@ -54,6 +54,13 @@ internal val fontSizes = 6..36
 internal val scrollbackLines = 1..100_000
 internal val lineHeights = 100..200
 
+internal enum class Bell { Off, Flash, Vibrate }
+
+internal val blinkIntervals = 150..2000
+internal val characterSpacing = 0..8
+internal val sidePadding = 0..48
+internal val scrollSpeeds = 25..400
+
 internal data class Appearance(
     val systemFont: Boolean = false,
     val size: Int = 14,
@@ -62,7 +69,40 @@ internal data class Appearance(
     val history: Int = 10000,
     val keyboardResize: KeyboardResize = KeyboardResize.Auto,
     val lineHeightPercent: Int = 100,
+    val colors: List<Int> = List(18) { -1 },
+    val blink: Boolean = false,
+    val blinkMs: Int = 500,
+    val spacing: Int = 0,
+    val padding: Int = 4,
+    val scrollPercent: Int = 100,
+    val followOutput: Boolean = false,
+    val bell: Bell = Bell.Off,
+    val copyOnSelect: Boolean = false,
+    val confirmAll: Boolean = false,
+) {
+    val foreground get() = colors[0].takeIf { it >= 0 } ?: if (light) 0x101318 else 0xdfe7ef
+    val background get() = colors[1].takeIf { it >= 0 } ?: if (light) 0xdfe7ef else 0x101318
+
+    fun withDisplay(other: Appearance) = copy(systemFont = other.systemFont, size = other.size,
+        light = other.light, cursor = other.cursor, lineHeightPercent = other.lineHeightPercent,
+        colors = other.colors, blink = other.blink, blinkMs = other.blinkMs,
+        spacing = other.spacing, padding = other.padding)
+}
+
+private fun JSONObject.display() = Appearance(
+    systemFont = optBoolean("systemFont"), size = optInt("size", 14).coerceIn(fontSizes), light = optBoolean("light"),
+    cursor = optInt("cursor", 1).coerceIn(0, 2), lineHeightPercent = optInt("lineHeightPercent", 100).coerceIn(lineHeights),
+    colors = optJSONArray("colors")?.let { values ->
+        List(18) { values.optInt(it, -1).takeIf { rgb -> rgb in 0..0xffffff } ?: -1 }
+    } ?: List(18) { -1 },
+    blink = optBoolean("blink"), blinkMs = optInt("blinkMs", 500).coerceIn(blinkIntervals),
+    spacing = optInt("spacing").coerceIn(characterSpacing), padding = optInt("padding", 4).coerceIn(sidePadding),
 )
+
+private fun Appearance.displayJson() = JSONObject()
+    .put("systemFont", systemFont).put("size", size).put("light", light).put("cursor", cursor)
+    .put("lineHeightPercent", lineHeightPercent).put("colors", JSONArray(colors))
+    .put("blink", blink).put("blinkMs", blinkMs).put("spacing", spacing).put("padding", padding)
 
 internal enum class KeyProtection(val label: String) {
     Biometric("Biometrics"), Device("Device lock"), Pin("ChouTerm PIN")
@@ -92,7 +132,10 @@ internal data class Library(
     val backgroundMinutes: Int = BackgroundSessions.DEFAULT_MINUTES,
     val gestures: Map<TerminalGesture, GestureAction> = defaultGestures,
     val wheel: List<WheelAction> = defaultWheel,
+    val hostStyles: Map<String, Appearance> = emptyMap(),
 ) {
+    fun styleFor(id: String) = hostStyles[id]?.let(appearance::withDisplay) ?: appearance
+
     val usesPin get() = keys.any { it.protection == KeyProtection.Pin }
     val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
 
@@ -133,11 +176,13 @@ internal class Hosts(private val context: Context) {
             KeyboardLayout.parse(it, KeySize.valueOf(data.getString("keySize")), data.getString("prefix"))
                 .takeUnless { layout -> layout == KeyboardLayout.defaultWithoutMic }
         } ?: KeyboardLayout.default
-        return Library(hosts, data.optString("autoConnect"), Appearance(
-            data.getBoolean("systemFont"), data.getInt("size").coerceIn(fontSizes), data.getBoolean("light"),
-            data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(scrollbackLines),
-            KeyboardResize.entries.find { it.name == data.optString("keyboardResize") } ?: KeyboardResize.Auto,
-            data.optInt("lineHeightPercent", 100).coerceIn(lineHeights),
+        return Library(hosts, data.optString("autoConnect"), data.display().copy(
+            history = data.getInt("history").coerceIn(scrollbackLines),
+            keyboardResize = KeyboardResize.entries.find { it.name == data.optString("keyboardResize") } ?: KeyboardResize.Auto,
+            scrollPercent = data.optInt("scrollPercent", 100).coerceIn(scrollSpeeds),
+            followOutput = data.optBoolean("followOutput"),
+            bell = Bell.entries.find { it.name == data.optString("bell") } ?: Bell.Off,
+            copyOnSelect = data.optBoolean("copyOnSelect"), confirmAll = data.optBoolean("confirmAll"),
         ), List(keys.length()) {
             val row = keys.getJSONObject(it)
             val id = row.getString("id")
@@ -157,7 +202,9 @@ internal class Hosts(private val context: Context) {
             },
             List((wheel?.length() ?: 6).coerceIn(6, 12)) { index ->
                 parseWheelAction(wheel?.opt(index), defaultWheel[index % defaultWheel.size])
-            })
+            }, hosts.mapNotNull { host ->
+                data.optJSONObject("hostStyles")?.optJSONObject(host.id)?.let { host.id to it.display() }
+            }.toMap())
     }
 
     suspend fun save(library: Library) {
@@ -179,16 +226,18 @@ internal class Hosts(private val context: Context) {
             JSONObject().put("id", it.id).put("title", it.title).put("command", it.command).put("sendEnter", it.sendEnter)
         })
         val value = with(library.appearance) {
-            JSONObject().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
+            displayJson().put("hosts", rows).put("keys", keys).put("autoConnect", library.autoConnect)
                 .put("backgroundMinutes", library.backgroundMinutes)
                 .put("gestures", JSONObject(library.gestures.entries.associate { it.key.name to it.value.name }))
                 .put("wheel", JSONArray(library.wheel.map(::wheelActionJson)))
                 .put("primaryKeyboard", library.primaryKeyboard.name).put("secondaryEnabled", library.secondaryEnabled)
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
-                .put("systemFont", systemFont).put("size", size).put("light", light)
-                .put("cursor", cursor).put("history", history).put("keyboardResize", keyboardResize.name)
-                .put("lineHeightPercent", lineHeightPercent).toString()
+                .put("hostStyles", JSONObject(library.hostStyles.mapValues { it.value.displayJson() }))
+                .put("scrollPercent", scrollPercent).put("followOutput", followOutput).put("bell", bell.name)
+                .put("copyOnSelect", copyOnSelect).put("confirmAll", confirmAll)
+                .put("history", history).put("keyboardResize", keyboardResize.name)
+                .toString()
         }
         context.settings.edit {
             it[libraryKey] = value
