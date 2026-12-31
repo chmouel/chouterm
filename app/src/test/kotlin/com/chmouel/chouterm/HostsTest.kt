@@ -81,9 +81,22 @@ class HostsTest {
         assertNotEquals(layout.focus, layout.target(tab, tab.panes.first()))
     }
 
+    @Test fun sortAndRecentCheckoutsAreRememberedPerHost() = runBlocking {
+        val first = host.copy(backend = Backend.Herdr, projectSort = ProjectSort.Git)
+            .usedProject("/src/b").usedProject("/src/a").usedProject("/src/b")
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        store.save(Library(hosts = listOf(first, host.copy(id = "other"))))
+        val saved = store.load().hosts
+        assertEquals(listOf("/src/b", "/src/a"), saved.first().recentProjects)
+        assertEquals(ProjectSort.Git, saved.first().projectSort)
+        assertTrue(saved.last().recentProjects.isEmpty())
+        assertEquals(ProjectSort.Recent, saved.last().projectSort)
+        store.save(Library())
+    }
+
     @Test fun workspaceExpansionIsRememberedPerHost() = runBlocking {
-        val first = host.copy(backend = Backend.Herdr)
-        val second = first.copy(id = "second")
+        val first = host.copy(backend = Backend.Herdr, projectsDirectory = "~/git/perso")
+        val second = first.copy(id = "second", projectsDirectory = "/srv/apps")
         val library = Library(hosts = listOf(first, second))
         val store = Hosts(RuntimeEnvironment.getApplication())
         assertTrue(first.collapsedWorkspaces.isEmpty())
@@ -91,6 +104,7 @@ class HostsTest {
         val saved = store.load()
         assertEquals(setOf("work", "logs"), saved.hosts.first().collapsedWorkspaces)
         assertTrue(saved.hosts.last().collapsedWorkspaces.isEmpty())
+        assertEquals(listOf("~/git/perso", "/srv/apps"), saved.hosts.map { it.projectsDirectory })
         store.save(saved.toggleWorkspace(first.id, "work"))
         assertEquals(setOf("logs"), store.load().hosts.first().collapsedWorkspaces)
         store.save(Library())

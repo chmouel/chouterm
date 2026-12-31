@@ -41,6 +41,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
     val tabs = MutableStateFlow(emptyList<TerminalSession>())
+    private val projectLists = mutableMapOf<String, MutableStateFlow<ProjectList>>()
     private val lastSelected = mutableMapOf<String, TerminalSession>()
     val selected = MutableStateFlow<TerminalSession?>(null)
     val error = MutableStateFlow<String?>(null)
@@ -232,6 +233,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val current = library.value
         val pin = current.hosts.firstOrNull { it.endpoint == host.endpoint && it.fingerprint.isNotEmpty() }
         val saved = host.copy(fingerprint = pin?.fingerprint.orEmpty())
+        projectLists.remove(saved.id)
         update(current.copy(hosts = current.hosts.filterNot { it.id == saved.id } + saved))
         return saved
     }
@@ -253,10 +255,39 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(host: Profile) {
         val current = library.value
+        projectLists.remove(host.id)
         tabs.value.onHost(host.id).forEach(::close)
         update(current.copy(hosts = current.hosts.filterNot { it.id == host.id },
             hostStyles = current.hostStyles - host.id,
             autoConnect = if (current.autoConnect == host.id) "" else current.autoConnect))
+    }
+
+    fun projectList(hostId: String) = projectLists.getOrPut(hostId) { MutableStateFlow(ProjectList()) }
+
+    fun sortProjects(hostId: String, sort: ProjectSort) {
+        val current = library.value
+        update(current.copy(hosts = current.hosts.map { if (it.id == hostId) it.copy(projectSort = sort) else it }))
+    }
+
+    fun usedProject(hostId: String, path: String) {
+        val current = library.value
+        update(current.copy(hosts = current.hosts.map { if (it.id == hostId) it.usedProject(path) else it }))
+    }
+
+    fun refreshProjects(session: TerminalSession) {
+        if (!session.active || session !in tabs.value) return
+        val list = projectList(session.host.id)
+        if (list.value.scanningSession == session.id) return
+        list.value = list.value.copy(scanningSession = session.id, failed = false)
+        viewModelScope.launch {
+            val projects = withContext(Dispatchers.IO) { session.projects() }
+            if (list.value.scanningSession != session.id) return@launch
+            list.value = when {
+                !session.active || session !in tabs.value -> list.value.copy(scanningSession = null)
+                projects == null -> list.value.copy(scanningSession = null, failed = true)
+                else -> ProjectList(projects)
+            }
+        }
     }
 
     fun hostSession(id: String): TerminalSession? {
@@ -412,10 +443,17 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         if (session !in tabs.value) return
         val current = library.value
         val saved = focus.encode()
-        if (current.hosts.any { it.id == session.host.id && it.focus == saved }) return
-        update(current.copy(hosts = current.hosts.map {
-            if (it.id == session.host.id) it.copy(focus = saved) else it
-        }))
+        val host = current.hosts.find { it.id == session.host.id } ?: return
+        if (host.focus == saved) return
+        val space = session.layout.value?.current
+        val cwd = space?.destinations?.find { it.focus == focus }?.pane?.cwd
+        val projects = projectLists[host.id]?.value?.projects.orEmpty()
+        val path = listOfNotNull(cwd, space?.folder).firstOrNull { path ->
+            path in host.recentProjects || projects.any { it.path == path }
+        }
+        val focused = host.copy(focus = saved)
+        val next = if (path == null) focused else focused.usedProject(path)
+        update(current.copy(hosts = current.hosts.map { if (it.id == host.id) next else it }))
     }
 
     internal fun defaultNetwork(next: Network?) {

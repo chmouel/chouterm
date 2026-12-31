@@ -268,6 +268,36 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_send(
     }
 }
 
+fn projects_command(root: &str) -> String {
+    use herdr_protocol::hc::endpoint::{posix_command, shell_quote};
+    format!(
+        "{} sh {}",
+        posix_command(include_str!("projects.sh")),
+        shell_quote(root)
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_projects(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    root: JString,
+) -> jbyteArray {
+    let Some(shell) = lookup(id) else {
+        return null_mut();
+    };
+    let Ok(root) = env.get_string(&root).map(String::from) else {
+        return null_mut();
+    };
+    let scan = core::probe(&shell.connection, projects_command(&root), 1024 * 1024);
+    let Ok(Ok(bytes)) = IO.block_on(timeout_io(scan)) else {
+        return null_mut();
+    };
+    env.byte_array_from_slice(&bytes)
+        .map_or(null_mut(), |s| s.into_raw())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_chmouel_chouterm_SshNative_upload(
     mut env: JNIEnv,
@@ -399,6 +429,61 @@ fn shutdown(shell: Arc<Shell>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn projects_include_nested_checkouts_without_remote_credentials() {
+        use std::{fs, process::Command};
+        let home = std::env::temp_dir().join(format!("projects-{}", rand::random::<u64>()));
+        let root = home.join("Sam's $(false)");
+        let git = |dir: &str, args: &[&str]| {
+            let path = root.join(dir);
+            fs::create_dir_all(&path).unwrap();
+            assert!(
+                Command::new("git")
+                    .current_dir(path)
+                    .env("HOME", &home)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git("one", &["init", "-q"]);
+        git(
+            "one",
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://user:secret@github.com/org/app.git?token=hidden",
+            ],
+        );
+        git("one/sub project", &["init", "-q"]);
+        git(
+            "one/sub project",
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "git@gitlab.com:group/team/sub.git",
+            ],
+        );
+        git("two", &["init", "-q"]);
+        let output = Command::new("sh")
+            .env("HOME", &home)
+            .args(["-c", &projects_command("~/Sam's $(false)")])
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        assert!(output.status.success());
+        let data = String::from_utf8(output.stdout).unwrap();
+        assert!(data.starts_with(&format!("{}\0", root.display())));
+        assert!(data.contains("./one\0org/app\0\0"));
+        assert!(data.contains("./one/sub project\0group/team/sub\0\0"));
+        assert!(data.contains("./two\0\0\0"));
+        assert!(data.ends_with("\0\0"));
+        assert!(!data.contains("secret") && !data.contains("hidden"));
+    }
+
     #[tokio::test]
     async fn closing_during_handshake_cancels_the_connection() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

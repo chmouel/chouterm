@@ -71,6 +71,7 @@ pub struct Space {
     pub title: String,
     pub tabs: Vec<Tab>,
     pub shared: bool,
+    pub folder: Option<String>,
 }
 
 pub(super) fn title(raw: &str) -> String {
@@ -147,12 +148,18 @@ impl Layout {
             if location.key.machine.is_some() {
                 continue;
             }
+            let desktop = desktop_spaces
+                .get(location.space.as_str())
+                .filter(|_| !location.virtual_space);
             let mut item = Space {
                 id: location.space.clone(),
-                title: match desktop_spaces.get(location.space.as_str()) {
-                    Some(space) if !location.virtual_space => workspace_title(space),
+                title: match desktop {
+                    Some(space) => workspace_title(space),
                     _ => title(&workspace.label),
                 },
+                folder: desktop
+                    .and_then(|s| s["folder"].as_str())
+                    .map(str::to_owned),
                 shared: !location.virtual_space,
                 tabs: vec![],
             };

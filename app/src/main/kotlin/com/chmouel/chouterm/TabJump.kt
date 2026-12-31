@@ -89,10 +89,7 @@ internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session:
                     }
                     if (layout?.canCreateWorkspace == true) {
                         Spacer(Modifier.width(4.dp))
-                        CreateMenu(session, layout) { action, name ->
-                            if (session === model.selected.value && session in model.tabs.value &&
-                                session.coreAction(action, layout, name)) dismiss()
-                        }
+                        CreateMenu(model, session, layout, dismiss)
                     } else if (!session.host.core && session.canInput) {
                         IconButton(onClick = {
                             if (session === model.selected.value && session.canInput) {
@@ -252,7 +249,7 @@ private fun RenameDialog(title: String, label: String, initial: String, dismiss:
 }
 
 @Composable
-private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (String, String?) -> Unit) {
+private fun CreateMenu(model: TerminalModel, session: TerminalSession, layout: CoreLayout, dismiss: () -> Unit) {
     var menu by remember(session, layout.channel, layout.version) { mutableStateOf(false) }
     var naming by remember(session, layout.channel, layout.version) { mutableStateOf(false) }
     val canAddTab = layout.shared && layout.focus != null
@@ -264,7 +261,8 @@ private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (St
             DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { KeyIcon(terminal, null) },
                 onClick = {
                     menu = false
-                    create("new_tab", null)
+                    if (session === model.selected.value && session in model.tabs.value &&
+                        session.coreAction("new_tab", layout)) dismiss()
                 })
             DropdownMenuItem(text = { Text("New workspace") }, leadingIcon = { KeyIcon(stack, null) },
                 onClick = {
@@ -273,37 +271,7 @@ private fun CreateMenu(session: TerminalSession, layout: CoreLayout, create: (St
                 })
         }
     }
-    if (naming) NewWorkspace(session.host.name, layout, { naming = false }) { create("new_workspace", it) }
-}
-
-@Composable
-internal fun NewWorkspace(host: String, layout: CoreLayout, dismiss: () -> Unit, create: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    fun submit() {
-        if (name.isNotBlank()) create(name.trim())
-    }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        icon = { KeyIcon(stack, null, 24.dp) },
-        title = { Text("New workspace") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (layout.focus == null) "Open a shell on $host."
-                    else "Open a shell in the current directory on $host.")
-                OutlinedTextField(name, { if (it.length <= 160 && it.none(Char::isISOControl)) name = it },
-                    Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                    label = { Text("Workspace name") })
-                LaunchedEffect(Unit) { focus.requestFocus() }
-            }
-        },
-        confirmButton = {
-            Button(enabled = name.isNotBlank(), onClick = { submit() }) { Text("Create") }
-        },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
-    )
+    if (naming) NewWorkspace(model, session, layout, { naming = false }, dismiss)
 }
 
 @Composable

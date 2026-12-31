@@ -338,6 +338,7 @@ fn space(view: &Value) -> Result<Space> {
         title: label(view),
         tabs,
         shared: true,
+        folder: None,
     })
 }
 
@@ -628,11 +629,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                 self.focus = Some(target);
                 return Ok(());
             }
-            Selection::Action { action, name, .. } => {
-                let shell = json!({"block":{"flavor":"com.superlogical.terminal.shell"}});
+            Selection::Action {
+                action, name, cwd, ..
+            } => {
+                let mut shell = json!({"block":{"flavor":"com.superlogical.terminal.shell"}});
                 let (space, window) = match action.as_str() {
                     "new_workspace" => {
-                        let v=self.control.call("session.create",json!({"label":name.unwrap_or_default(),"initial_windows":[{"layout":shell}]})).await?;
+                        if let Some(path) = cwd {
+                            shell["block"]["options"] = json!({"cwd":path});
+                        }
+                        let v = self.control.call("session.create", json!({
+                            "label":name.unwrap_or_default(),"initial_windows":[{"layout":shell}]
+                        })).await?;
                         (
                             v["session_id"].as_str().ok_or(Failure::Rex)?.to_owned(),
                             v["initial_windows"][0].clone(),
@@ -989,12 +997,39 @@ mod tests {
             .await
             .unwrap();
         assert!(resumed.focus.is_none());
+        resumed
+            .select(Selection::Action {
+                action: "new_workspace".into(),
+                channel: 0,
+                version: resumed.layout.version,
+                nonce: "project".into(),
+                name: Some("project".into()),
+                cwd: Some("/tmp".into()),
+            })
+            .await
+            .unwrap();
+        let project = resumed.focus.clone().unwrap();
+        let process = resumed
+            .control
+            .call(
+                "com.superlogical.terminal.process",
+                json!({"session_id":project.space, "block_id":project.pane, "args":{}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(process["foreground"]["cwd"], "/tmp");
+        resumed
+            .control
+            .call("session.destroy", json!({"session_id":project.space}))
+            .await
+            .unwrap();
         let new_tab = || Selection::Action {
             action: "new_tab".into(),
             channel: 0,
             version: 0,
             nonce: String::new(),
             name: None,
+            cwd: None,
         };
         viewer.select(new_tab()).await.unwrap();
         let new = viewer.focus.clone().unwrap();

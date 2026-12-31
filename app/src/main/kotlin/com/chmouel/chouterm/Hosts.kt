@@ -42,7 +42,12 @@ internal data class Profile(
     val collapsedWorkspaces: Set<String> = emptySet(),
     val avatar: String = "",
     val rexSocket: String = "",
+    val projectsDirectory: String = "",
+    val projectSort: ProjectSort = ProjectSort.Recent,
+    val recentProjects: List<String> = emptyList(),
 ) {
+    fun usedProject(path: String) = copy(recentProjects = (listOf(path) + (recentProjects - path)).take(100))
+
     val core get() = backend != Backend.SSH
     val rex get() = backend == Backend.Rex
     val canAutoConnect get() = id.isNotBlank() && fingerprint.isNotBlank() && encrypted.isNotEmpty()
@@ -161,12 +166,15 @@ internal class Hosts(private val context: Context) {
         val rows = data.getJSONArray("hosts")
         val hosts = List(rows.length()) {
             val row = rows.getJSONObject(it)
+            val recent = row.optJSONArray("recentProjects") ?: JSONArray()
             val collapsed = row.optJSONArray("collapsedWorkspaces") ?: JSONArray()
             Profile(row.getString("name"), row.getString("address"), row.getInt("port"),
                 row.getString("user"), row.getInt("color").coerceIn(hostColors.indices), row.getString("encrypted"),
                 row.getString("pin"), row.getString("id"), row.optString("keyId"), row.backend(), row.optString("focus"),
                 buildSet { for (i in 0 until collapsed.length()) add(collapsed.getString(i)) }, row.optString("avatar"),
-                row.optString("rexSocket"))
+                row.optString("rexSocket"), row.optString("projectsDirectory"),
+                ProjectSort.entries.find { it.name == row.optString("projectSort") } ?: ProjectSort.Recent,
+                List(recent.length()) { recent.getString(it) })
         }
         val keys = data.optJSONArray("keys") ?: JSONArray()
         val snippets = data.optJSONArray("snippets") ?: JSONArray()
@@ -214,7 +222,8 @@ internal class Hosts(private val context: Context) {
                 .put("port", host.port).put("user", host.user).put("color", host.color)
                 .put("pin", host.fingerprint).put("encrypted", host.encrypted).put("keyId", host.keyId)
                 .put("core", host.core).put("rex", host.rex).put("focus", host.focus).put("avatar", host.avatar)
-                .put("rexSocket", host.rexSocket)
+                .put("rexSocket", host.rexSocket).put("projectsDirectory", host.projectsDirectory)
+                .put("projectSort", host.projectSort.name).put("recentProjects", JSONArray(host.recentProjects))
                 .put("collapsedWorkspaces", JSONArray(host.collapsedWorkspaces)))
         }
         val keys = JSONArray()

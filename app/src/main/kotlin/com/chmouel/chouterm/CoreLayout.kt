@@ -47,7 +47,8 @@ internal data class Destination(val focus: CoreFocus, val workspace: String, val
         .any { it.contains(query, ignoreCase = true) }
 }
 
-internal data class CoreSpace(val id: String, val title: String, val shared: Boolean, val tabs: List<CoreTab>) {
+internal data class CoreSpace(val id: String, val title: String, val shared: Boolean, val tabs: List<CoreTab>,
+    val folder: String? = null) {
     val destinations = tabs.flatMap { tab ->
         tab.panes.map { pane ->
             Destination(CoreFocus(id, tab.id, pane.id, pane.terminal, pane.created), title, tab, pane)
@@ -68,6 +69,7 @@ internal data class CoreLayout(
     private val emptySpaces: List<CoreSpace> = emptyList(),
     val canCreateWorkspace: Boolean = false,
 ) {
+    fun workspaceNames() = (spaces + emptySpaces).mapTo(mutableSetOf()) { it.title.lowercase() }
     val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
@@ -130,7 +132,7 @@ internal data class CoreLayout(
                     })
                 }
                 CoreSpace(space.getString("id"), space.getString("title").ifBlank { "Workspace" },
-                    space.getBoolean("shared"), tabs)
+                    space.getBoolean("shared"), tabs, space.optString("folder").let(::directoryPath))
             }
             val focus = root.optJSONObject("focus")?.let {
                 CoreFocus(it.getString("space"), it.getString("tab"), it.getString("pane"), it.getString("terminal"), it.getLong("created"))

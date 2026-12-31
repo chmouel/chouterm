@@ -9,6 +9,7 @@ internal object SshNative {
         coreFocus: String?, rexSocket: String): String?
     external fun read(id: Long): ByteArray?
     external fun send(id: Long, data: ByteArray, channel: Long): Boolean
+    external fun projects(id: Long, root: String): ByteArray?
     external fun upload(id: Long, fd: Int, name: String): String?
     external fun insert(id: Long, data: ByteArray, channel: Long): Boolean
     external fun select(id: Long, command: String): Boolean

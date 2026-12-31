@@ -121,6 +121,7 @@ pub enum Selection {
         version: u64,
         nonce: String,
         name: Option<String>,
+        cwd: Option<String>,
     },
     Close {
         close: Vec<Focus>,
@@ -705,7 +706,7 @@ impl Viewer {
         link: &mut Link<S>,
         nonce: Option<&str>,
         workspace: Option<&str>,
-        home: Option<String>,
+        directory: Option<String>,
     ) -> Result<()> {
         self.notice = Some(if workspace.is_some() {
             "Cannot create workspace"
@@ -715,19 +716,20 @@ impl Viewer {
         if workspace.is_some() && !self.can_create_workspace() {
             return Ok(());
         }
+        let set_folder = self.focus.is_none() || directory.is_some();
         let (after, cwd) = match &self.focus {
             Some(focus) if workspace.is_some() || self.layout.shared() => {
                 let Some(source) = self.snapshot.terminal(&focus.terminal) else {
                     return Ok(());
                 };
                 let cwd = if workspace.is_some() {
-                    Some(source.cwd.clone())
+                    directory.or_else(|| Some(source.cwd.clone()))
                 } else {
                     layout::pane_cwd(source)
                 };
                 (focus.tab.clone(), cwd)
             }
-            None if workspace.is_some() => (String::new(), home),
+            None if workspace.is_some() => (String::new(), directory),
             _ => return Ok(()),
         };
         let request = Request::terminal_run(herdr_protocol::hc::generated::TerminalRunParams {
@@ -773,13 +775,10 @@ impl Viewer {
             .docs
             .get(&document_key())
             .and_then(|doc| match workspace {
-                Some(name) => self.layout.add_workspace(
-                    doc,
-                    &space,
-                    name,
-                    tab,
-                    self.focus.is_none().then_some(folder),
-                ),
+                Some(name) => {
+                    self.layout
+                        .add_workspace(doc, &space, name, tab, set_folder.then_some(folder))
+                }
                 None => self.layout.insert_tab(doc, &after, tab),
             })
         else {
@@ -1227,6 +1226,7 @@ impl Viewer {
                     version,
                     nonce,
                     name,
+                    cwd,
                 })) => {
                     if channel != self.channel
                         || version != self.layout.version
@@ -1241,7 +1241,7 @@ impl Viewer {
                                 && n.chars().count() <= 160
                                 && !n.chars().any(char::is_control)
                         }) {
-                            self.create_shell(link, Some(&nonce), Some(name), None)
+                            self.create_shell(link, Some(&nonce), Some(name), cwd)
                                 .await?;
                         } else {
                             self.notice = Some("Invalid workspace name");
@@ -1489,6 +1489,15 @@ mod tests {
 
     #[tokio::test]
     async fn new_tab_opens_beside_the_source_in_the_focused_panes_directory() {
+        check_shell_directory(None).await;
+    }
+
+    #[tokio::test]
+    async fn project_workspace_overrides_the_focused_directory_and_sets_its_folder() {
+        check_shell_directory(Some("/projects/my app")).await;
+    }
+
+    async fn check_shell_directory(project: Option<&str>) {
         let (stream, mut peer) = tokio::io::duplex(8192);
         let mut link = Link::new(stream);
         let server = async {
@@ -1505,6 +1514,9 @@ mod tests {
                     {"id":"right","content":{"terminal":"b"}}]}},
                 {"id":"next","root":{"id":"other","content":{"terminal":"c"}}}
             ]}]}});
+            let cwd = project.unwrap_or("/work/my repo");
+            let mut created = shell("d");
+            created["cwd"] = json!(cwd);
             for (method, result) in [
                 (
                     "events.subscribe",
@@ -1512,12 +1524,12 @@ mod tests {
                 ),
                 ("doc.get", doc),
                 ("terminal.attach", json!({"channel":2,"terminal":focused})),
-                ("terminal.run", shell("d")),
+                ("terminal.run", created),
             ] {
                 let request = next_request(&mut peer).await;
                 assert_eq!(request["method"], method);
                 if method == "terminal.run" {
-                    assert_eq!(request["params"]["cwd"], "/work/my repo");
+                    assert_eq!(request["params"]["cwd"], cwd);
                 }
                 let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
                 peer.write_all(
@@ -1534,7 +1546,13 @@ mod tests {
             }
             let request = next_request(&mut peer).await;
             assert_eq!(request["method"], "doc.set");
-            let tabs = &request["params"]["value"]["spaces"][0]["tabs"];
+            let spaces = &request["params"]["value"]["spaces"];
+            if let Some(path) = project {
+                assert_eq!(spaces[1]["folder"], path);
+                assert_eq!(spaces[1]["tabs"][0]["root"]["content"]["terminal"], "d");
+                return;
+            }
+            let tabs = &spaces[0]["tabs"];
             assert_eq!(tabs[0]["id"], "split");
             assert_eq!(tabs[1]["root"]["content"]["terminal"], "d");
             assert_eq!(tabs[2]["id"], "next");
@@ -1556,7 +1574,12 @@ mod tests {
                 .await
                 .unwrap();
             viewer
-                .create_shell(&mut link, Some("test"), None, None)
+                .create_shell(
+                    &mut link,
+                    Some("test"),
+                    project.map(|_| "app"),
+                    project.map(str::to_owned),
+                )
                 .await
                 .unwrap();
         };
@@ -1638,6 +1661,7 @@ mod tests {
                         channel: 0,
                         nonce: "test".into(),
                         name: Some("Dev".into()),
+                        cwd: None,
                     }))
                     .await
                     .unwrap();

@@ -14,7 +14,7 @@ class BackupTest {
     private val id = UUID.randomUUID().toString()
     private val key = BackupKey(id, "Work", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n", true)
     private val host = Profile("Test 👨‍💻", "example.org", 2222, "tester", 2, encrypted = "localOnly",
-        fingerprint = "pin", keyId = id, backend = Backend.Herdr, focus = "last pane")
+        fingerprint = "pin", keyId = id, backend = Backend.Herdr, focus = "last pane", projectsDirectory = "~/personal")
     private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", backend = Backend.SSH)
     private val backup = Backup(listOf(host, login), listOf(key))
 
@@ -57,7 +57,7 @@ class BackupTest {
 
     @Test fun refusesMisleadingLabelsAndHiddenAddressCharacters() {
         for (invalid in listOf(host.copy(name = "broken\nname"), host.copy(user = "a\u202eb"),
-            host.copy(name = "a\u2066b"), host.copy(address = "a\u200db"))) {
+            host.copy(name = "a\u2066b"), host.copy(address = "a\u200db"), host.copy(projectsDirectory = "/bad\npath"))) {
             assertThrows(IllegalArgumentException::class.java) {
                 Backup(listOf(invalid), listOf(key)).encrypt(password)
             }

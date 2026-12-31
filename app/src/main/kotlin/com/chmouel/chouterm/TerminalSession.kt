@@ -256,13 +256,19 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
 
     fun target(layout: CoreLayout, tab: CoreTab) = layout.target(tab, tabPane(layout, tab))
 
-    fun coreAction(action: String, current: CoreLayout, name: String? = null): Boolean {
+    fun projects(): List<Project>? {
+        if (!active || host.projectsDirectory.isEmpty()) return null
+        return SshNative.projects(id, host.projectsDirectory)?.let(::decodeProjects)
+    }
+
+    fun coreAction(action: String, current: CoreLayout, name: String? = null, cwd: String? = null): Boolean {
         if (!active || switching || !current.sameActionSource(layout.value)) return false
         if (action == "new_workspace") {
             if (!current.canCreateWorkspace) return false
         } else if (!canInput) return false
         val command = org.json.JSONObject().put("action", action).put("channel", current.channel)
-            .put("version", current.version).put("name", name).put("nonce", java.util.UUID.randomUUID().toString()).toString()
+            .put("version", current.version).put("name", name).put("cwd", cwd)
+            .put("nonce", java.util.UUID.randomUUID().toString()).toString()
         showKeyboard = action == "new_tab" || action == "new_workspace"
         return switchTarget(command)
     }

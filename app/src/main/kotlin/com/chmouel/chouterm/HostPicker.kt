@@ -234,6 +234,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
         }
     }
     var backend by remember { mutableStateOf(host.backend) }
+    var projectsDirectory by remember { mutableStateOf(host.projectsDirectory) }
     var rexSocket by remember { mutableStateOf(host.rexSocket) }
     var useKey by remember { mutableStateOf(host.keyId.isNotEmpty()) }
     var keyId by remember { mutableStateOf(host.keyId) }
@@ -248,14 +249,18 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
     val portValid = (port.toIntOrNull() ?: 0) in 1..65535
     val socketValid = rexSocket.none(Char::isISOControl) &&
         (rexSocket.isBlank() || rexSocket.trim().startsWith('/'))
+    val projectsValid = validProjectsDirectory(projectsDirectory.trim())
     val credentialsValid = if (useKey) library.keys.any { it.id == keyId }
         else (same && host.keyId.isEmpty()) || password.isNotEmpty()
     val valid = address.isNotBlank() && addressValid && user.isNotBlank() && portValid &&
-        (backend != Backend.Rex || socketValid) && credentialsValid
+        (backend != Backend.Rex || socketValid) && (backend == Backend.SSH || projectsValid) && credentialsValid
     val draft = host.copy(name = name.trim().ifEmpty { address.trim() }, address = address.trim(),
         port = port.toIntOrNull() ?: 0, user = user.trim(), color = color, avatar = avatar,
         backend = backend, focus = if (sameCore && host.core && backend == host.backend) host.focus else "",
         collapsedWorkspaces = if (sameCore && host.core && backend == host.backend) host.collapsedWorkspaces else emptySet(),
+        recentProjects = if (same && backend != Backend.SSH && host.projectsDirectory == projectsDirectory.trim())
+            host.recentProjects else emptyList(),
+        projectsDirectory = if (backend == Backend.SSH) "" else projectsDirectory.trim(),
         rexSocket = if (backend == Backend.Rex) rexSocket.trim() else "",
         keyId = if (useKey) keyId else "")
     val pictureOnly = existing && avatar != host.avatar && password.isEmpty() && draft == host.copy(avatar = avatar)
@@ -360,6 +365,11 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
                         else -> null
                     },
                     supporting = "Blank uses personal Rex. Linux shared socket: /run/rex/server.sock.") { rexSocket = it }
+            }
+            if (backend != Backend.SSH) {
+                Field("Projects directory", projectsDirectory,
+                    error = if (projectsValid) null else "Enter an absolute path or a path starting with ~/",
+                    supporting = "Find Git projects for new workspaces here, e.g. ~/git/perso.") { projectsDirectory = it }
             }
             ListItem(headlineContent = { Text("Colour") }, supportingContent = {
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),

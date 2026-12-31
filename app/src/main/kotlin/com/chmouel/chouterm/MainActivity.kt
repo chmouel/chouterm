@@ -419,9 +419,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     TextButton(onClick = { hosts = true }) { Text("Hosts") }
                 }
-                if (naming && core.canCreateWorkspace) NewWorkspace(current.host.name, core, { naming = false }) { name ->
-                    naming = false
-                    if (current === model.selected.value) current.coreAction("new_workspace", core, name)
+                if (naming && core.canCreateWorkspace) {
+                    NewWorkspace(model, current, core, { naming = false })
                 }
             }
             val terminalStyle = library.styleFor(current.host.id)
