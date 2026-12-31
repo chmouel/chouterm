@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.SideEffect
 import org.junit.After
 import org.junit.Assert.*
@@ -315,6 +316,9 @@ class HostSwitchTest {
                 touch(MotionEvent.ACTION_UP, 100f)
             }
             assertEquals(listOf("next_tab", "next_agent", "next_host"), actions)
+            view.bind(7, false, defaultGestures + (TerminalGesture.OneHorizontal to GestureAction.Wheel))
+            swipe()
+            assertEquals(Offset(180f, 250f), view.wheel?.bounds?.center)
         }
     }
 

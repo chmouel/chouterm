@@ -28,7 +28,8 @@ internal enum class GestureAction(val swipe: String, val tap: String = swipe) {
     Off("Off");
 
     fun command(forward: Boolean): String? = when (this) {
-        Off, Wheel -> null
+        Off -> null
+        Wheel -> "wheel"
         Keyboard -> "keyboard"
         else -> (if (forward) "next_" else "prev_") + name.lowercase()
     }
@@ -42,7 +43,7 @@ internal enum class TerminalGesture(val label: String, @DrawableRes val image: I
     DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Keyboard),
     TwoTap("Two-finger tap", R.drawable.gesture_two_tap, GestureAction.Wheel);
 
-    val actions get() = GestureAction.entries.filter { it != GestureAction.Wheel || this == TwoTap }
+    val actions get() = GestureAction.entries
 
     fun describe(action: GestureAction) = if (this == DoubleTap || this == TwoTap) action.tap else action.swipe
 }
@@ -107,6 +108,7 @@ internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, Gestu
                                 GestureAction.Agent -> "Live agents on this host"
                                 GestureAction.Workspace -> "Workspaces on this host"
                                 GestureAction.Host -> "Connected hosts only"
+                                GestureAction.Wheel -> "Opens at the center of the terminal"
                                 else -> null
                             }
                             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall,

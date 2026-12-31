@@ -16,6 +16,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1095,6 +1096,7 @@ internal class TerminalView(
         if (!acceptsInput()) return
         when (action) {
             "keyboard" -> toggleKeyboard()
+            "wheel" -> showWheel(session.inputTarget(), Offset(width / 2f, height / 2f), null)
             "next_workspace", "prev_workspace", "next_agent", "prev_agent" -> if (session.host.core) navigate(action)
             else -> navigate(action)
         }
@@ -1127,8 +1129,12 @@ internal class TerminalView(
             return
         }
         val cursor = if (cursorX >= 0 && cursorY >= 0) topInset + cursorY * cellHeight else null
-        val bounds = wheelBounds(width, height, density, tap.center, cursor, cellHeight) ?: return
-        wheel = WheelRequest(tap.target, bounds)
+        showWheel(tap.target, tap.center, cursor)
+    }
+
+    private fun showWheel(target: InputTarget, point: Offset, cursor: Int?) {
+        val bounds = wheelBounds(width, height, density, point, cursor, cellHeight) ?: return
+        wheel = WheelRequest(target, bounds)
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 
