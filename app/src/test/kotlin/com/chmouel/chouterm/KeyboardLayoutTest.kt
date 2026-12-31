@@ -15,7 +15,9 @@ class KeyboardLayoutTest {
         val layout = KeyboardLayout.default
         assertEquals(layout, KeyboardLayout.parse(layout.json()))
         val columns = layout.columns()
-        assertEquals(13, columns.size)
+        assertEquals(14, columns.size)
+        assertEquals("dictate", columns[6].first?.control)
+        assertEquals("dictate", KeyboardLayout.sshDefault.columns()[6].first?.control)
         assertEquals("arrow_up", columns[8].first?.control)
         assertEquals("arrow_down", columns[8].second?.control)
         assertEquals(KeyAction.Literal("\u0003"), columns[10].second?.action)
@@ -121,6 +123,15 @@ class KeyboardLayoutTest {
         val layout = KeyboardLayout.parse("""[["dictate"],[]]""")
         assertEquals(action, layout.rows.first().single().action)
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
+    }
+
+    @Test fun savedStockKeyboardGetsTheMicWithoutChangingEditedLayouts() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        store.save(Library(keyboard = KeyboardLayout.defaultWithoutMic))
+        assertEquals(KeyboardLayout.default, store.load().keyboard)
+        val edited = KeyboardLayout.defaultWithoutMic.copy(size = KeySize.Large)
+        store.save(Library(keyboard = edited))
+        assertEquals(edited, store.load().keyboard)
     }
 
     @Test fun snippetsAndKeyboardPersist() = runBlocking {

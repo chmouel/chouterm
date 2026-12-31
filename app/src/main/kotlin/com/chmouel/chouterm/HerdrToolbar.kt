@@ -1,19 +1,9 @@
 package com.chmouel.chouterm
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
-import android.content.Intent
-import android.os.Build
 import android.os.SystemClock
-import android.speech.RecognizerIntent
-import android.view.InputDevice
-import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,12 +29,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -96,7 +85,7 @@ private const val barKeyboard = "M4 2H20Q22 2 22 4V14Q22 16 20 16H4Q2 16 2 14V4Q
 private const val arrows = "M12 1L17 6H14V9H10V6H7Z M12 23L7 18H10V15H14V18H17Z M1 12L6 7V10H9V14H6V17Z M23 12L18 17V14H15V10H18V7Z"
 private const val paperclip = "M17 7V17A5 5 0 0 1 7 17V5A3.5 3.5 0 0 1 14 5V17A1 1 0 0 1 12 17V7"
 private const val clipboard = "M9 4H4V21H20V4H15 M9 4H15V7H9Z M10 4A2 2 0 0 1 14 4"
-private const val mic = "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M5 11H7A5 5 0 0 0 17 11H19A7 7 0 0 1 13 18V22H11V18A7 7 0 0 1 5 11"
+internal const val mic = "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M5 11H7A5 5 0 0 0 17 11H19A7 7 0 0 1 13 18V22H11V18A7 7 0 0 1 5 11"
 private const val enter = "M19 7H21V13H6L10 17L8.5 18.5L2 12L8.5 5.5L10 7L6 11H19Z"
 
 private fun barAction(id: String): KeyAction = when {
@@ -235,8 +224,8 @@ private fun DirectionKeys(dark: Boolean, ink: Color, action: (KeyAction) -> Unit
 
 @Composable
 internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dictate: Boolean,
-    onDictationChange: (Boolean) -> Unit, showMic: Boolean,
-    attach: ((UploadSource) -> Unit)?, submit: () -> Unit) {
+    onDictationChange: (Boolean) -> Unit, showMic: Boolean, close: () -> Unit,
+    attach: ((UploadSource) -> Unit)?, send: (String) -> Boolean) {
     val context = LocalContext.current
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val ink = if (dark) Color(0xffececee) else Color(0xff18191c)
@@ -248,52 +237,17 @@ internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dicta
         replace(start, selection.max, text)
         selection = TextRange(start + text.length)
     }
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(::insert)
+    fun submit() {
+        if (send(draft.text.toString())) {
+            draft.clearText()
+            close()
         }
     }
-    fun recognizeSpeech() {
-        try {
-            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "Speech recognition unavailable", Toast.LENGTH_SHORT).show()
-        }
-    }
-    val window = LocalActivity.current?.window
-    val keyboard = LocalSoftwareKeyboardController.current
-    var sentAt by remember { mutableLongStateOf(-1L) }
-    LaunchedEffect(dictate) {
-        if (!dictate) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= 36 && window != null && focus.requestFocus()) {
-            keyboard?.show()
-            // Let the composer establish its input connection before the keyboard gets the key.
-            withFrameNanos { }
-            if (window.decorView.hasWindowFocus()) {
-                sentAt = SystemClock.uptimeMillis()
-                val down = KeyEvent(sentAt, sentAt, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DICTATE, 0).apply {
-                    source = InputDevice.SOURCE_KEYBOARD
-                }
-                window.injectInputEvent(down)
-                window.injectInputEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
-            }
-        } else recognizeSpeech()
-        onDictationChange(false)
-    }
+    if (dictate) DictationDialog({ onDictationChange(false) }, ::insert)
     Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
         shape = RoundedCornerShape(24.dp), color = if (dark) Color(0xff1e1f23) else Color.White) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
             BasicTextField(draft, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 17.dp).focusRequester(focus)
-                .onPreviewKeyEvent {
-                    // Only keys declined by the IME reach the focused text field.
-                    val key = it.nativeKeyEvent
-                    if (Build.VERSION.SDK_INT < 36 || key.keyCode != KeyEvent.KEYCODE_DICTATE || key.downTime != sentAt) {
-                        return@onPreviewKeyEvent false
-                    }
-                    if (key.action == KeyEvent.ACTION_DOWN) recognizeSpeech()
-                    true
-                }
                 .semantics { contentDescription = "Message" }, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink), cursorBrush = SolidColor(blue),
                 decorator = { field ->
@@ -303,6 +257,9 @@ internal fun MessageComposer(draft: TextFieldState, focus: FocusRequester, dicta
                     }
                 })
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showMic) IconButton(modifier = Modifier.size(40.dp), onClick = close) {
+                    KeyIcon("M6 6L18 18 M6 18L18 6", "Close composer", 22.dp, muted)
+                }
                 IconButton(modifier = Modifier.size(40.dp), onClick = {
                     val text = context.getSystemService(ClipboardManager::class.java).primaryClip
                         ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text

@@ -54,12 +54,18 @@ internal data class KeyboardLayout(
     fun columns() = List(maxOf(rows[0].size, rows[1].size)) { rows[0].getOrNull(it) to rows[1].getOrNull(it) }
 
     companion object {
-        val default = KeyboardLayout(listOf(
+        val defaultWithoutMic = KeyboardLayout(listOf(
             "keyboard esc tab shift sym_slash sym_dash autocomplete home arrow_up end".split(" ").map { ToolbarKey(namedAction(it)) } +
                 listOf(ToolbarKey(KeyAction.Literal("\u0004"), "^D"), ToolbarKey(namedAction("backspace")), ToolbarKey(namedAction("alt"))),
             "enter ctrl new_tab prev_tab next_tab prefix goto arrow_left arrow_down arrow_right".split(" ").map { ToolbarKey(namedAction(it)) } +
                 listOf(ToolbarKey(KeyAction.Literal("\u0003"), "^C"), ToolbarKey(namedAction("snippets")), ToolbarKey(namedAction("paste"))),
         ))
+
+        val default = defaultWithoutMic.copy(rows = defaultWithoutMic.rows.map { row ->
+            if (row.none { it.control == "autocomplete" }) row else row.map {
+                if (it.control == "autocomplete") ToolbarKey(namedAction("dictate")) else it
+            } + ToolbarKey(namedAction("autocomplete"))
+        })
 
         val sshDefault = default.copy(rows = default.rows.map { row ->
             row.map { key ->

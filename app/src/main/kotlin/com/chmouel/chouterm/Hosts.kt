@@ -126,6 +126,7 @@ internal class Hosts(private val context: Context) {
         val wheel = data.optJSONArray("wheel")
         val keyboard = data.optString("keyboard").takeIf { it.isNotBlank() }?.let {
             KeyboardLayout.parse(it, KeySize.valueOf(data.getString("keySize")), data.getString("prefix"))
+                .takeUnless { layout -> layout == KeyboardLayout.defaultWithoutMic }
         } ?: KeyboardLayout.default
         return Library(hosts, data.optString("autoConnect"), Appearance(
             data.getBoolean("systemFont"), data.getInt("size").coerceIn(9, 22), data.getBoolean("light"),

@@ -8,6 +8,7 @@
 mod vt {
     include!(concat!(env!("OUT_DIR"), "/vt.rs"));
 }
+mod speech;
 mod ssh;
 mod terminal;
 

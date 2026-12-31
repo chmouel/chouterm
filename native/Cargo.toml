@@ -19,6 +19,8 @@ png = "0.18"
 russh = { version = "0.65.2", default-features = false, features = ["ring", "rsa"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 russh-sftp = "2.4.0"
+tinyasr = "0.1.0"
+flate2 = "1.2.0"
 
 [dev-dependencies]
 rand = "0.10"

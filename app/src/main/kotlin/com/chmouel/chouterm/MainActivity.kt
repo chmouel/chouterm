@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -557,10 +556,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                                 }
                                 "dictate" -> {
                                     view.closeHints()
-                                    if (!herdrBar && composing) toggleComposer() else {
-                                        composing = true
-                                        dictate = true
-                                    }
+                                    composing = true
+                                    dictate = true
                                 }
                                 "keyboard" -> if (!composing) view.press(target, action.id, keyboardLayout.prefix)
                                     else if (view.keyboardVisible) keyboard?.hide() else {
@@ -587,9 +584,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         HintsPanel(model, view, activeHints, accent)
                     }
                     if (composing) {
-                        MessageComposer(draft, focus, dictate, { dictate = it }, showMic = !herdrBar,
+                        MessageComposer(draft, focus, dictate, { dictate = it },
+                            showMic = !herdrBar, close = ::toggleComposer,
                             attach = if (uploadStatus == null) ({ pickFile(it, target) }) else null) {
-                            if (target.current(model) && view.submit(target, draft.text.toString())) draft.clearText()
+                            target.current(model) && view.submit(target, it)
                         }
                         LaunchedEffect(Unit) { if (view.keyboardVisible) focus.requestFocus() }
                     }

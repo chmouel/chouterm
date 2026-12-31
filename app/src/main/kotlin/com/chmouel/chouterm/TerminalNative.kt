@@ -1,10 +1,15 @@
 package com.chmouel.chouterm
 
+import java.util.function.BiConsumer
+import java.util.function.Supplier
+
 internal object TerminalNative {
     init {
         System.loadLibrary("chouterm")
     }
 
+    external fun transcribe(packs: String, detector: String, identifier: String,
+        source: Supplier<ShortArray?>, preview: BiConsumer<String, String>): String?
     external fun version(): String
     external fun resize(cols: Int, rows: Int, width: Int, height: Int)
     external fun configure(light: Boolean, cursor: Int, lines: Int)
