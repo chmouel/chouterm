@@ -68,28 +68,85 @@ fn base(code: &str) -> &str {
     code.split(['-', '_']).next().unwrap_or(code)
 }
 
-struct Router {
-    lid: lid::Model,
-    vad: Vad,
-    state: VadState,
-    pending: Vec<f32>,
-    voiced: Vec<f32>,
+fn select_language<'a>(languages: &[&'a str], codes: &[String], scores: &[f32]) -> Option<&'a str> {
+    // Restriction folds unsupported languages into "other". A weak runner-up
+    // can otherwise switch the decoder and lose the entire utterance.
+    let scores = codes.iter().zip(scores);
+    if scores
+        .clone()
+        .any(|(code, &score)| code == "other" && score >= 0.8)
+    {
+        return None;
+    }
+    scores
+        .filter_map(|(code, &score)| {
+            languages
+                .iter()
+                .find(|&&lang| lang == base(code))
+                .map(|&lang| (lang, score))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(lang, _)| lang)
+}
+
+#[derive(Default)]
+struct VoiceActivity {
     quiet: usize,
     speaking: bool,
 }
 
+impl VoiceActivity {
+    fn observe(&mut self, p: f32) -> bool {
+        let voiced = p > 0.5 || (self.speaking && p > 0.35);
+        if voiced {
+            self.speaking = true;
+            self.quiet = 0;
+        } else {
+            self.quiet += 1;
+        }
+        voiced
+    }
+
+    fn take_pause(&mut self, multilingual: bool) -> bool {
+        // TinyASR retains audio until it commits words. Recycle a single-language
+        // session after 10 s of silence, including silence before the first word.
+        let paused = if multilingual {
+            self.speaking && self.quiet >= 20
+        } else {
+            self.quiet >= 313
+        };
+        if paused {
+            *self = Self::default();
+        }
+        paused
+    }
+}
+
+struct Router {
+    lid: Option<lid::Model>,
+    vad: Vad,
+    state: VadState,
+    pending: Vec<f32>,
+    voiced: Vec<f32>,
+    activity: VoiceActivity,
+}
+
 impl Router {
-    fn new(path: String, vad: &[u8]) -> Option<Self> {
-        let mut lid = lid::Model::from_bytes(&unpack(path)?).ok()?;
-        lid.set_threads(2);
+    fn new(path: Option<String>, vad: &[u8]) -> Option<Self> {
+        let lid = if let Some(path) = path {
+            let mut model = lid::Model::from_bytes(&unpack(path)?).ok()?;
+            model.set_threads(2);
+            Some(model)
+        } else {
+            None
+        };
         Some(Self {
             lid,
             vad: Vad::from_onnx(vad).ok()?,
             state: VadState::new(),
             pending: Vec::new(),
             voiced: Vec::new(),
-            quiet: 0,
-            speaking: false,
+            activity: VoiceActivity::default(),
         })
     }
 
@@ -99,23 +156,12 @@ impl Router {
         while self.pending.len() >= 512 {
             let p = self.vad.chunk(&mut self.state, &self.pending[..512]);
 
-            if p > 0.5 || (self.speaking && p > 0.35) {
-                if self.voiced.len() < 32000 {
-                    self.voiced.extend_from_slice(&self.pending[..512]);
-                }
-                self.speaking = true;
-                self.quiet = 0;
-            } else if self.speaking {
-                self.quiet += 1;
+            if self.activity.observe(p) && self.lid.is_some() && self.voiced.len() < 32000 {
+                self.voiced.extend_from_slice(&self.pending[..512]);
             }
             self.pending.drain(..512);
         }
-        if self.quiet >= 20 {
-            self.quiet = 0;
-            self.speaking = false;
-            return true;
-        }
-        false
+        self.activity.take_pause(self.lid.is_some())
     }
 
     fn detect<'a>(&self, languages: &[&'a str]) -> Option<&'a str> {
@@ -123,20 +169,9 @@ impl Router {
         if self.voiced.len() < 8 * 512 {
             return None;
         }
-        let probs = self.lid.predict_parallel(&self.voiced, lid::Mode::Fast);
-        let restricted = self.lid.restrict(&probs, languages);
-        self.lid
-            .languages()
-            .iter()
-            .zip(restricted)
-            .filter_map(|(code, score)| {
-                languages
-                    .iter()
-                    .find(|&&lang| lang == base(code))
-                    .map(|&lang| (lang, score))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(lang, _)| lang)
+        let lid = self.lid.as_ref()?;
+        let probs = lid.predict_parallel(&self.voiced, lid::Mode::Fast);
+        select_language(languages, lid.languages(), &lid.restrict(&probs, languages))
     }
 }
 
@@ -190,11 +225,12 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_transcribe(
         let packs: BTreeMap<String, String> = serde_json::from_str(&packs).ok()?;
         let languages: Vec<_> = packs.keys().map(String::as_str).collect();
         let vad = unpack(env.get_string(&detector).ok()?.into())?;
-        let mut router = if languages.len() > 1 {
-            Some(Router::new(env.get_string(&identifier).ok()?.into(), &vad)?)
+        let lid_path = if languages.len() > 1 {
+            Some(env.get_string(&identifier).ok()?.into())
         } else {
             None
         };
+        let mut router = Router::new(lid_path, &vad)?;
         let mut transcript = Transcript::default();
         let mut samples = Vec::new();
         let mut audio = Vec::new();
@@ -205,7 +241,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_transcribe(
         while !finished {
             prefix.clear();
             let mut paused = false;
-            if let Some(router) = &mut router {
+            if router.lid.is_some() {
                 router.voiced.clear();
                 // Keep 250 ms before speech and classify once enough speech arrives.
                 loop {
@@ -219,11 +255,11 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_transcribe(
                     if paused || prefix.len() >= 32000 {
                         break;
                     }
-                    if !router.speaking && prefix.len() > 4000 {
+                    if !router.activity.speaking && prefix.len() > 4000 {
                         prefix.drain(..prefix.len() - 4000);
                     }
                 }
-                if !router.speaking && !paused {
+                if !router.activity.speaking && !paused {
                     break;
                 }
                 lang = router.detect(&languages).unwrap_or(lang);
@@ -266,7 +302,7 @@ pub extern "system" fn Java_com_chmouel_chouterm_TerminalNative_transcribe(
                 if finished {
                     break;
                 }
-                paused = router.as_mut().is_some_and(|r| r.pause(&audio));
+                paused = router.pause(&audio);
                 if transcript.update(session.push(&audio)) {
                     show(&mut env, &preview, lang, transcript.preview())?;
                 }
@@ -295,6 +331,46 @@ mod tests {
             start: 0.,
             end: 0.,
             join: text == "!",
+        }
+    }
+
+    #[test]
+    fn uncertain_speech_keeps_the_previous_language() {
+        let codes = ["en".into(), "fr".into(), "other".into()];
+        let choose = |scores: &[f32]| select_language(&["en", "fr"], &codes, scores);
+        assert_eq!(choose(&[0.06, 0.09, 0.85]), None);
+        assert_eq!(choose(&[0.02, 0.35, 0.63]), Some("fr"));
+    }
+
+    #[test]
+    fn single_language_silence_recycles_sessions_even_without_speech() {
+        let mut activity = VoiceActivity::default();
+        let mut silence = |blocks| {
+            (0..blocks)
+                .filter(|_| {
+                    activity.observe(0.0);
+                    activity.take_pause(false)
+                })
+                .count()
+        };
+        assert_eq!(silence(312), 0);
+        assert_eq!(silence(1), 1);
+        assert_eq!(silence(313 * 3), 3);
+    }
+
+    #[test]
+    fn only_multilingual_speech_splits_on_short_pauses() {
+        for multilingual in [false, true] {
+            let mut activity = VoiceActivity::default();
+            for _ in 0..312 {
+                activity.observe(0.0);
+            }
+            assert!(!activity.take_pause(multilingual));
+            activity.observe(0.9);
+            for _ in 0..20 {
+                activity.observe(0.0);
+            }
+            assert_eq!(activity.take_pause(multilingual), multilingual);
         }
     }
 
