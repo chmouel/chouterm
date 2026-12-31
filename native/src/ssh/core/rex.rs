@@ -422,6 +422,7 @@ struct Viewer<S> {
     control: Control<S>,
     layout: Layout,
     focus: Option<Focus>,
+    recent: Vec<Focus>,
     size: PtySize,
     channel: u32,
 }
@@ -541,6 +542,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
             control,
             layout,
             focus,
+            recent: Vec::new(),
             size,
             channel: 0,
         })
@@ -571,15 +573,42 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
         send(tx, packet).await
     }
 
+    fn switch(&mut self, target: Focus) -> Result<()> {
+        if !self.layout.switch(&target) {
+            return Err(Failure::Rex);
+        }
+        if let Some(previous) = self.focus.replace(target) {
+            self.recent.retain(|f| f != &previous);
+            self.recent.push(previous);
+        }
+        Ok(())
+    }
+
     async fn refresh(&mut self) -> Result<()> {
-        let mut next = self.control.layout().await?;
+        let next = self.control.layout().await?;
+        self.update_layout(next);
+        Ok(())
+    }
+
+    fn update_layout(&mut self, mut next: Layout) {
         next.space.clone_from(&self.layout.space);
         next.version = self.layout.version;
         if next != self.layout {
-            next.version += 1
+            next.version += 1;
+            self.recent.retain(|f| next.contains(f));
         }
-        if self.focus.as_ref().is_some_and(|f| !next.contains(f)) {
-            self.focus = None
+        if let Some(closed) = &self.focus
+            && !next.contains(closed)
+        {
+            let recent = self.recent.iter().rev().find(|f| f.space == closed.space);
+            self.focus = match self.layout.after_exit(closed, &next) {
+                Some(sibling) if sibling.tab == closed.tab => Some(sibling),
+                neighbor => recent
+                    .cloned()
+                    .or(neighbor)
+                    .or_else(|| next.resolve(closed, true))
+                    .or_else(|| next.resume_if_empty(&self.layout, self.recent.last())),
+            };
         }
         if !next
             .spaces
@@ -594,7 +623,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                 .unwrap_or_default();
         }
         self.layout = next;
-        Ok(())
     }
 
     async fn select(&mut self, selection: Selection) -> Result<()> {
@@ -625,10 +653,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
         }
         let sid = self.layout.space.clone();
         match selection {
-            Selection::Focus { target, .. } if self.layout.switch(&target) => {
-                self.focus = Some(target);
-                return Ok(());
-            }
+            Selection::Focus { target, .. } => return self.switch(target),
             Selection::Action {
                 action, name, cwd, ..
             } => {
@@ -670,11 +695,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                     pane,
                     created: 0,
                 };
-                if !self.layout.switch(&target) {
-                    return Err(Failure::Rex);
-                }
-                self.focus = Some(target);
-                return Ok(());
+                return self.switch(target);
             }
             Selection::Rename {
                 space, tab, name, ..
@@ -876,6 +897,69 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn closing_rex_tabs_restores_recent_live_focus_only_during_a_session() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        let session = |id: &str, tabs: &[&str]| {
+            let windows: Vec<_> = tabs
+                .iter()
+                .map(|tab| {
+                    json!({"window_id":tab,"layers":[{"blocks":[
+                        {"creator_name":TERMINAL,"block_id":tab}
+                    ]}]})
+                })
+                .collect();
+            space(&json!({"session_id":id,"windows":windows})).unwrap()
+        };
+        let layout = |tabs: &[&str]| Layout {
+            spaces: vec![session("other", &["x", "y"]), session("work", tabs)],
+            ..Default::default()
+        };
+        let mut viewer = Viewer {
+            control: Control {
+                ws: Socket::from_raw_socket(tokio::io::empty(), Role::Client, None).await,
+                dirty: false,
+                metadata: Metadata::default(),
+                id: 0,
+            },
+            layout: Layout::default(),
+            focus: None,
+            recent: Vec::new(),
+            size: PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            },
+            channel: 0,
+        };
+        viewer.update_layout(layout(&["a", "b", "c", "d"]));
+        assert!(viewer.focus.is_none());
+        for (space, tab) in [("other", "y"), ("work", "a"), ("work", "c")] {
+            viewer
+                .switch(Focus {
+                    space: space.into(),
+                    tab: tab.into(),
+                    pane: tab.into(),
+                    terminal: tab.into(),
+                    created: 0,
+                })
+                .unwrap();
+        }
+        viewer.update_layout(layout(&["a", "b", "c"]));
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "c");
+        viewer.update_layout(layout(&["a", "b"]));
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "a");
+        viewer.update_layout(layout(&["b"]));
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "b");
+        viewer.update_layout(layout(&[]));
+        assert_eq!(viewer.layout.space, "other");
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "y");
+        viewer.update_layout(Layout::default());
+        assert!(viewer.focus.is_none());
+    }
+
     #[test]
     fn empty_sessions_have_no_tabs() {
         for view in [
@@ -1042,14 +1126,7 @@ mod tests {
             })
             .await
             .unwrap();
-        viewer
-            .select(Selection::Focus {
-                target: original.clone(),
-                channel: 0,
-                version: viewer.layout.version,
-            })
-            .await
-            .unwrap();
+        assert_eq!(viewer.focus.as_ref(), Some(&original));
         let (tx, mut output) = mpsc::channel::<Vec<u8>>(8);
         let (commands, rx) = mpsc::channel(8);
         let test = async {
