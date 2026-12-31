@@ -26,6 +26,14 @@ import javax.crypto.SecretKey
 
 internal fun List<TerminalSession>.onHost(id: String) = filter { it.host.id == id }
 
+internal data class AgentSend(val sessionId: Long, val terminal: String, val created: Long, val label: String, val text: String)
+
+internal fun TerminalSession.agentTargets(): List<Destination> =
+    if (canDeliver) layout.value?.agents.orEmpty() else emptyList()
+
+internal fun agentLabel(item: Destination) =
+    listOfNotNull(item.pane.agent, item.workspace.takeIf { it.isNotBlank() }).joinToString(" · ")
+
 internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val store = Hosts(app)
     private val writes = Mutex()
@@ -38,6 +46,9 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     val error = MutableStateFlow<String?>(null)
     val loaded = MutableStateFlow(false)
     val alertOpened = MutableStateFlow(0L)
+    // Text waiting for the agent picker. Kept here so it survives view rebinds without entering saved state.
+    val agentText = MutableStateFlow<String?>(null)
+    val agentSends = MutableStateFlow<Map<String, AgentSend>>(emptyMap())
     val transfers = Uploads(app, this, viewModelScope)
     val notifications = NotificationDispatcher(
         isSessionConnected = { id -> tabs.value.any { it.id == id && it.active } },
@@ -308,8 +319,63 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun hasAgentTargets() = tabs.value.any { it.agentTargets().isNotEmpty() }
+
+    fun requestAgentSend(text: String) {
+        if (text.isNotEmpty() && hasAgentTargets()) agentText.value = text
+    }
+
+    fun clearAgentSend() {
+        agentText.value = null
+    }
+
+    private fun toast(message: String, long: Boolean = false) = android.widget.Toast.makeText(getApplication(), message,
+        if (long) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show()
+
+    fun sendToAgent(session: TerminalSession, item: Destination, text: String) {
+        if (session !in tabs.value) return
+        val label = agentLabel(item)
+        val focus = item.focus
+        if (agentSends.value.values.any { it.sessionId == session.id && it.terminal == focus.terminal && it.created == focus.created }) return
+        val nonce = session.deliver(focus, text) ?: return failSend(text, "Agent no longer available")
+        agentSends.update { it + (nonce to AgentSend(session.id, focus.terminal, focus.created, label, text)) }
+        toast("Sending to $label…")
+    }
+
+    private fun failSend(text: String, reason: String) {
+        getApplication<Application>().getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("ChouTerm", text))
+        toast("$reason. Text copied.", long = true)
+    }
+
+    private fun delivered(outcome: CoreDelivery) {
+        val send = agentSends.value[outcome.nonce] ?: return
+        agentSends.update { it - outcome.nonce }
+        when (outcome.reason) {
+            "sent" -> toast("Sent to ${send.label}")
+            "blocked" -> failSend(send.text, "${send.label} is waiting on a prompt")
+            "unavailable" -> failSend(send.text, "Agent no longer available")
+            "rejected" -> failSend(send.text, "${send.label} refused the text")
+            else -> failSend(send.text, "Delivery unknown")
+        }
+    }
+
+    // A send whose session is gone may or may not have reached the agent. It is never retried.
+    private fun abandonSends(sessionId: Long) {
+        val lost = agentSends.value.filterValues { it.sessionId == sessionId }
+        if (lost.isEmpty()) return
+        agentSends.update { it - lost.keys }
+        lost.values.forEach { failSend(it.text, "Delivery unknown") }
+    }
+
+    private fun discardSession(id: Long) {
+        notifications.discardSession(id)
+        abandonSends(id)
+    }
+
     private fun bindAlerts(session: TerminalSession) {
-        session.onClosed = { notifications.discardSession(it) }
+        session.onClosed = ::discardSession
+        session.onDelivery = ::delivered
         session.onAlert = { source, target, label, title, message, accent ->
             val resolvedLabel = if (target is AlertTarget.Shell) {
                 val shells = tabs.value.onHost(session.host.id)
@@ -377,7 +443,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
             open(host)
             return
         }
-        notifications.discardSession(session.id)
+        discardSession(session.id)
         val next = session.replacement(host)
         bindAlerts(next)
         tabs.value = tabs.value.toMutableList().apply { set(index, next) }
@@ -480,7 +546,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     fun close(session: TerminalSession) {
         val index = tabs.value.indexOf(session)
         if (index < 0) return
-        notifications.discardSession(session.id)
+        discardSession(session.id)
         tabs.value -= session
         lastSelected.remove(session.host.id, session)
         if (selected.value === session) {
@@ -516,7 +582,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         lastSelected.clear()
         select(null)
         open.forEach {
-            notifications.discardSession(it.id)
+            discardSession(it.id)
             it.close()
         }
     }

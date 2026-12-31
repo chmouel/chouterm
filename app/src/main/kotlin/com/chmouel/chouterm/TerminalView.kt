@@ -166,6 +166,8 @@ internal class TerminalView(
     var generation = 0
         private set
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
+    var hasAgents: () -> Boolean = { false }
+    var sendToAgent: (String) -> Unit = {}
     var selection: TerminalSelection? = null
         private set
     var hints by mutableStateOf<HintsSession?>(null)

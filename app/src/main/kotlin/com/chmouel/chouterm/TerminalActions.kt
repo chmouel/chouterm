@@ -98,6 +98,12 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
         }
     }
 
+    fun sendToAgent(text: String?) {
+        if (text == null || text.toByteArray().size > MAX_BYTES) return notify("Selection too large")
+        if (text.isEmpty()) return notify("No text selected")
+        view.sendToAgent(text)
+    }
+
     fun offerCopy(text: String) {
         if (!view.hasWindowFocus() || dialog?.isShowing == true) return
         show(AlertDialog.Builder(context).setTitle("Copy from terminal?")

@@ -32,6 +32,7 @@ private const val pinIcon = "M8 3H16L15 10L19 14V16H5V14L9 10Z M12 16V22"
 
 @Composable
 internal fun PasteboardScreen(board: Pasteboard, canPaste: Boolean, dismiss: () -> Unit,
+    sendToAgent: ((String) -> Unit)?,
     paste: (String, (() -> Unit) -> Unit) -> Unit) {
     val entries by board.entries.collectAsState()
     val loading by board.loading.collectAsState()
@@ -92,8 +93,14 @@ internal fun PasteboardScreen(board: Pasteboard, canPaste: Boolean, dismiss: () 
                     Text(remember(selected.text) { pasteboardSize(selected.text) }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     PasteboardText(selected.text, query, Modifier.weight(1f).fillMaxWidth())
-                    Button(onClick = { requestPaste(selected) }, enabled = canPaste, modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp)) {
-                        Text("Paste into terminal")
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sendToAgent != null) OutlinedButton(onClick = { sendToAgent(selected.text) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Send to agent")
+                        }
+                        Button(onClick = { requestPaste(selected) }, enabled = canPaste, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Paste into terminal")
+                        }
                     }
                 } else {
                     OutlinedTextField(query, { query = it.take(4096) },
@@ -155,8 +162,11 @@ internal fun PasteboardScreen(board: Pasteboard, canPaste: Boolean, dismiss: () 
                                             .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                                             fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
                                             maxLines = 5, overflow = TextOverflow.Ellipsis)
-                                        TextButton(onClick = { opened = entry.id }, modifier = Modifier.padding(start = 4.dp)) {
-                                            Text("View full text")
+                                        Row(Modifier.padding(start = 4.dp)) {
+                                            TextButton(onClick = { opened = entry.id }) { Text("View full text") }
+                                            if (sendToAgent != null) TextButton(onClick = { sendToAgent(entry.text) }) {
+                                                Text("Send to agent")
+                                            }
                                         }
                                         HorizontalDivider(color = colors.outlineVariant)
                                     }

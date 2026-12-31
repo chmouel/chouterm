@@ -307,7 +307,7 @@ internal fun NewWorkspace(host: String, layout: CoreLayout, dismiss: () -> Unit,
 }
 
 @Composable
-private fun JumpSearch(query: TextFieldState, hint: String) {
+internal fun JumpSearch(query: TextFieldState, hint: String) {
     val colors = MaterialTheme.colorScheme
     BasicTextField(query, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
         .semantics { contentDescription = "Search" }.background(colors.surfaceContainerHigh, CircleShape),

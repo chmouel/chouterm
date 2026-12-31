@@ -8,7 +8,10 @@ use herdr_protocol::hc::{
     documents::{APP_DOCUMENT, Document, Documents},
     endpoint,
     events::{Decoder, Notification, Snapshot, reported_status},
-    generated::{DocGetParams, Request, Response, TerminalGetParams, TerminalKillParams},
+    generated::{
+        DocGetParams, Request, Response, TerminalGetParams, TerminalKillParams,
+        TerminalSendParams,
+    },
     session::{Action, Session, StreamItem},
     terminal::Geometry,
     wire::Kind,
@@ -16,14 +19,19 @@ use herdr_protocol::hc::{
 use layout::{Focus, Layout, document_key};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{Mutex, mpsc},
     task::JoinHandle,
+    time::Instant,
 };
 
 const DEADLINE: Duration = Duration::from_secs(12);
+// terminal.send waits for the target to go quiet before typing.
+const DELIVERY_DEADLINE: Duration = Duration::from_secs(20);
+const MAX_DELIVERY_BYTES: usize = 256 * 1024;
+const MAX_DELIVERIES: usize = 8;
 type Result<T> = std::result::Result<T, Failure>;
 impl From<herdr_protocol::hc::Error> for Failure {
     fn from(_: herdr_protocol::hc::Error) -> Self {
@@ -138,6 +146,11 @@ pub enum Selection {
         version: u64,
         channel: u32,
     },
+    Deliver {
+        deliver: Focus,
+        text: String,
+        nonce: String,
+    },
 }
 
 pub struct Core {
@@ -173,10 +186,7 @@ impl Core {
         let channel = timeout(DEADLINE, connect(connection))
             .await
             .map_err(|_| Failure::Timeout)??;
-        let mut link = Link {
-            stream: channel.into_stream(),
-            session: Session::default(),
-        };
+        let mut link = Link::new(channel.into_stream());
         let initial = hint.is_some();
         let mut viewer = timeout(DEADLINE, Viewer::new(&mut link, size, saved, hint))
             .await
@@ -206,27 +216,34 @@ impl Core {
     }
 }
 
+type Reply = std::result::Result<Response, herdr_protocol::hc::Error>;
+
 // One task owns the wire session. RPCs are serialized while the protocol
 // continues buffering channel frames within their advertised credit limits.
+// Background requests are the exception: their replies are parked so a
+// slow call never stalls the stream.
 struct Link<S> {
     stream: S,
     session: Session,
+    background: HashSet<u64>,
+    parked: Vec<(u64, Reply)>,
 }
 impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
+    fn new(stream: S) -> Self {
+        Self {
+            stream,
+            session: Session::default(),
+            background: HashSet::new(),
+            parked: Vec::new(),
+        }
+    }
     async fn write(&mut self, data: &[u8]) -> Result<()> {
         timeout(DEADLINE, self.stream.write_all(data))
             .await
             .map_err(|_| Failure::Timeout)?
             .map_err(|_| Failure::Transport)
     }
-    async fn receive(
-        &mut self,
-    ) -> Result<
-        Option<(
-            u64,
-            std::result::Result<Response, herdr_protocol::hc::Error>,
-        )>,
-    > {
+    async fn receive(&mut self) -> Result<Option<(u64, Reply)>> {
         let mut bytes = [0; 32768];
         let count = self
             .stream
@@ -240,6 +257,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         for action in self.session.receive(&bytes[..count])? {
             match action {
                 Action::Send(frame) => self.write(&frame).await?,
+                Action::Reply { id, result } if self.background.remove(&id) => {
+                    self.parked.push((id, result));
+                }
                 Action::Reply { id, result } => reply = Some((id, result)),
                 Action::Ready(_) | Action::Channel(_) => {}
             }
@@ -265,6 +285,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         })
         .await
         .map_err(|_| Failure::Timeout)?
+    }
+    async fn start(&mut self, req: Request) -> Result<u64> {
+        let (id, frame) = self.session.request(req)?;
+        self.write(&frame).await?;
+        self.background.insert(id);
+        Ok(id)
+    }
+    async fn cancel(&mut self, id: u64) -> Result<()> {
+        self.background.remove(&id);
+        for frame in self.session.cancel(id)? {
+            self.write(&frame).await?;
+        }
+        Ok(())
     }
     async fn credit(&mut self, id: u32, count: usize) -> Result<()> {
         if let Some(data) = self.session.consumed(id, count)? {
@@ -457,7 +490,37 @@ struct IdlePane {
     size: Geometry,
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+struct Delivered {
+    nonce: String,
+    ok: bool,
+    reason: &'static str,
+}
+
+struct Delivery {
+    nonce: String,
+    deadline: Instant,
+}
+
+fn delivery_reason(reply: Reply) -> &'static str {
+    match reply {
+        Ok(Response::TerminalSend(_)) => "sent",
+        Err(herdr_protocol::hc::Error::Rpc(error)) => {
+            match error.data.as_ref().map(|d| d.kind.as_str()) {
+                Some("blocked") => "blocked",
+                Some("not_found" | "finished" | "unavailable" | "machine_unknown") => {
+                    "unavailable"
+                }
+                _ => "rejected",
+            }
+        }
+        _ => "unknown",
+    }
+}
+
 struct Viewer {
+    deliveries: HashMap<u64, Delivery>,
+    delivered: Vec<Delivered>,
     idle: Vec<IdlePane>,
     events: u32,
     decoder: Decoder,
@@ -494,6 +557,8 @@ impl Viewer {
         let snapshot = Snapshot::new(*sub)?;
         let alerts = StatusTracker::from_snapshot(&snapshot);
         let mut viewer = Self {
+            deliveries: HashMap::new(),
+            delivered: Vec::new(),
             idle: Vec::new(),
             events,
             decoder: Decoder::default(),
@@ -753,7 +818,7 @@ impl Viewer {
             "layout": self.layout, "focus": self.focus,
             "canCreateWorkspace": self.can_create_workspace(),
             "channel": self.channel, "notice": self.notice.take(),
-            "alerts": alerts
+            "alerts": alerts, "deliveries": std::mem::take(&mut self.delivered)
         });
         serde_json::to_writer(&mut packet, &metadata).map_err(|_| Failure::Core)?;
         if packet.len() > 1024 * 1024 {
@@ -901,6 +966,96 @@ impl Viewer {
         Ok(dirty || detached)
     }
 
+    fn finish_delivery(&mut self, nonce: String, reason: &'static str) {
+        self.delivered.push(Delivered {
+            nonce,
+            ok: reason == "sent",
+            reason,
+        });
+    }
+
+    // Typing goes only to the agent the phone chose, identified by terminal and
+    // creation time. A restarted terminal under the same address is refused.
+    async fn deliver<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+        target: Focus,
+        text: String,
+        nonce: String,
+    ) -> Result<()> {
+        if nonce.is_empty() || nonce.len() > 64 {
+            return Ok(());
+        }
+        if text.is_empty()
+            || text.len() > MAX_DELIVERY_BYTES
+            || self.deliveries.len() >= MAX_DELIVERIES
+        {
+            self.finish_delivery(nonce, "rejected");
+            return Ok(());
+        }
+        if !self.layout.has_agent(&target) {
+            self.finish_delivery(nonce, "unavailable");
+            return Ok(());
+        }
+        let terminal = link
+            .call(Request::terminal_get(TerminalGetParams {
+                terminal: target.terminal.clone(),
+                ..Default::default()
+            }))
+            .await?;
+        if !matches!(terminal, Some(Response::TerminalGet(t)) if t.address == target.terminal
+            && t.created_ms == target.created && t.state == "live")
+        {
+            self.finish_delivery(nonce, "unavailable");
+            return Ok(());
+        }
+        let id = link
+            .start(Request::terminal_send(TerminalSendParams {
+                terminal: target.terminal,
+                text,
+                ..Default::default()
+            }))
+            .await?;
+        self.deliveries.insert(
+            id,
+            Delivery {
+                nonce,
+                deadline: Instant::now() + DELIVERY_DEADLINE,
+            },
+        );
+        Ok(())
+    }
+
+    async fn settle_deliveries<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        link: &mut Link<S>,
+    ) -> Result<bool> {
+        let before = self.delivered.len();
+        for (id, reply) in std::mem::take(&mut link.parked) {
+            if let Some(delivery) = self.deliveries.remove(&id) {
+                self.finish_delivery(delivery.nonce, delivery_reason(reply));
+            }
+        }
+        let now = Instant::now();
+        let expired: Vec<u64> = self
+            .deliveries
+            .iter()
+            .filter(|(_, d)| d.deadline <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            link.cancel(id).await?;
+            if let Some(delivery) = self.deliveries.remove(&id) {
+                self.finish_delivery(delivery.nonce, "unknown");
+            }
+        }
+        Ok(self.delivered.len() != before)
+    }
+
+    fn next_delivery_deadline(&self) -> Option<Instant> {
+        self.deliveries.values().map(|d| d.deadline).min()
+    }
+
     async fn close_tab<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         link: &mut Link<S>,
@@ -977,6 +1132,7 @@ impl Viewer {
         let mut dirty = true;
         loop {
             dirty |= self.refresh(link).await?;
+            dirty |= self.settle_deliveries(link).await?;
             if dirty {
                 self.publish(&tx).await?;
                 dirty = false;
@@ -1015,8 +1171,11 @@ impl Viewer {
                     }
                 }
             }
+            let deadline = self.next_delivery_deadline();
             let command = tokio::select! {
                 incoming = link.receive() => { incoming?; continue; }
+                () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)),
+                    if deadline.is_some() => continue,
                 command = rx.recv() => command,
             };
             match command {
@@ -1171,6 +1330,14 @@ impl Viewer {
                     }
                     dirty = true;
                 }
+                Some(Input::Select(Selection::Deliver {
+                    deliver,
+                    text,
+                    nonce,
+                })) => {
+                    self.deliver(link, deliver, text, nonce).await?;
+                    dirty = true;
+                }
                 Some(Input::Select(Selection::Move {
                     from,
                     to,
@@ -1233,10 +1400,7 @@ mod tests {
     #[tokio::test]
     async fn close_checks_channel_and_stops_before_killing_a_restarted_pane() {
         let (stream, mut peer) = tokio::io::duplex(8192);
-        let mut link = Link {
-            stream,
-            session: Session::default(),
-        };
+        let mut link = Link::new(stream);
         let server = async {
             handshake(&mut peer).await;
             let shell = |id, created, state| {
@@ -1326,10 +1490,7 @@ mod tests {
     #[tokio::test]
     async fn new_tab_opens_beside_the_source_in_the_focused_panes_directory() {
         let (stream, mut peer) = tokio::io::duplex(8192);
-        let mut link = Link {
-            stream,
-            session: Session::default(),
-        };
+        let mut link = Link::new(stream);
         let server = async {
             handshake(&mut peer).await;
             let shell = |id| {
@@ -1408,10 +1569,7 @@ mod tests {
     #[tokio::test]
     async fn create_workspace_without_a_pane_preserves_the_empty_desktop_space() {
         let (stream, mut peer) = tokio::io::duplex(8192);
-        let mut link = Link {
-            stream,
-            session: Session::default(),
-        };
+        let mut link = Link::new(stream);
         let server = async {
             handshake(&mut peer).await;
             let old = json!({"id":"old","tabs":[],"folder":"/old"});
@@ -1502,10 +1660,7 @@ mod tests {
     #[tokio::test]
     async fn first_connection_adopts_a_shell_started_during_home_lookup() {
         let (stream, mut peer) = tokio::io::duplex(8192);
-        let mut link = Link {
-            stream,
-            session: Session::default(),
-        };
+        let mut link = Link::new(stream);
         let server = async {
             handshake(&mut peer).await;
             let shell = json!({"address":"t1","labels":{},"argv":["sh"],"cwd":"/tmp",
@@ -1567,13 +1722,185 @@ mod tests {
         tokio::join!(client, server);
     }
 
+    async fn reply(peer: &mut tokio::io::DuplexStream, id: &serde_json::Value, body: serde_json::Value) {
+        let mut reply = json!({"jsonrpc":"2.0","id":id});
+        if let Some(kind) = body.get("error_kind") {
+            reply["error"] = json!({"code":-32000,"message":kind,"data":{"kind":kind}});
+        } else {
+            reply["result"] = body;
+        }
+        peer.write_all(
+            &Frame {
+                channel: 0,
+                kind: Kind::Data,
+                payload: reply.to_string().into_bytes(),
+            }
+            .encode()
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn expect(peer: &mut tokio::io::DuplexStream, method: &str) -> serde_json::Value {
+        let request = next_request(peer).await;
+        assert_eq!(request["method"], method);
+        request
+    }
+
+    #[tokio::test]
+    async fn delivery_types_into_the_chosen_agent_without_blocking_other_calls() {
+        let (stream, mut peer) = tokio::io::duplex(65536);
+        let mut link = Link::new(stream);
+        let terminal = |id, argv: &str, created| {
+            json!({"address":id,"labels":{},"argv":[argv],"cwd":"/tmp",
+                "state":"live","created_ms":created,"screen":"exact","cols":80,"rows":24})
+        };
+        let shell = terminal("a", "sh", 1);
+        let agent = terminal("b", "claude", 1);
+        let doc = json!({"version":4,"value":{"spaces":[
+            {"id":"work","tabs":[{"id":"t1","root":{"id":"one","content":{"terminal":"a"}}}]},
+            {"id":"ai","tabs":[{"id":"t2","root":{"id":"two","content":{"terminal":"b"}}}]}
+        ]}});
+        let server = async {
+            handshake(&mut peer).await;
+            let r = expect(&mut peer, "events.subscribe").await;
+            reply(&mut peer, &r["id"], json!({"channel":1,"seq":0,"terminals":[shell, agent]})).await;
+            let r = expect(&mut peer, "doc.get").await;
+            reply(&mut peer, &r["id"], doc.clone()).await;
+            let r = expect(&mut peer, "terminal.attach").await;
+            assert_eq!(r["params"]["terminal"], "a");
+            reply(&mut peer, &r["id"], json!({"channel":2,"terminal":shell})).await;
+
+            // Sent, while an unrelated call runs before the reply arrives.
+            let r = expect(&mut peer, "terminal.get").await;
+            assert_eq!(r["params"]["terminal"], "b");
+            reply(&mut peer, &r["id"], agent.clone()).await;
+            let send = expect(&mut peer, "terminal.send").await;
+            assert_eq!(send["params"]["terminal"], "b");
+            assert_eq!(send["params"]["text"], "fix the build");
+            assert!(send["params"].get("force").is_none());
+            let r = expect(&mut peer, "doc.get").await;
+            reply(&mut peer, &send["id"], json!({"turn":3})).await;
+            reply(&mut peer, &r["id"], doc.clone()).await;
+
+            // Blocked agents are refused by Herdr.
+            let r = expect(&mut peer, "terminal.get").await;
+            reply(&mut peer, &r["id"], agent.clone()).await;
+            let r = expect(&mut peer, "terminal.send").await;
+            reply(&mut peer, &r["id"], json!({"error_kind":"blocked"})).await;
+
+            // A terminal restarted under the same address is never typed into.
+            let r = expect(&mut peer, "terminal.get").await;
+            reply(&mut peer, &r["id"], terminal("b", "claude", 9)).await;
+
+            // A reply after the delivery timed out is swallowed.
+            let r = expect(&mut peer, "terminal.get").await;
+            reply(&mut peer, &r["id"], agent.clone()).await;
+            let late = expect(&mut peer, "terminal.send").await;
+            let r = expect(&mut peer, "doc.get").await;
+            reply(&mut peer, &late["id"], json!({"turn":4})).await;
+            reply(&mut peer, &r["id"], doc.clone()).await;
+        };
+        let client = async {
+            let size = PtySize {
+                cols: 80,
+                rows: 24,
+                width: 640,
+                height: 384,
+            };
+            let mut viewer = Viewer::new(&mut link, size, None, Some(Focus::default()))
+                .await
+                .unwrap();
+            let target = Focus {
+                space: "ai".into(),
+                tab: "t2".into(),
+                pane: "two".into(),
+                terminal: "b".into(),
+                created: 1,
+            };
+            let outcome = |viewer: &mut Viewer| {
+                std::mem::take(&mut viewer.delivered)
+                    .into_iter()
+                    .map(|d| (d.nonce, d.ok, d.reason))
+                    .collect::<Vec<_>>()
+            };
+
+            viewer
+                .deliver(&mut link, target.clone(), "fix the build".into(), "n1".into())
+                .await
+                .unwrap();
+            assert!(outcome(&mut viewer).is_empty());
+            viewer.fetch(&mut link).await.unwrap();
+            assert!(viewer.settle_deliveries(&mut link).await.unwrap());
+            assert_eq!(outcome(&mut viewer), [("n1".into(), true, "sent")]);
+            assert!(!viewer.settle_deliveries(&mut link).await.unwrap());
+
+            viewer
+                .deliver(&mut link, target.clone(), "again".into(), "n2".into())
+                .await
+                .unwrap();
+            while viewer.deliveries.len() == 1 {
+                link.receive().await.unwrap();
+                viewer.settle_deliveries(&mut link).await.unwrap();
+            }
+            assert_eq!(outcome(&mut viewer), [("n2".into(), false, "blocked")]);
+
+            let stale = Focus {
+                created: 2,
+                ..target.clone()
+            };
+            let shell_pane = Focus {
+                space: "work".into(),
+                tab: "t1".into(),
+                pane: "one".into(),
+                terminal: "a".into(),
+                created: 1,
+            };
+            for (focus, text, nonce) in [
+                (stale, "x", "n3"),
+                (shell_pane, "x", "n4"),
+                (target.clone(), "", "n5"),
+            ] {
+                viewer
+                    .deliver(&mut link, focus, text.into(), nonce.into())
+                    .await
+                    .unwrap();
+            }
+            viewer
+                .deliver(&mut link, target.clone(), "x".into(), "n6".into())
+                .await
+                .unwrap();
+            assert_eq!(
+                outcome(&mut viewer),
+                [
+                    ("n3".into(), false, "unavailable"),
+                    ("n4".into(), false, "unavailable"),
+                    ("n5".into(), false, "rejected"),
+                    ("n6".into(), false, "unavailable"),
+                ]
+            );
+
+            viewer
+                .deliver(&mut link, target, "late".into(), "n7".into())
+                .await
+                .unwrap();
+            for delivery in viewer.deliveries.values_mut() {
+                delivery.deadline = Instant::now();
+            }
+            assert!(viewer.settle_deliveries(&mut link).await.unwrap());
+            assert_eq!(outcome(&mut viewer), [("n7".into(), false, "unknown")]);
+            assert!(link.background.is_empty());
+            viewer.fetch(&mut link).await.unwrap();
+            assert!(!viewer.settle_deliveries(&mut link).await.unwrap());
+        };
+        tokio::join!(client, server);
+    }
+
     #[tokio::test]
     async fn close_with_attach_reply_only_retires_that_channel() {
         let (stream, _peer) = tokio::io::duplex(1024);
-        let mut link = Link {
-            stream,
-            session: Session::default(),
-        };
+        let mut link = Link::new(stream);
         let hello = json!({"jsonrpc":"2.0","id":0,"result":{
             "generation":1,"version":"0.1.22","framed":true,
             "core":{"id":"a","name":"test"},"methods":METHODS,"features":[]

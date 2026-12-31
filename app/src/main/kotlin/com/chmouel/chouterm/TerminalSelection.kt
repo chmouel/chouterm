@@ -118,8 +118,12 @@ internal class TerminalSelection(
     }
 
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-        for ((i, title) in listOf("Copy", "Share", "Paste", "More").withIndex()) {
-            menu.add(Menu.NONE, i + 1, i, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        val items = listOfNotNull(COPY to "Copy", SHARE to "Share", (SEND to "Send to…").takeIf { view.hasAgents() },
+            PASTE to "Paste", MORE to "More")
+        for ((order, item) in items.withIndex()) {
+            // More drops into the overflow first when the floating toolbar runs out of room.
+            menu.add(Menu.NONE, item.first, order, item.second).setShowAsAction(
+                if (item.first == MORE) MenuItem.SHOW_AS_ACTION_IF_ROOM else MenuItem.SHOW_AS_ACTION_ALWAYS)
         }
         return true
     }
@@ -132,26 +136,34 @@ internal class TerminalSelection(
 
     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
         when (item.itemId) {
-            1, 2 -> {
+            COPY, SHARE, SEND -> {
                 val range = start..end
-                val share = item.itemId == 2
+                val id = item.itemId
                 session.query({ selectedText(range.first, range.last, cols) }) { text ->
                     if (view.selection !== this) return@query
                     finish()
-                    actions.export(text, share)
+                    if (id == SEND) actions.sendToAgent(text) else actions.export(text, id == SHARE)
                 }
             }
-            3 -> {
+            PASTE -> {
                 finish()
                 actions.paste()
             }
-            4 -> {
+            MORE -> {
                 finish()
                 actions.menu(line, link)
             }
             else -> return false
         }
         return true
+    }
+
+    private companion object {
+        const val COPY = 1
+        const val SHARE = 2
+        const val PASTE = 3
+        const val MORE = 4
+        const val SEND = 5
     }
 
     private fun x(at: Int, after: Boolean) = (at % cols + if (after) 1 else 0) * cw

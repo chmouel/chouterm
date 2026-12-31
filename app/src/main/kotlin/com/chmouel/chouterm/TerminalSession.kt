@@ -70,6 +70,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     val state = MutableStateFlow<ShellState>(ShellState.Connecting)
     @Volatile var onAlert: ((AlertSource, AlertTarget, String, String, String, Int) -> Unit)? = null
     @Volatile var onClosed: ((Long) -> Unit)? = null
+    @Volatile var onDelivery: ((CoreDelivery) -> Unit)? = null
     @Volatile private var closed = false
     @Volatile private var reader: Thread? = null
     @Volatile private var appearance: Appearance? = null
@@ -279,6 +280,19 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         }
     }
 
+    val canDeliver get() = active && host.core && !host.rex
+
+    // Herdr types into the agent's terminal by address and refuses a restarted one.
+    // Returns the nonce the delivery outcome will carry, or null if nothing was sent.
+    fun deliver(target: CoreFocus, text: String): String? {
+        if (!canDeliver || text.isEmpty()) return null
+        if (layout.value?.resolveTerminal(target.terminal, target.created)?.pane?.agent == null) return null
+        val nonce = java.util.UUID.randomUUID().toString()
+        val command = org.json.JSONObject().put("deliver", target.json()).put("text", text).put("nonce", nonce).toString()
+        if (!worker.post { if (!SshNative.select(id, command)) end() }) return null
+        return nonce
+    }
+
     fun moveTab(current: CoreLayout, source: CoreFocus, destination: String) {
         if (!canInput || !current.sameActionSource(layout.value)) return
         val command = org.json.JSONObject().put("source", source.json()).put("destination", destination)
@@ -418,6 +432,13 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
         layout.value = next
         if (next.focus != restoring?.focus) restoring = null
         if (reattached) state.compareAndSet(ShellState.Connecting, ShellState.Active)
+        if (packet.deliveries.isNotEmpty()) {
+            main.post {
+                if (closed) return@post
+                val callback = onDelivery ?: return@post
+                packet.deliveries.forEach(callback)
+            }
+        }
         val alerts = packet.alerts.filter { next.resolveTerminal(it.terminal, it.created) != null }
         if (alerts.isNotEmpty()) {
             main.post {

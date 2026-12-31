@@ -172,6 +172,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val popup by model.notifications.popup.collectAsState()
     val alertOpened by model.alertOpened.collectAsState()
     val uploadStatus by model.transfers.status.collectAsState()
+    val agentText by model.agentText.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
     var jump by remember(current, core?.channel, status) { mutableStateOf(false) }
     var searching by remember(current, core?.channel, status) { mutableStateOf(false) }
@@ -194,7 +195,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         (jump && current != null) ||
         (searching && current != null) ||
         (palette && core != null && status == ShellState.Active) ||
-        (snippets && current != null && status == ShellState.Active)
+        (snippets && current != null && status == ShellState.Active) ||
+        agentText != null
     val overlayOpen = current == null || fullScreenOpen || showing || terminalView?.pasteboardTarget != null
     SideEffect { model.setOverlayOpen(overlayOpen) }
     LaunchedEffect(current, focused, overlayOpen) {
@@ -223,6 +225,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             picking = false
             palette = false
             snippets = false
+            model.clearAgentSend()
             terminalView?.closeHints()
             terminalView?.closePasteboard()
         }
@@ -256,6 +259,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         if (searching && current != null) key(current, core?.channel) {
             HistorySearch(current) { searching = false }
         }
+        agentText?.let { text -> AgentPicker(model, current, text, model::clearAgentSend) }
         if (current == null && loaded) HostPicker(model, library, true, {}) { settings = true }
     else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .safeDrawingPadding().imePadding()) {
@@ -428,7 +432,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     TerminalView(context, session, library.appearance,
                         keyboardOverlap = { overlap.getBottom(density) },
                         changeSize = { size -> model.style(model.library.value.appearance.copy(size = size)) },
-                    ) { model.navigate(session, it) }
+                    ) { model.navigate(session, it) }.apply {
+                        hasAgents = model::hasAgentTargets
+                        sendToAgent = model::requestAgentSend
+                    }
                 }
                 DisposableEffect(view) {
                     terminalView = view
@@ -440,7 +447,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     if (fullScreenOpen || showing) view.closePasteboard()
                 }
                 if (pasteboardTarget != null) {
-                    PasteboardScreen(context.pasteboard, pasteboardTarget.current(model), view::closePasteboard) { text, confirm ->
+                    PasteboardScreen(context.pasteboard, pasteboardTarget.current(model), view::closePasteboard,
+                        sendToAgent = if (model.hasAgentTargets()) model::requestAgentSend else null) { text, confirm ->
                         if (pasteboardTarget.current(model)) view.pasteFromPasteboard(pasteboardTarget, text, confirm)
                     }
                 }

@@ -95,6 +95,39 @@ class PasteboardScreenTest {
         }
     }
 
+    private fun assertSendToAgentUsesFullEntryFromListAndDetail() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val board = Pasteboard(AtomicFile(File(folder.root, "agent-history"))) { key }
+        val text = (1..12).joinToString("\n") { "Line $it: synthetic agent prompt" } + "\n"
+        board.copy(text)
+        runBlocking { withTimeout(5000) { board.entries.first { it.size == 1 } } }
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val sent = mutableListOf<String>()
+            val hasAgents = mutableStateOf(true)
+            activity.setContent {
+                ChouTheme(false) {
+                    PasteboardScreen(board, false, {},
+                        sendToAgent = if (hasAgents.value) { value -> sent += value } else null) { _, _ ->
+                        fail("Sending to an agent must not paste into the original pane")
+                    }
+                }
+            }
+            waitUntil("pasteboard dialog") { ShadowDialog.getLatestDialog()?.isShowing == true }
+            val root = ShadowDialog.getLatestDialog().window!!.decorView
+            waitUntil("entry send action") { nodes(root).any { label(it) == "Send to agent" } }
+            nodes(root).first { label(it) == "Send to agent" }.config[SemanticsActions.OnClick].action!!()
+            assertEquals(listOf(text), sent)
+            nodes(root).first { label(it) == "View full text" }.config[SemanticsActions.OnClick].action!!()
+            waitUntil("entry detail") { nodes(root).any { label(it) == "Paste into terminal" } }
+            assertTrue(nodes(root).any { label(it) == "Paste into terminal" && SemanticsProperties.Disabled in it.config })
+            nodes(root).first { label(it) == "Send to agent" }.config[SemanticsActions.OnClick].action!!()
+            assertEquals(listOf(text, text), sent)
+            hasAgents.value = false
+            waitUntil("send action hidden without agents") { nodes(root).none { label(it) == "Send to agent" } }
+        }
+    }
+
     @Test fun multilineSearchAndConfirmationRetainBrowsingState() {
         val key = KeyGenerator.getInstance("AES").generateKey()
         val board = Pasteboard(AtomicFile(File(folder.root, "history"))) { key }
@@ -111,7 +144,7 @@ class PasteboardScreenTest {
             val canPaste = mutableStateOf(true)
             activity.setContent {
                 ChouTheme(false) {
-                    PasteboardScreen(board, canPaste.value, {}) { value, confirm -> confirm { sent = value } }
+                    PasteboardScreen(board, canPaste.value, {}, sendToAgent = null) { value, confirm -> confirm { sent = value } }
                 }
             }
             waitUntil("pasteboard dialog") { ShadowDialog.getLatestDialog()?.isShowing == true }
@@ -169,5 +202,6 @@ class PasteboardScreenTest {
             assertNull(sent)
         }
         assertFormCopiesStayOutOfHistory()
+        assertSendToAgentUsesFullEntryFromListAndDetail()
     }
 }

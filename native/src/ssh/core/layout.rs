@@ -235,6 +235,21 @@ impl Layout {
         self.current().is_some_and(|s| s.shared)
     }
 
+    pub fn has_agent(&self, target: &Focus) -> bool {
+        self.spaces
+            .iter()
+            .filter(|s| s.id == target.space)
+            .flat_map(|s| &s.tabs)
+            .filter(|t| t.id == target.tab)
+            .flat_map(|t| &t.panes)
+            .any(|p| {
+                p.id == target.pane
+                    && p.terminal == target.terminal
+                    && p.created == target.created
+                    && p.agent.is_some()
+            })
+    }
+
     pub fn contains(&self, target: &Focus) -> bool {
         let Some(space) = self.spaces.iter().find(|s| s.id == target.space) else {
             return false;

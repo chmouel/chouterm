@@ -22,6 +22,42 @@ class CoreLayoutTest {
     """.trimIndent()
     private val layout = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
 
+    @Test fun agentsSpanEveryWorkspaceAndDeliveriesDecode() {
+        assertEquals(listOf("t2", "t3"), layout.agents.map { it.pane.terminal })
+        assertEquals(listOf("Work", "Personal"), layout.agents.map { it.workspace })
+        assertTrue(CoreLayout.decodePacket(byteArrayOf(0) + packet.toByteArray()).deliveries.isEmpty())
+        val withOutcome = packet.removeSuffix("}") +
+            ""","deliveries":[{"nonce":"n1","ok":true,"reason":"sent"},{"nonce":"n2","ok":false,"reason":"blocked"}]}"""
+        val deliveries = CoreLayout.decodePacket(byteArrayOf(0) + withOutcome.toByteArray()).deliveries
+        assertEquals(listOf(CoreDelivery("n1", "sent"), CoreDelivery("n2", "blocked")), deliveries)
+        assertEquals(listOf(true, false), deliveries.map { it.sent })
+    }
+
+    @Test fun deliveryOnlyTargetsALiveAgentOnAHerdrHost() {
+        val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr)
+        val session = TerminalSession(host)
+        session.layout.value = layout
+        val agent = layout.agents.first().focus
+        assertNull(session.deliver(agent, "hello"))
+        session.state.value = ShellState.Active
+        assertTrue(session.canDeliver)
+        assertEquals(listOf("t2", "t3"), session.agentTargets().map { it.pane.terminal })
+        assertNull(session.deliver(layout.focus!!, "hello"))
+        assertNull(session.deliver(agent.copy(created = 99), "hello"))
+        assertNull(session.deliver(agent, ""))
+        val rex = TerminalSession(host.copy(backend = Backend.Rex))
+        rex.layout.value = layout
+        rex.state.value = ShellState.Active
+        assertTrue(rex.agentTargets().isEmpty())
+        assertNull(rex.deliver(agent, "hello"))
+    }
+
+    @Test fun onlyNonWhitespaceControlsCountAsRisky() {
+        assertFalse(hasRiskyControl("line one\nline two\r\n\tindented"))
+        assertTrue(hasRiskyControl("rm -rf\u001b[201~"))
+        assertTrue(hasRiskyControl("a\u0003b"))
+    }
+
     @Test fun tabPathUsesFocusThenTheLastSurvivingPane() {
         val tab = layout.tabs.single()
         val remembered = layout.target(tab, tab.panes.last())

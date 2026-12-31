@@ -19,9 +19,14 @@ internal data class CoreAlert(
     }
 }
 
+internal data class CoreDelivery(val nonce: String, val reason: String) {
+    val sent get() = reason == "sent"
+}
+
 internal data class CorePacket(
     val layout: CoreLayout,
     val alerts: List<CoreAlert>,
+    val deliveries: List<CoreDelivery> = emptyList(),
 )
 
 internal data class CorePane(val id: String, val terminal: String, val title: String, val created: Long,
@@ -66,6 +71,8 @@ internal data class CoreLayout(
     val current = spaces.find { it.id == space }
     val tabs get() = current?.tabs.orEmpty()
     val shared get() = current?.shared == true
+
+    val agents get() = spaces.flatMap { space -> space.destinations.filter { it.pane.agent != null } }
 
     val moveTargets = if (shared) (spaces + emptySpaces).filter { it.shared && it.id != space } else emptyList()
 
@@ -144,7 +151,12 @@ internal data class CoreLayout(
                     message = item.optString("message"),
                 )
             }
-            return CorePacket(coreLayout, alerts)
+            val deliveriesArray = root.optJSONArray("deliveries")
+            val deliveries = if (deliveriesArray == null) emptyList() else List(deliveriesArray.length()) { i ->
+                val item = deliveriesArray.getJSONObject(i)
+                CoreDelivery(item.getString("nonce"), item.getString("reason"))
+            }
+            return CorePacket(coreLayout, alerts, deliveries)
         }
     }
 }

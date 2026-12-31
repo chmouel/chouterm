@@ -32,7 +32,7 @@ You can change or disable these defaults in **Settings** under **Gestures**.
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |
 | Pinch | Change the font size |
-| Long-press text | Select text to copy or share |
+| Long-press text | Select text to copy, share or send to an agent |
 | Hold a tab and drag | Reorder tabs |
 | Long-press a tab | Copy its path, close it or move it to another workspace |
 | Tap the active split tab | Choose a pane |

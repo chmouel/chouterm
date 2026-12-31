@@ -616,6 +616,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
             | Selection::Transfer {
                 channel, version, ..
             } => (*channel, *version),
+            // Rex has no way to type into a pane other than the attached one.
+            Selection::Deliver { .. } => return Err(Failure::Rex),
         };
         if channel != self.channel() || version != self.layout.version {
             return Err(Failure::Rex);
