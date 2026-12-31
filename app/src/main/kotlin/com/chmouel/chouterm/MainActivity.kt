@@ -391,15 +391,27 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 ShellState.Connecting, ShellState.Reconnecting -> {
                     if (state == ShellState.Reconnecting || current.restoring != null) {
                         val network by model.network.collectAsState()
-                        Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (network == null) "Waiting for a network…" else "Reconnecting to ${current.host.name}…",
-                                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (network != null) TextButton(onClick = { model.reconnect(current) }) { Text("Retry") }
-                            TextButton(onClick = { model.close(current) }) { Text("Disconnect") }
+                        val colors = MaterialTheme.colorScheme
+                        Row(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(start = 12.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                                Text(if (network == null) "Waiting for a network…" else "Reconnecting…",
+                                    color = colors.onSurface, style = MaterialTheme.typography.labelLarge)
+                                Text(current.host.name, color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (network != null) FilledTonalButton(onClick = { model.reconnect(current) },
+                                contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Retry") }
+                            TextButton(onClick = { model.close(current) },
+                                colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant)) {
+                                Text("Disconnect")
+                            }
                         }
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 is ShellState.Ended -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(state.message, Modifier.weight(1f).padding(10.dp), color = MaterialTheme.colorScheme.error)
