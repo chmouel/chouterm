@@ -633,6 +633,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     WheelBuiltin.Upload -> pickFile(UploadSource.Files, target)
                     WheelBuiltin.Hosts -> hosts = true
                     WheelBuiltin.Keyboard -> view.press(target, "keyboard", keyboardLayout.prefix)
+                    WheelBuiltin.Dictate -> wheelKeyHandler?.invoke(KeyAction.Control("dictate"))
                     WheelBuiltin.Snippets -> snippets = true
                     WheelBuiltin.NextTab -> model.navigate(current, "next_tab")
                     WheelBuiltin.NextPane -> model.navigate(current, "next_pane")

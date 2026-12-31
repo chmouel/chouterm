@@ -12,6 +12,7 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
     Hosts("Hosts", "M5 3H19Q22 3 22 6V8Q22 11 19 11H5Q2 11 2 8V6Q2 3 5 3Z M6 7H6.1 M18 7H18.1 " +
         "M5 14H19Q22 14 22 17V18Q22 21 19 21H5Q2 21 2 18V17Q2 14 5 14Z M6 17.5H6.1 M18 17.5H18.1"),
     Keyboard("Keyboard", keyboardIcon),
+    Dictate("Dictate", keyIcon("dictate")!!),
     Snippets("Snippets", keyIcon("snippets")!!),
     NextTab("Next tab", keyIcon("next_tab")!!),
     NextPane("Next pane", keyIcon("next_pane")!!),
@@ -57,6 +58,7 @@ internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: Tool
         val Upload = WheelAction(WheelBuiltin.Upload)
         val Hosts = WheelAction(WheelBuiltin.Hosts)
         val Keyboard = WheelAction(WheelBuiltin.Keyboard)
+        val Dictate = WheelAction(WheelBuiltin.Dictate)
         val Snippets = WheelAction(WheelBuiltin.Snippets)
         val NextTab = WheelAction(WheelBuiltin.NextTab)
         val NextPane = WheelAction(WheelBuiltin.NextPane)

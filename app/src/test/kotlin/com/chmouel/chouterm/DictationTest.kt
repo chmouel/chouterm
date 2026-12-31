@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertIsOn
@@ -38,6 +39,19 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34])
 class DictationTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun wheelPickerAssignsDictationWithoutAMicrophoneKey() {
+        var wheel = defaultWheel
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            controller.get().setContent {
+                WheelPicker(defaultWheel, 3, KeyboardLayout.defaultWithoutMic, emptyList(), hostColors[0],
+                    save = { wheel = it }, dismiss = {})
+            }
+            compose.onNodeWithText("Dictate").performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals(defaultWheel.toMutableList().apply { set(3, WheelAction.Dictate) }, wheel)
+        }
+    }
 
     @Test fun microphoneReleasesExclusiveFocusEvenWhenCancelled() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
