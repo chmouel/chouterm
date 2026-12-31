@@ -120,6 +120,13 @@ impl Terminal {
                 GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                 reply as *const c_void,
             ))?;
+            // Ghostty's default byte limit evicts history well before the line limit.
+            let scrollback = 64 * 1024 * 1024usize;
+            check(ghostty_terminal_set(
+                t.term,
+                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+                (&raw const scrollback).cast(),
+            ))?;
             let continuation = 64 * 1024usize;
             check(ghostty_terminal_set(
                 t.term,
@@ -534,15 +541,6 @@ mod tests {
     #[test]
     fn restored_scrollback_survives_until_user_limit_is_applied() {
         let mut t = Terminal::new(80, 24).unwrap();
-        let limit = 64 * 1024 * 1024usize;
-        unsafe {
-            check(ghostty_terminal_set(
-                t.term,
-                GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-                (&raw const limit).cast(),
-            ))
-            .unwrap();
-        }
         t.configure(false, GHOSTTY_CURSOR_STYLE_BLOCK, 50_000)
             .unwrap();
         t.write(&b"line\r\n".repeat(18_000));

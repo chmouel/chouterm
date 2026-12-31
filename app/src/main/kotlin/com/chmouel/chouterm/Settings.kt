@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
@@ -43,24 +44,25 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             ListItem(headlineContent = { Text("Font") },
                 supportingContent = { Text(fonts[if (style.systemFont) 1 else 0]) },
                 modifier = Modifier.clickable { choosingFont = true })
-            ListItem(headlineContent = { Text("Font size") }, trailingContent = { Text("${size.roundToInt()} sp") },
+            ListItem(headlineContent = { Text("Font size") },
+                trailingContent = { TextButton(onClick = { page = "size" }) { Text("${size.roundToInt()} sp") } },
                 supportingContent = {
-                    Slider(size, { size = it }, valueRange = 9f..22f, steps = 12,
+                    Slider(size, { size = it }, valueRange = fontSizes.first.toFloat()..fontSizes.last.toFloat(),
+                        steps = fontSizes.last - fontSizes.first - 1,
                         onValueChangeFinished = { apply(style.copy(size = size.roundToInt())) })
                 })
+            Link("Line height", "${style.lineHeightPercent}%") { page = "height" }
             val mono = remember { FontFamily(Font(R.font.jetbrains_mono_nerd_regular)) }
             Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium,
                 color = if (style.light) Color(0xfffafafa) else Color(0xff101318)) {
-                Text("~/src $ ssh build.local", Modifier.padding(16.dp),
+                Text("~/src $ ssh build.local\nbuild ~ $ ", Modifier.padding(16.dp),
                     color = if (style.light) Color(0xff1f2328) else Color(0xffdee3e9),
-                    fontFamily = if (style.systemFont) FontFamily.Monospace else mono, fontSize = size.roundToInt().sp)
+                    fontFamily = if (style.systemFont) FontFamily.Monospace else mono, fontSize = size.roundToInt().sp,
+                    lineHeight = (1.3f * style.lineHeightPercent / 100).em)
             }
             Section("Terminal")
             Choice("Cursor", listOf("Bar", "Block", "Line"), style.cursor) { apply(style.copy(cursor = it)) }
-            val history = listOf(1000, 10000, 50000)
-            Choice("Scrollback lines", history.map { "${it / 1000}k" }, history.indexOf(style.history)) {
-                apply(style.copy(history = history[it]))
-            }
+            Link("Scrollback lines", style.history.toString()) { page = "history" }
             Choice("Resize terminal for keyboard", KeyboardResize.entries.map { it.name }, style.keyboardResize.ordinal) {
                 apply(style.copy(keyboardResize = KeyboardResize.entries[it]))
             }
@@ -100,6 +102,16 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         }
     }
     when (page) {
+        "size" -> NumberDialog("Font size (sp)", style.size, fontSizes, listOf(10, 14, 18), { page = "" }) {
+            size = it.toFloat()
+            apply(style.copy(size = it))
+        }
+        "height" -> NumberDialog("Line height (%)", style.lineHeightPercent, lineHeights, listOf(100, 125, 150), { page = "" }) {
+            apply(style.copy(lineHeightPercent = it))
+        }
+        "history" -> NumberDialog("Scrollback lines", style.history, scrollbackLines, listOf(1000, 10000, 50000), { page = "" }) {
+            apply(style.copy(history = it))
+        }
         "gestures" -> GestureSettings(library, model::gestures, model::wheel,
             hostColors[model.selected.collectAsState().value?.host?.color ?: 0]) { page = "" }
         "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
@@ -126,6 +138,30 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             }
         }
     }, confirmButton = { TextButton(onClick = { choosingFont = false }) { Text("Cancel") } })
+}
+
+@Composable
+private fun NumberDialog(title: String, initial: Int, range: IntRange, presets: List<Int>, dismiss: () -> Unit, save: (Int) -> Unit) {
+    var input by rememberSaveable { mutableStateOf(initial.toString()) }
+    val value = input.toIntOrNull()?.takeIf { it in range }
+    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            OutlinedTextField(input, { if (it.all(Char::isDigit)) input = it },
+                Modifier.fillMaxWidth(), label = { Text(title) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = value == null, supportingText = { Text("Enter ${range.first}–${range.last}") })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (preset in presets) {
+                    FilterChip(value == preset, { input = preset.toString() }, { Text(preset.toString()) })
+                }
+            }
+        }
+    }, confirmButton = {
+        Button(enabled = value != null, onClick = {
+            value?.let(save)
+            dismiss()
+        }) { Text("Save") }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 @Composable

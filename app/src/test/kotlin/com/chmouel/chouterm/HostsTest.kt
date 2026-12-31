@@ -147,6 +147,15 @@ class HostsTest {
         assertEquals(defaultWheel, store.load().wheel)
     }
 
+    @Test fun customTerminalMeasurementsSurviveReload() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        for (style in listOf(Appearance(size = 7, history = 375, lineHeightPercent = 115),
+                Appearance(size = 28, history = 75432, lineHeightPercent = 160))) {
+            store.save(Library(appearance = style))
+            assertEquals(style, store.load().appearance)
+        }
+    }
+
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val second = host.copy(id = "second", user = "other", encrypted = "other fixture", backend = Backend.Herdr,

@@ -50,6 +50,10 @@ internal data class Profile(
     val identity get() = JSONArray(listOf(id, address, port, user)).toString().toByteArray()
 }
 
+internal val fontSizes = 6..36
+internal val scrollbackLines = 1..100_000
+internal val lineHeights = 100..200
+
 internal data class Appearance(
     val systemFont: Boolean = false,
     val size: Int = 14,
@@ -57,6 +61,7 @@ internal data class Appearance(
     val cursor: Int = 1,
     val history: Int = 10000,
     val keyboardResize: KeyboardResize = KeyboardResize.Auto,
+    val lineHeightPercent: Int = 100,
 )
 
 internal enum class KeyProtection(val label: String) {
@@ -129,9 +134,10 @@ internal class Hosts(private val context: Context) {
                 .takeUnless { layout -> layout == KeyboardLayout.defaultWithoutMic }
         } ?: KeyboardLayout.default
         return Library(hosts, data.optString("autoConnect"), Appearance(
-            data.getBoolean("systemFont"), data.getInt("size").coerceIn(9, 22), data.getBoolean("light"),
-            data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(1000, 50000),
+            data.getBoolean("systemFont"), data.getInt("size").coerceIn(fontSizes), data.getBoolean("light"),
+            data.getInt("cursor").coerceIn(0, 2), data.getInt("history").coerceIn(scrollbackLines),
             KeyboardResize.entries.find { it.name == data.optString("keyboardResize") } ?: KeyboardResize.Auto,
+            data.optInt("lineHeightPercent", 100).coerceIn(lineHeights),
         ), List(keys.length()) {
             val row = keys.getJSONObject(it)
             val id = row.getString("id")
@@ -181,7 +187,8 @@ internal class Hosts(private val context: Context) {
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("systemFont", systemFont).put("size", size).put("light", light)
-                .put("cursor", cursor).put("history", history).put("keyboardResize", keyboardResize.name).toString()
+                .put("cursor", cursor).put("history", history).put("keyboardResize", keyboardResize.name)
+                .put("lineHeightPercent", lineHeightPercent).toString()
         }
         context.settings.edit {
             it[libraryKey] = value

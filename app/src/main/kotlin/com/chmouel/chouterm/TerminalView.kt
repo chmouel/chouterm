@@ -91,7 +91,7 @@ internal class TerminalView(
     private var images: TerminalImages? = null
     private val preferredCellWidth = ink.measureText("M").roundToInt()
     private var cellWidth = preferredCellWidth
-    private val minCellHeight = ceil(ink.descent() - ink.ascent()).toInt()
+    private val minCellHeight = ceil((ink.descent() - ink.ascent()) * (style.lineHeightPercent / 100f)).toInt()
     private var cellHeight = minCellHeight
     private var baseline = 0f
     private val viewport = KeyboardViewport {
@@ -1295,7 +1295,7 @@ internal class TerminalView(
             if (zooming && canInspect()) {
                 focusX = detector.focusX
                 focusY = detector.focusY
-                previewSize = (previewSize * detector.scaleFactor).coerceIn(9f, 22f)
+                previewSize = (previewSize * detector.scaleFactor).coerceIn(fontSizes.first.toFloat(), fontSizes.last.toFloat())
                 invalidate()
             }
             return true
