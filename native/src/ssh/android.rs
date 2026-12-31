@@ -422,6 +422,7 @@ mod tests {
             Auth::Password(String::new()),
             size,
             None,
+            String::new(),
         ));
         let _peer = timeout(Duration::from_secs(2), listener.accept())
             .await
