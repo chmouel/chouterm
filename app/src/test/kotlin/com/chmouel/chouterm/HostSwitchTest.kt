@@ -323,43 +323,6 @@ class HostSwitchTest {
     }
 
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun threeFingerSwipeDispatchesNextAgentFromTheTerminal() {
-        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val info = ReflectionHelpers.getField<Any>(activity.window.decorView, "mAttachInfo")
-            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
-            controller.windowFocusChanged(true)
-            val session = open(first)
-            val actions = mutableListOf<String>()
-            val view = TerminalView(activity, session, Appearance(systemFont = true), { 0 }, {}, actions::add)
-            activity.setContentView(view)
-            view.layout(0, 0, 360, 500)
-            view.bind(7, false, defaultGestures)
-            Shadow.extract<TestSession>(session).output('x', 7)
-
-            var time = SystemClock.uptimeMillis()
-            fun touch(action: Int, xs: List<Float>) {
-                time += 10
-                val props = xs.indices.map { index -> MotionEvent.PointerProperties().apply { id = index + 3 } }.toTypedArray()
-                val coords = xs.map { x -> MotionEvent.PointerCoords().apply { this.x = x; y = 120f } }.toTypedArray()
-                val event = MotionEvent.obtain(time - 10, time, action, xs.size, props, coords,
-                    0, 0, 1f, 1f, 0, 0, 0, 0)
-                view.onTouchEvent(event)
-                event.recycle()
-            }
-            touch(MotionEvent.ACTION_DOWN, listOf(300f))
-            touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(300f, 400f))
-            touch(MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(300f, 400f, 500f))
-            touch(MotionEvent.ACTION_MOVE, listOf(200f, 300f, 400f))
-            touch(MotionEvent.ACTION_POINTER_UP or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(200f, 300f, 400f))
-            touch(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), listOf(200f, 300f))
-            touch(MotionEvent.ACTION_UP, listOf(200f))
-
-            assertEquals(listOf("next_agent"), actions)
-        }
-    }
-
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun returningShowsOnlyTheSelectedSessionsCachedScreenUntilFreshOutputArrives() {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val activity = controller.get()

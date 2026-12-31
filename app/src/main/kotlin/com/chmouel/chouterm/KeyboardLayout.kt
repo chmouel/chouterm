@@ -61,6 +61,12 @@ internal data class KeyboardLayout(
                 listOf(ToolbarKey(KeyAction.Literal("\u0003"), "^C"), ToolbarKey(namedAction("snippets")), ToolbarKey(namedAction("paste"))),
         ))
 
+        val sshDefault = default.copy(rows = default.rows.map { row ->
+            row.map { key ->
+                if ((key.action as? KeyAction.Herdr)?.entry?.id == "prefix") ToolbarKey(namedAction("search")) else key
+            }
+        })
+
         fun parse(json: String, size: KeySize = KeySize.Normal, prefix: String = "ctrl+b"): KeyboardLayout {
             require(json.length <= 65536) { "Layout exceeds 64 KiB" }
             var resolved = prefix

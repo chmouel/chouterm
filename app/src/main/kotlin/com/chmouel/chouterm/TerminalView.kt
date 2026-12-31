@@ -64,45 +64,6 @@ internal class TwoFingerSwipe(down: MotionEvent, private val density: Float,
     }
 }
 
-internal class ThreeFingerSwipe(down: MotionEvent, private val density: Float,
-    private val bindings: Map<TerminalGesture, GestureAction> = defaultGestures) {
-    private val ids = IntArray(3) { down.getPointerId(it) }
-    private val startX = FloatArray(3) { down.getX(it) }
-    private val startY = FloatArray(3) { down.getY(it) }
-    var action: String? = null
-        private set
-
-    fun track(event: MotionEvent) {
-        if (event.pointerCount != 3) {
-            action = null
-            return
-        }
-        val dx = FloatArray(3)
-        val dy = FloatArray(3)
-        for (i in 0..2) {
-            val index = event.findPointerIndex(ids[i])
-            if (index !in 0..2) {
-                action = null
-                return
-            }
-            dx[i] = event.getX(index) - startX[i]
-            dy[i] = event.getY(index) - startY[i]
-        }
-        val meanX = (dx[0] + dx[1] + dx[2]) / 3f
-        val meanY = (dy[0] + dy[1] + dy[2]) / 3f
-        val cross = maxOf(abs(dy[0]), abs(dy[1]), abs(dy[2]))
-        val drift = maxOf(
-            abs(dx[0] - dx[1]), abs(dx[1] - dx[2]), abs(dx[0] - dx[2]),
-            abs(dy[0] - dy[1]), abs(dy[1] - dy[2]), abs(dy[0] - dy[2]),
-        )
-        val parallel = abs(meanX) > abs(meanY) &&
-            drift <= maxOf(16 * density, abs(meanX) * .6f) && abs(meanX) > 1.5f * cross
-        action = if (parallel && abs(meanX) >= 56 * density) {
-            bindings.getValue(TerminalGesture.ThreeHorizontal).command(meanX < 0)
-        } else null
-    }
-}
-
 internal class TerminalView(
     context: Context,
     private val session: TerminalSession,
@@ -1310,8 +1271,6 @@ internal class TerminalView(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var twoFingerTap: TwoFingerTap? = null
     private var twoFingerSwipe: TwoFingerSwipe? = null
-    private var threeFingerSwipe: ThreeFingerSwipe? = null
-    private var threeFingerActive = false
     private var focusX = 0f
     private var focusY = 0f
 
@@ -1319,8 +1278,6 @@ internal class TerminalView(
         zooming = false
         twoFingerTap = null
         twoFingerSwipe = null
-        threeFingerSwipe = null
-        threeFingerActive = false
         previewSize = style.size.toFloat()
         invalidate()
     }
@@ -1328,7 +1285,7 @@ internal class TerminalView(
     // Preview locally. Reflow the PTY only once, when both fingers are up.
     private val zoom = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            if (!zooming || !canInspect() || twoFingerSwipe?.swiping == true || threeFingerActive) return false
+            if (!zooming || !canInspect() || twoFingerSwipe?.swiping == true) return false
             twoFingerTap = null
             twoFingerSwipe = null
             return true
@@ -1420,42 +1377,32 @@ internal class TerminalView(
                     twoFingerTap = tap
                     twoFingerSwipe = TwoFingerSwipe(event, density, bindings)
                 }
-            } else if (event.pointerCount == 3 && zooming && !threeFingerActive) {
-                twoFingerSwipe = null
-                previewSize = style.size.toFloat()
-                invalidate()
-                threeFingerActive = true
-                threeFingerSwipe = ThreeFingerSwipe(event, density, bindings)
-            } else if (twoFingerSwipe?.swiping == true || threeFingerActive) {
+            } else if (twoFingerSwipe?.swiping == true) {
                 cancelZoom()
             } else twoFingerSwipe = null
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_UP -> {
-                if (event.pointerCount == 3) threeFingerSwipe?.track(event)
-                else if (event.pointerCount == 2 && !threeFingerActive) twoFingerSwipe?.track(event)
+                if (event.pointerCount == 2) twoFingerSwipe?.track(event)
             }
             MotionEvent.ACTION_CANCEL -> {
                 touches.cancel()
                 cancelZoom()
             }
         }
-        if (!threeFingerActive) zoom.onTouchEvent(event)
+        zoom.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP && zooming) {
-            val action = threeFingerSwipe?.action ?: twoFingerSwipe?.action
+            val action = twoFingerSwipe?.action
             val tap = twoFingerTap?.takeUnless { twoFingerSwipe?.swiping == true }
-            val wasThreeFinger = threeFingerActive
             twoFingerSwipe = null
-            threeFingerSwipe = null
-            threeFingerActive = false
             val size = previewSize.roundToInt()
             if (action != null) {
                 cancelZoom()
                 runGesture(action)
-            } else if (!wasThreeFinger && canInspect() && hasWindowFocus() && size != style.size) {
+            } else if (canInspect() && hasWindowFocus() && size != style.size) {
                 zooming = false
                 changeSize(size)
             } else {
                 cancelZoom()
-                if (tap != null && tap.paired && !wasThreeFinger) finishTap(tap)
+                if (tap != null && tap.paired) finishTap(tap)
             }
         }
         val handled = gestures.onTouchEvent(event)

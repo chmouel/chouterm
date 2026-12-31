@@ -98,3 +98,9 @@ internal fun parseWheelAction(value: Any?, fallback: WheelAction): WheelAction =
 
 internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction.Search,
     WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
+
+internal val sshDefaultWheel = listOf(WheelAction.NewTab, WheelAction.Keyboard, WheelAction.Search,
+    WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
+
+internal fun wheelFor(host: Profile, wheel: List<WheelAction>) =
+    if (!host.core && wheel == defaultWheel) sshDefaultWheel else wheel

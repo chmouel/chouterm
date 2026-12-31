@@ -71,25 +71,4 @@ class TwoFingerSwipeTest {
         }
     }
 
-    private fun threeEvent(x1: Float, x2: Float, x3: Float, dy: Float = 0f, reversed: Boolean = false): MotionEvent {
-        val ids = if (reversed) listOf(9, 7, 3) else listOf(3, 7, 9)
-        return MotionEvent.obtain(0, 10, MotionEvent.ACTION_MOVE, 3,
-            ids.map { MotionEvent.PointerProperties().apply { id = it } }.toTypedArray(),
-            ids.map { MotionEvent.PointerCoords().apply {
-                x = when (it) { 3 -> x1; 7 -> x2; else -> x3 }
-                y = when (it) { 3 -> 150f + dy; 7 -> 190f + dy; else -> 230f + dy }
-            } }.toTypedArray(), 0, 0, 1f, 1f, 0, 0, 0, 0)
-    }
-
-    @Test fun threeFingerHorizontalSwipesSwitchAgentsByDefault() {
-        val swipe = ThreeFingerSwipe(threeEvent(200f, 300f, 400f), 2f)
-        swipe.track(threeEvent(160f, 260f, 360f))
-        assertNull(swipe.action)
-        swipe.track(threeEvent(60f, 165f, 265f, 12f, reversed = true))
-        assertEquals("next_agent", swipe.action)
-        swipe.track(threeEvent(330f, 435f, 535f))
-        assertEquals("prev_agent", swipe.action)
-        swipe.track(threeEvent(200f, 300f, 400f, -150f))
-        assertNull(swipe.action)
-    }
 }

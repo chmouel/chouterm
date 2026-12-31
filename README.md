@@ -20,7 +20,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 ## Gestures
 
 <p align="center">
-  <img width="72%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/herdr-gestures.png" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.">
+  <img width="72%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/herdr-gestures.png" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to open the action wheel.">
   <img width="24%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/action-wheel.png" alt="Two-finger tap opens the action wheel, shown with Copy output selected">
 </p>
 
@@ -28,7 +28,6 @@ You can change or disable these defaults in **Settings** under **Gestures**.
 
 | Other gestures | What they do |
 | --- | --- |
-| Swipe left or right with three fingers | Switch between live agents on the current host |
 | Flick up or down | Scroll smoothly through long output. Tap to stop. |
 | Swipe down on the shortcut bar | Switch between your two rows and the Compact key bar |
 | Pinch | Change the font size |

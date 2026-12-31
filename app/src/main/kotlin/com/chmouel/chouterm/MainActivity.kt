@@ -231,7 +231,10 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     val primary = library.primaryKeyboard
-    val hasCustomKeys = library.keyboard.rows.any { it.isNotEmpty() }
+    val keyboardLayout = if (current?.host?.core == false && library.keyboard == KeyboardLayout.default)
+        KeyboardLayout.sshDefault else library.keyboard
+    val wheelActions = current?.let { wheelFor(it.host, library.wheel) } ?: library.wheel
+    val hasCustomKeys = keyboardLayout.rows.any { it.isNotEmpty() }
     val canSwitch = library.secondaryEnabled && hasCustomKeys
     var activeBar by rememberSaveable(primary, canSwitch) { mutableStateOf(primary) }
     val herdrBar = when {
@@ -498,7 +501,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             return
                         }
                         when (val action = herdr?.id ?: command) {
-                            "prefix" -> if (core == null) view.sendMacro(target, prefixBytes(library.keyboard.prefix)) else palette = true
+                            "prefix" -> if (core == null) view.sendMacro(target, prefixBytes(keyboardLayout.prefix)) else palette = true
                             "snippets" -> snippets = true
                             "goto" -> jump = true
                             "search" -> searching = true
@@ -543,11 +546,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             is KeyAction.Control -> when (action.id) {
                                 "hints" -> view.toggleHints(accent.toArgb())
                                 "esc" -> if (view.hints != null) view.closeHints()
-                                    else view.press(target, action.id, library.keyboard.prefix)
+                                    else view.press(target, action.id, keyboardLayout.prefix)
                                 "backspace" -> if (view.hints != null) view.hintsBackspace()
-                                    else view.press(target, action.id, library.keyboard.prefix)
+                                    else view.press(target, action.id, keyboardLayout.prefix)
                                 "enter" -> if (view.hints != null) view.insertHints(model)
-                                    else view.press(target, action.id, library.keyboard.prefix)
+                                    else view.press(target, action.id, keyboardLayout.prefix)
                                 "snippets", "prefix" -> {
                                     view.closeHints()
                                     execute(action.id)
@@ -559,12 +562,12 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                                         dictate = true
                                     }
                                 }
-                                "keyboard" -> if (!composing) view.press(target, action.id, library.keyboard.prefix)
+                                "keyboard" -> if (!composing) view.press(target, action.id, keyboardLayout.prefix)
                                     else if (view.keyboardVisible) keyboard?.hide() else {
                                         focus.requestFocus()
                                         keyboard?.show()
                                     }
-                                else -> view.press(target, action.id, library.keyboard.prefix)
+                                else -> view.press(target, action.id, keyboardLayout.prefix)
                             }
                             is KeyAction.Herdr -> {
                                 view.closeHints()
@@ -598,7 +601,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         HerdrKeyBar(view.modifiers, view.locked, composing, accent, ::toggleComposer,
                             { press(KeyAction.Control("keyboard")) }, ::press, swipe)
                     } else Column(swipe) {
-                        TerminalKeyboard(library.keyboard, library.snippets, view, accent, session.host.core, ::press)
+                        TerminalKeyboard(keyboardLayout, library.snippets, view, accent, session.host.core, ::press)
                     }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(target, it.payload()) }) { snippets = false }
@@ -616,7 +619,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         var editing by remember(current, live?.channel, epoch) { mutableStateOf<Int?>(null) }
         if (request != null) {
             val target = request.target
-            ActionWheel(view, request, library.wheel, hostColors[current.host.color],
+            ActionWheel(view, request, wheelActions, hostColors[current.host.color],
                 enabled = { it.available(live, tabs.size, uploadStatus != null) },
                 edit = { if (target.current(model)) editing = it }) { action ->
                 if (!target.current(model) ||
@@ -631,7 +634,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     WheelBuiltin.CopyOutput -> view.copyLastOutput()
                     WheelBuiltin.Upload -> pickFile(UploadSource.Files, target)
                     WheelBuiltin.Hosts -> hosts = true
-                    WheelBuiltin.Keyboard -> view.press(target, "keyboard", library.keyboard.prefix)
+                    WheelBuiltin.Keyboard -> view.press(target, "keyboard", keyboardLayout.prefix)
                     WheelBuiltin.Snippets -> snippets = true
                     WheelBuiltin.NextTab -> model.navigate(current, "next_tab")
                     WheelBuiltin.NextPane -> model.navigate(current, "next_pane")
@@ -641,7 +644,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 }
             }
         }
-        editing?.let { slot -> WheelPicker(library.wheel, slot, library.keyboard, library.snippets,
+        editing?.let { slot -> WheelPicker(wheelActions, slot, keyboardLayout, library.snippets,
             hostColors[current.host.color], model::wheel) { editing = null } }
     }
     if (showing) {
