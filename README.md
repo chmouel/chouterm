@@ -9,7 +9,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
-  <img width="25%" src="docs/codex.jpg" alt="Codex running in ChouTerm with Herdr tabs and two rows of shortcuts">
+  <img width="31%" src="docs/codex.jpg" alt="Agent status and notifications in ChouTerm, with a Codex demo session">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Herdr agent list with Codex and Claude sessions">
 </p>
 <p align="center">
