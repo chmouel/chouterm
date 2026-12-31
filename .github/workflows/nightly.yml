@@ -55,12 +55,46 @@ jobs:
       - if: steps.plan.outputs.version
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
+      - name: Compute cache keys
+        if: steps.plan.outputs.version
+        id: cache-keys
+        run: |
+          echo "rust=$(rustc -vV | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          from pathlib import Path
+
+          sdks = set()
+          for test in Path("app/src/test").rglob("*.kt"):
+              for config in re.findall(r"sdk\s*=\s*\[([\d,\s]+)\]", test.read_text()):
+                  sdks.update(int(sdk) for sdk in config.split(",") if sdk.strip())
+          print("robolectric-sdks=" + "-".join(map(str, sorted(sdks))))
+          PY
+
       - name: Cache Robolectric android-all artifacts
         if: steps.plan.outputs.version
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-${{ steps.cache-keys.outputs.robolectric-sdks }}
+
+      - name: Cache Cargo registry
+        if: steps.plan.outputs.version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: Cache native builds
+        if: steps.plan.outputs.version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/native
+            native/target
+          key: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/nightly.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-${{ hashFiles('native/build.rs', 'native/src/**', 'native/vendor/**') }}
+          restore-keys: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/nightly.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-
 
       - name: Install Android and native toolchains
         if: steps.plan.outputs.version
