@@ -76,4 +76,21 @@ The background timeout starts at 90 minutes. You can set a different duration, r
 
 Encrypted backups include your hosts and private keys. Login passwords and key passphrases stay out of the backup.
 
-[Developer guide](DEVELOPER.md) · [AGPLv3 or later](LICENSE) · [Third-party notices](app/src/main/assets/licenses)
+## Development
+
+- [Developer guide](DEVELOPER.md)
+- [Third-party notices](app/src/main/assets/licenses)
+
+## Author
+
+[![Sponsor](https://img.shields.io/badge/Sponsor-❤️-ff69b4?style=for-the-badge&logo=github)](https://github.com/sponsors/chmouel)
+
+### Chmouel Boudjnah
+
+- Fediverse - <[@chmouel@chmouel.com](https://fosstodon.org/@chmouel)>
+- Twitter - <[@chmouel](https://twitter.com/chmouel)>
+- Blog  - <[https://blog.chmouel.com](https://blog.chmouel.com)>
+
+## Licence
+
+[AGPLv3 or later](LICENSE)
