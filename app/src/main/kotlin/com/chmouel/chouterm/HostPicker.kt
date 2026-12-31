@@ -1,6 +1,7 @@
 package com.chmouel.chouterm
 
 import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -17,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -38,6 +41,7 @@ import kotlinx.coroutines.withContext
 
 private val logoPink = Color(0xfff57ac8)
 private const val disconnectIcon = "M10 3H3V21H10 M9 12H21 M16 7L21 12L16 17"
+private const val reorderIcon = "M3 6H12 M3 12H12 M3 18H12 M15 7L18 4L21 7 M18 4V20 M15 17L18 20L21 17"
 internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xffefb565),
     Color(0xffe699bc), Color(0xffbcafff), logoPink)
 
@@ -91,6 +95,19 @@ internal fun List<TerminalSession>.connectedHostIds(): Set<String> = buildSet {
     }
 }
 
+@Composable
+internal fun HostListAvatar(host: Profile, initials: String?, connected: Boolean) {
+    Box {
+        HostAvatar(host, initials)
+        if (connected) {
+            val surface = MaterialTheme.colorScheme.surface
+            val green = if (surface.luminance() > .5f) Color(0xff007552) else Color(0xff70debd)
+            Box(Modifier.align(Alignment.BottomEnd).size(15.dp).background(surface, CircleShape)
+                .padding(2.dp).background(green, CircleShape).semantics { contentDescription = "Connected" })
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HostList(model: TerminalModel, library: Library, root: Boolean, open: (Profile) -> Unit,
@@ -98,17 +115,35 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
     dismiss: () -> Unit) {
     val sessions by model.tabs.collectAsState()
     val selected by model.selected.collectAsState()
-    Page("Hosts", if (root) null else dismiss, actions = {
-        IconButton(onClick = keys) { Glyph(R.drawable.ic_key, "SSH keys") }
-        IconButton(onClick = settings) { Glyph(R.drawable.ic_settings, "Settings") }
+    val scroll = rememberScrollState()
+    var reordering by remember { mutableStateOf(false) }
+    BackHandler(reordering) { reordering = false }
+    Page(if (reordering) "Reorder hosts" else "Hosts", if (root || reordering) null else dismiss,
+        scrollState = scroll, actions = {
+        if (reordering) {
+            IconButton(onClick = { reordering = false }) { Glyph(R.drawable.ic_check, "Done") }
+        } else {
+            IconButton(onClick = keys) { Glyph(R.drawable.ic_key, "SSH keys") }
+            IconButton(onClick = settings) { Glyph(R.drawable.ic_settings, "Settings") }
+            if (library.hosts.size > 1) IconButton(onClick = { reordering = true }) {
+                KeyIcon(reorderIcon, "Reorder hosts", 24.dp)
+            }
+        }
     }, fab = {
-        if (library.hosts.isNotEmpty()) ExtendedFloatingActionButton(onClick = add,
+        if (!reordering && library.hosts.isNotEmpty()) ExtendedFloatingActionButton(onClick = add,
             icon = { Glyph(R.drawable.ic_add, null) }, text = { Text("Add host") })
     }) {
-        if (library.hosts.isEmpty()) EmptyHosts(add)
         val connected = sessions.connectedHostIds()
+        if (reordering) {
+            ReorderHosts(library.hosts, connected, scroll, model::moveHost)
+            return@Page
+        }
+        if (library.hosts.isEmpty()) EmptyHosts(add)
         val initials = remember(library.hosts) { hostInitials(library.hosts) }
-        library.hosts.sortedByDescending { it.id in connected }.forEach { host ->
+        val (active, others) = library.hosts.partition { it.id in connected }
+        if (active.isNotEmpty()) Section("Connected")
+        (active + others).forEachIndexed { index, host ->
+            if (index > 0 && index == active.size) Section("Other hosts")
             val shells = sessions.onHost(host.id)
             val current = selected?.takeIf { it in shells }
             val hostSession = current ?: shells.firstOrNull()
@@ -121,8 +156,6 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(host.name, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (current != null) Glyph(R.drawable.ic_check, "Current host", Modifier.padding(start = 6.dp).size(18.dp))
-                    else if (host.id in connected) Text("Connected", Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     if (host.core) Surface(Modifier.padding(start = 8.dp), shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer) {
                         Text(if (host.rex) "Rex" else "Herdr", Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -135,7 +168,7 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                     if (autoConnect) Text("Auto-connect on startup", color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelSmall)
                 }
-            }, leadingContent = { HostAvatar(host, initials[host.id]) }, trailingContent = {
+            }, leadingContent = { HostListAvatar(host, initials[host.id], host.id in connected) }, trailingContent = {
                 Box {
                     IconButton(onClick = { menu = true }) { Glyph(R.drawable.ic_more_vert, "More options for ${host.name}") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

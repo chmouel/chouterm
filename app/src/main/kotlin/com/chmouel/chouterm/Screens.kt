@@ -2,6 +2,7 @@ package com.chmouel.chouterm
 
 import android.os.Build
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -112,7 +113,8 @@ internal fun FullScreen(dismiss: () -> Unit, secure: Boolean = false, content: @
 @Composable
 internal fun Page(title: String, back: (() -> Unit)?, @DrawableRes backIcon: Int = R.drawable.ic_arrow_back,
     large: Boolean = true, actions: @Composable RowScope.() -> Unit = {}, fab: @Composable () -> Unit = {},
-    bottomBar: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    bottomBar: (@Composable () -> Unit)? = null, scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit) {
     val scroll = if (large) TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         else TopAppBarDefaults.pinnedScrollBehavior()
     val navigation: @Composable () -> Unit = {
@@ -126,7 +128,7 @@ internal fun Page(title: String, back: (() -> Unit)?, @DrawableRes backIcon: Int
     }, bottomBar = { bottomBar?.invoke() }, floatingActionButton = fab,
         contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-            .verticalScroll(rememberScrollState()), content = content)
+            .verticalScroll(scrollState), content = content)
     }
 }
 

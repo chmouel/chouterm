@@ -234,8 +234,18 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val pin = current.hosts.firstOrNull { it.endpoint == host.endpoint && it.fingerprint.isNotEmpty() }
         val saved = host.copy(fingerprint = pin?.fingerprint.orEmpty())
         projectLists.remove(saved.id)
-        update(current.copy(hosts = current.hosts.filterNot { it.id == saved.id } + saved))
+        val hosts = current.hosts.toMutableList()
+        val index = hosts.indexOfFirst { it.id == saved.id }
+        if (index < 0) hosts.add(saved) else hosts[index] = saved
+        update(current.copy(hosts = hosts))
         return saved
+    }
+
+    fun moveHost(hostId: String, to: Int) {
+        val current = library.value
+        val from = current.hosts.indexOfFirst { it.id == hostId }
+        if (from < 0 || from == to || to !in current.hosts.indices) return
+        update(current.copy(hosts = current.hosts.toMutableList().apply { add(to, removeAt(from)) }))
     }
 
     fun avatar(hostId: String, value: String) {
