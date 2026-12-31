@@ -179,6 +179,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Control<S> {
         Ok(())
     }
 
+    async fn move_window(
+        &mut self,
+        session: &str,
+        window: &str,
+        before: Option<&str>,
+    ) -> Result<()> {
+        self.call(
+            "session.move_window",
+            json!({"session_id":session,"window_id":window,"before_window_id":before}),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn resize(&mut self, f: &Focus, size: PtySize) -> Result<()> {
         let args = json!({
             "columns": size.cols, "rows": size.rows,
@@ -658,11 +672,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                 action, name, cwd, ..
             } => {
                 let mut shell = json!({"block":{"flavor":"com.superlogical.terminal.shell"}});
+                if let Some(path) = cwd {
+                    shell["block"]["options"] = json!({"cwd":path});
+                }
                 let (space, window) = match action.as_str() {
                     "new_workspace" => {
-                        if let Some(path) = cwd {
-                            shell["block"]["options"] = json!({"cwd":path});
-                        }
                         let v = self.control.call("session.create", json!({
                             "label":name.unwrap_or_default(),"initial_windows":[{"layout":shell}]
                         })).await?;
@@ -682,8 +696,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                     ),
                     _ => return Err(Failure::Rex),
                 };
-                self.refresh().await?;
                 let tab = window["window_id"].as_str().ok_or(Failure::Rex)?.to_owned();
+                // Rex appends new windows. Move before the source's right neighbor, if any.
+                if action == "new_tab"
+                    && let Some(source) = &self.focus
+                    && let Some(space) = self.layout.current()
+                    && let Some(pair) = space.tabs.windows(2).find(|pair| pair[0].id == source.tab)
+                {
+                    match self
+                        .control
+                        .move_window(&sid, &tab, Some(&pair[1].id))
+                        .await
+                    {
+                        // The neighbor may have closed. Still attach the new shell.
+                        Ok(()) | Err(Failure::Rex) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                self.refresh().await?;
                 let pane = window["block_ids"][0]
                     .as_str()
                     .ok_or(Failure::Rex)?
@@ -756,24 +786,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
                 return Ok(());
             }
             Selection::Move { from, to, .. } => {
-                let tabs = &self
-                    .layout
-                    .spaces
-                    .iter()
-                    .find(|s| s.id == sid)
-                    .ok_or(Failure::Rex)?
-                    .tabs;
+                let tabs = &self.layout.current().ok_or(Failure::Rex)?.tabs;
                 let index = |id: &str| tabs.iter().position(|t| t.id == id).ok_or(Failure::Rex);
                 let dest = index(&to)?;
                 let before = tabs
                     .get(dest + usize::from(index(&from)? < dest))
-                    .map(|t| &t.id);
-                self.control
-                    .call(
-                        "session.move_window",
-                        json!({"session_id":sid,"window_id":from,"before_window_id":before}),
-                    )
-                    .await?;
+                    .map(|t| t.id.as_str());
+                self.control.move_window(&sid, &from, before).await?;
             }
             Selection::Close { close, .. } => {
                 let first = close.first().ok_or(Failure::Rex)?;
@@ -898,7 +917,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn closing_rex_tabs_restores_recent_live_focus_only_during_a_session() {
+    async fn closing_tabs_prefers_left_then_right_then_the_last_workspace() {
         use tokio_tungstenite::tungstenite::protocol::Role;
 
         let session = |id: &str, tabs: &[&str]| {
@@ -934,7 +953,7 @@ mod tests {
             },
             channel: 0,
         };
-        viewer.update_layout(layout(&["a", "b", "c", "d"]));
+        viewer.update_layout(layout(&["a", "b", "c", "d", "e"]));
         assert!(viewer.focus.is_none());
         for (space, tab) in [("other", "y"), ("work", "a"), ("work", "c")] {
             viewer
@@ -947,12 +966,14 @@ mod tests {
                 })
                 .unwrap();
         }
-        viewer.update_layout(layout(&["a", "b", "c"]));
+        viewer.update_layout(layout(&["a", "b", "c", "d"]));
         assert_eq!(viewer.focus.as_ref().unwrap().tab, "c");
-        viewer.update_layout(layout(&["a", "b"]));
-        assert_eq!(viewer.focus.as_ref().unwrap().tab, "a");
-        viewer.update_layout(layout(&["b"]));
+        viewer.update_layout(layout(&["a", "b", "d"]));
         assert_eq!(viewer.focus.as_ref().unwrap().tab, "b");
+        viewer.update_layout(layout(&["a", "d"]));
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "a");
+        viewer.update_layout(layout(&["d"]));
+        assert_eq!(viewer.focus.as_ref().unwrap().tab, "d");
         viewer.update_layout(layout(&[]));
         assert_eq!(viewer.layout.space, "other");
         assert_eq!(viewer.focus.as_ref().unwrap().tab, "y");
@@ -1074,6 +1095,7 @@ mod tests {
             process["foreground"]["name"], "cat",
             "use an isolated cat block"
         );
+        let directory = process["foreground"]["cwd"].as_str().unwrap();
         let mut missing = original.clone();
         missing.terminal = "missing".into();
         let saved = serde_json::to_string(&missing).unwrap();
@@ -1107,25 +1129,41 @@ mod tests {
             .call("session.destroy", json!({"session_id":project.space}))
             .await
             .unwrap();
-        let new_tab = || Selection::Action {
+        let new_tab = |version| Selection::Action {
             action: "new_tab".into(),
             channel: 0,
-            version: 0,
+            version,
             nonce: String::new(),
             name: None,
-            cwd: None,
+            cwd: Some(directory.into()),
         };
-        viewer.select(new_tab()).await.unwrap();
+        viewer.select(new_tab(viewer.layout.version)).await.unwrap();
         let new = viewer.focus.clone().unwrap();
         assert_ne!(new.tab, original.tab);
-        viewer
-            .select(Selection::Close {
-                close: vec![new],
-                channel: 0,
-                version: viewer.layout.version,
-            })
-            .await
-            .unwrap();
+        viewer.select(new_tab(viewer.layout.version)).await.unwrap();
+        let right = viewer.focus.clone().unwrap();
+        viewer.switch(new.clone()).unwrap();
+        viewer.select(new_tab(viewer.layout.version)).await.unwrap();
+        let inserted = viewer.focus.clone().unwrap();
+        let tabs = &viewer.layout.current().unwrap().tabs;
+        assert_eq!(
+            tabs.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            [&original.tab, &new.tab, &inserted.tab, &right.tab]
+        );
+        assert_eq!(
+            viewer.control.metadata.blocks[&inserted.pane].cwd(),
+            Some(directory)
+        );
+        for tab in [inserted, right, new] {
+            viewer
+                .select(Selection::Close {
+                    close: vec![tab],
+                    channel: 0,
+                    version: viewer.layout.version,
+                })
+                .await
+                .unwrap();
+        }
         assert_eq!(viewer.focus.as_ref(), Some(&original));
         let (tx, mut output) = mpsc::channel::<Vec<u8>>(8);
         let (commands, rx) = mpsc::channel(8);
@@ -1275,7 +1313,10 @@ mod tests {
                 reconnected.control.metadata.blocks[&original.pane].status(),
                 herdr_protocol::control::HerdrAgentStatus::Blocked
             );
-            reconnected.select(new_tab()).await.unwrap();
+            reconnected
+                .select(new_tab(reconnected.layout.version))
+                .await
+                .unwrap();
             let background = reconnected.focus.clone().unwrap();
             let empty = reconnected
                 .control

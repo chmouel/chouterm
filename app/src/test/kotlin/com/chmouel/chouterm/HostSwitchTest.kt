@@ -72,6 +72,21 @@ class HostSwitchTest {
         }
     }
 
+    @Test fun newRexTabUsesTheLatestDirectoryOfTheFocusedSplit() {
+        val session = open(first.copy(backend = Backend.Rex))
+        val packet = """{"idle":[],"canCreateWorkspace":true,"channel":7,
+            "focus":{"space":"work","tab":"tab","pane":"two","terminal":"two","created":0},
+            "layout":{"space":"work","version":1,"spaces":[{"id":"work","title":"Work","shared":true,
+            "tabs":[{"id":"tab","title":"Split","panes":[
+            {"id":"one","terminal":"one","title":"One","created":0,"status":"unknown","cwd":"/other"},
+            {"id":"two","terminal":"two","title":"Two","created":0,"status":"unknown","cwd":"file://host/my%20repo"}
+            ]}]}]}}"""
+        val source = CoreLayout.decode(byteArrayOf(0) + packet.replace("my%20repo", "old").toByteArray())
+        session.layout.value = CoreLayout.decode(byteArrayOf(0) + packet.toByteArray())
+        assertTrue(session.coreAction("new_tab", source))
+        assertEquals("/my repo", Shadow.extract<TestSession>(session).selection.getString("cwd"))
+    }
+
     @Test fun savedStartupCanCreateAWorkspaceWithoutEnablingTerminalInput() {
         val saved = CoreFocus("old", "tab", "pane", "t1", 1).encode()
         model.open(first, saved)

@@ -234,7 +234,7 @@ impl Layout {
         })
     }
 
-    fn current(&self) -> Option<&Space> {
+    pub(super) fn current(&self) -> Option<&Space> {
         self.spaces.iter().find(|s| s.id == self.space)
     }
 
