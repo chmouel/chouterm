@@ -54,6 +54,12 @@ import org.json.JSONObject
 private enum class Stage { Ready, Downloading, Loading, Listening, Finishing }
 private const val rate = 16000
 private val recording = Mutex()
+private val spokenSlashCommand = Regex("""slash[,.]? +([a-z][a-z0-9_-]*)[.!?]?""", RegexOption.IGNORE_CASE)
+
+internal fun dictationText(text: String): String {
+    val command = spokenSlashCommand.matchEntire(text.trim()) ?: return text
+    return "/" + command.groupValues[1].lowercase()
+}
 
 // Start capture on the first native read, after model loading. Reserve one queue
 // slot for the empty finish frame so it always follows the last captured audio.
@@ -212,14 +218,14 @@ internal fun DictationDialog(dismiss: () -> Unit, insert: ((String) -> Unit)? = 
                                         identifier.file(dir).path, source) { language, text ->
                                         ui.launch {
                                             detected = language
-                                            transcript = text
+                                            transcript = dictationText(text)
                                         }
                                     }
                                 }
                             }
                         }
                         if (!text.isNullOrBlank()) {
-                            insert(text)
+                            insert(dictationText(text))
                             dismiss()
                             return@launch
                         }

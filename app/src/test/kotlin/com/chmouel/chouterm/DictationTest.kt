@@ -40,6 +40,18 @@ import org.robolectric.shadows.ShadowDialog
 class DictationTest {
     @get:Rule val compose = createEmptyComposeRule()
 
+    @Test fun spokenSlashCommandsIgnoreDictationCaseAndPunctuation() {
+        assertEquals("/new", dictationText("slash new"))
+        assertEquals("/new", dictationText("Slash new."))
+        assertEquals("/resume", dictationText("Slash, Resume!"))
+    }
+
+    @Test fun ordinaryDictationKeepsItsOriginalText() {
+        for (text in listOf("Try slash new.", "Slash new opens a session.", "Slash.", "/Documents")) {
+            assertEquals(text, dictationText(text))
+        }
+    }
+
     @Test fun wheelPickerAssignsDictationWithoutAMicrophoneKey() {
         var wheel = defaultWheel
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
