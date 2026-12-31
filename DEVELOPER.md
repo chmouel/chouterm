@@ -69,20 +69,32 @@ and the pinned Android build tools and NDK. Dependency preparation is
 `hack/build-native prepare`; the native compilation can then run with
 `CARGO_NET_OFFLINE=true`.
 
-For a published stable tag, run `hack/prepare-fdroid VERSION`. It writes
-`build/fdroid/metadata/com.chmouel.chouterm.yml` without submitting it.
-Copy that file into an fdroiddata checkout, run `fdroid rewritemeta`,
-`fdroid lint` and `fdroid build --server` for `com.chmouel.chouterm`, and
-verify the upstream APK before proposing inclusion. The builder needs
-rustup and Android SDK 37.1 available. The recipe uses `Binaries` and only
-our release certificate: F-Droid must reproduce the GitHub APK to publish
-it. Local reproducibility does not establish F-Droid build compatibility.
-Updates remain manual until a version has passed the F-Droid build.
+After publishing a stable GitHub release, CI submits its recipe to
+F-Droid. It verifies the APK's package, version and release certificate,
+then opens or updates a ChouTerm merge request in fdroiddata. Existing
+build recipes and maintainer settings are preserved. Nightlies skip this
+step. A submission failure leaves the GitHub release available.
 
-Only the publishing job uses the `release` environment on GitHub.
-It reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
-`CHOUTERM_KEY_ALIAS`. The signing script checks the package, version,
-native libraries and signing certificate before upload.
+Retry independently with `hack/release --fdroid-only VERSION`. This needs
+the published tag locally, `gh`, `fdroidserver`, Python's PyYAML and Android
+build tools 37.0.0. Set `GITLAB_TOKEN` with API access to your fdroiddata
+fork, or authenticate using `glab`. The fork defaults to
+`chmouel/fdroiddata`; override it locally with `FDROID_FORK`.
+`FDROID_BIN` selects the fdroid executable. The retry does not build,
+re-sign or republish the APK, and does not require a clean working tree.
+
+To prepare metadata without submitting, use `hack/prepare-fdroid VERSION`.
+The recipe uses `Binaries` and our release certificate: F-Droid must
+reproduce the GitHub APK to publish it. A submitted merge request is not
+a successful F-Droid build or publication. The builder needs rustup and
+Android SDK 37.1; local reproducibility does not establish compatibility
+with that environment.
+
+Signing and F-Droid submission use GitHub's `release` environment.
+Signing reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
+`CHOUTERM_KEY_ALIAS`. Submission reads `CHOUTERM_GITLAB_TOKEN`, which needs
+API access to `chmouel/fdroiddata`. The signing script checks the package,
+version, native libraries and signing certificate before upload.
 
 The Android listing lives in [fastlane/metadata/android/en-US](fastlane/metadata/android/en-US).
 The listing and README screenshots live in

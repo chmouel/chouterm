@@ -106,7 +106,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006"
           rustup target add aarch64-linux-android x86_64-linux-android
           sudo apt-get update
-          sudo apt-get install -y libclang-18-dev
+          sudo apt-get install -y libclang-18-dev python3-yaml
           hack/prepare-release-tools "$RUNNER_TEMP/chouterm-tools"
           echo "$RUNNER_TEMP/chouterm-tools/zig" >> "$GITHUB_PATH"
           echo "JAVA_HOME=$RUNNER_TEMP/chouterm-tools/java" >> "$GITHUB_ENV"
@@ -183,3 +183,28 @@ jobs:
             --target "$GITHUB_SHA" --title "ChouTerm $VERSION" \
             --notes "Android 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm." \
             | tee -a "$GITHUB_STEP_SUMMARY"
+
+  fdroid:
+    needs: [build, publish]
+    if: needs.build.outputs.version && !endsWith(needs.build.outputs.version, '-nightly')
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install F-Droid tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fdroidserver python3-yaml
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+      - name: Submit stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITLAB_TOKEN: ${{ secrets.CHOUTERM_GITLAB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: hack/release --fdroid-only "$VERSION"

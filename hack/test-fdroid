@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+import base64
+import contextlib
+import io
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+module = runpy.run_path(str(Path(__file__).with_name('submit-fdroid')))
+submit = module['submit']
+merge = module['merge_metadata']
+verify_apk = module['verify_apk']
+prepare_release = module['prepare_release']
+APP = module['APP']
+METADATA = module['METADATA']
+
+
+def candidate(version='20261231.2', code=2026123102):
+    doc = yaml.safe_load((Path(__file__).resolve().parents[1] / 'fdroid' / f'{APP}.yml').read_text())
+    doc.update(CurrentVersion=version, CurrentVersionCode=code)
+    doc['Builds'] = [{'versionName': version, 'versionCode': code, 'commit': 'a' * 40}]
+    return doc
+
+
+def encoded(doc):
+    return {'content': base64.b64encode(yaml.safe_dump(doc, sort_keys=False).encode()).decode(), 'last_commit_id': 'base'}
+
+
+class FakeGitLab:
+    def __init__(self, base=None, branch=None, pending=False):
+        self.base = encoded(base) if base else None
+        self.branch = encoded(branch) if branch else None
+        self.pending = pending
+        self.calls = []
+        self.mr = {'source_project_id': 2, 'source_branch': 'chouterm-20261231.2',
+                   'target_branch': 'master', 'iid': 7, 'web_url': 'https://gitlab.com/fdroid/fdroiddata/-/merge_requests/7'}
+
+    def request(self, method, path, data=None, missing=False):
+        self.calls.append((method, path, data))
+        if method == 'GET':
+            if path == 'projects/fdroid%2Ffdroiddata':
+                return {'id': 1, 'default_branch': 'master'}
+            if path == 'projects/chmouel%2Ffdroiddata':
+                return {'id': 2, 'forked_from_project': {'id': 1}}
+            if '/repository/branches/' in path:
+                return {'name': self.mr['source_branch']} if self.branch else None
+        if path.endswith('/repository/commits'):
+            action = data['actions'][0]
+            self.branch = {'content': base64.b64encode(action['content'].encode()).decode(), 'last_commit_id': 'new'}
+            return {'id': 'new'}
+        if '/merge_requests' in path:
+            self.pending = True
+            return self.mr
+        raise AssertionError((method, path, data))
+
+    def file(self, project, path, ref):
+        assert path == METADATA
+        return self.base if project == 1 else self.branch
+
+    def open_requests(self, project):
+        return [self.mr] if self.pending else []
+
+
+def formatted(document, *_):
+    return yaml.safe_dump(document, sort_keys=False)
+
+
+class FdroidTest(unittest.TestCase):
+    def run_submit(self, api, doc=None):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()), \
+                patch.dict(submit.__globals__, validate_metadata=formatted), \
+                patch.dict('os.environ', {'FDROID_FORK': 'chmouel/fdroiddata', 'GITHUB_STEP_SUMMARY': ''}):
+            submit(doc or candidate(), api, Path(work))
+
+    def test_first_inclusion_creates_file_from_upstream_and_one_mr(self):
+        api = FakeGitLab()
+        self.run_submit(api)
+        commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
+        self.assertEqual((commit['start_project'], commit['start_branch']), (1, 'master'))
+        self.assertEqual(commit['actions'][0]['action'], 'create')
+        self.assertTrue(commit['actions'][0]['content'].endswith('\n'))
+        self.assertEqual(len([1 for method, path, _ in api.calls if method == 'POST' and path.endswith('/merge_requests')]), 1)
+        api.calls.clear()
+        self.run_submit(api)
+        self.assertFalse(any(method == 'POST' for method, _, _ in api.calls))
+
+    def test_updates_pending_mr_preserving_history_and_review_edits(self):
+        old = candidate('20261231', 2026123101)
+        old['MaintainerNotes'] = 'Keep this review note'
+        old['Builds'][0]['prebuild'] = ['reviewed command']
+        api = FakeGitLab(base=old, branch=old, pending=True)
+        self.run_submit(api)
+        commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
+        self.assertNotIn('start_project', commit)
+        self.assertEqual(commit['actions'][0]['last_commit_id'], 'base')
+        merged = yaml.safe_load(commit['actions'][0]['content'])
+        self.assertEqual(merged['Builds'][0], old['Builds'][0])
+        self.assertEqual(merged['MaintainerNotes'], old['MaintainerNotes'])
+        self.assertEqual(len(merged['Builds']), 2)
+        self.assertTrue(any(method == 'PUT' and path.endswith('/merge_requests/7') for method, path, _ in api.calls))
+
+    def test_recovers_branch_after_mr_creation_failed(self):
+        api = FakeGitLab(branch=candidate())
+        self.run_submit(api)
+        self.assertFalse(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
+        self.assertTrue(any(method == 'POST' and path.endswith('/merge_requests') for method, path, _ in api.calls))
+
+    def test_merged_submission_is_a_noop(self):
+        api = FakeGitLab(base=candidate())
+        self.run_submit(api)
+        self.assertTrue(all(method == 'GET' for method, _, _ in api.calls))
+
+    def test_rejects_downgrade_and_changed_signing_policy_before_writing(self):
+        for change in ('downgrade', 'signer', 'conflicting commit'):
+            base = candidate()
+            if change == 'downgrade':
+                base['CurrentVersionCode'] += 1
+            elif change == 'signer':
+                base['AllowedAPKSigningKeys'] = 'wrong'
+            else:
+                base['Builds'][0]['commit'] = 'b' * 40
+            api = FakeGitLab(base=base)
+            with self.assertRaises(ValueError):
+                self.run_submit(api)
+            self.assertTrue(all(method == 'GET' for method, _, _ in api.calls))
+
+    def test_validation_failure_does_not_write_to_gitlab(self):
+        api = FakeGitLab()
+        with tempfile.TemporaryDirectory() as work, patch.dict(submit.__globals__, validate_metadata=lambda *_: (_ for _ in ()).throw(ValueError('lint failed'))):
+            with self.assertRaises(ValueError):
+                submit(candidate(), api, Path(work))
+        self.assertTrue(all(method == 'GET' for method, _, _ in api.calls))
+
+    def test_apk_verification_rejects_other_versions_and_certificates(self):
+        certificate = candidate()['AllowedAPKSigningKeys']
+        info = f"package: name='{APP}' versionCode='2026123102' versionName='20261231.2' sdkVersion='26'"
+        report = f"Number of signers: 1\nSigner #1 certificate SHA-256 digest: {certificate}"
+        with patch.dict(verify_apk.__globals__, output=lambda *a: info if 'badging' in a else report):
+            verify_apk(Path('demo.apk'), '20261231.2', 2026123102, certificate)
+            with self.assertRaises(ValueError):
+                verify_apk(Path('demo.apk'), '20261231.3', 2026123103, certificate)
+            with self.assertRaises(ValueError):
+                verify_apk(Path('demo.apk'), '20261231.2', 2026123102, 'wrong')
+
+    def test_unpublished_release_and_mismatched_tag_are_rejected(self):
+        def output(*args):
+            if args[:2] == ('git', 'rev-parse'):
+                return 'a' * 40
+            if args[:2] == ('git', 'ls-remote'):
+                return 'a' * 40 + '\trefs/tags/v20261231.2'
+            return json.dumps({'isDraft': True, 'isPrerelease': False, 'assets': []})
+        with tempfile.TemporaryDirectory() as work, patch.dict(prepare_release.__globals__, output=output):
+            with self.assertRaisesRegex(ValueError, 'published stable'):
+                prepare_release('20261231.2', Path(work))
+            with self.assertRaises(ValueError):
+                prepare_release('20261231-nightly', Path(work))
+        with tempfile.TemporaryDirectory() as work, patch.dict(prepare_release.__globals__, output=lambda *a: 'b' * 40 + '\trefs/tags/v20261231.2' if a[:2] == ('git', 'ls-remote') else 'a' * 40):
+            with self.assertRaisesRegex(ValueError, 'tags differ'):
+                prepare_release('20261231.2', Path(work))
+
+    def test_cli_modes_are_exclusive(self):
+        release = str(Path(__file__).with_name('release'))
+        for flags in [('--nightly',), ('--dry-run',), ('--plan',)]:
+            result = subprocess.run([release, '--fdroid-only', '20261231.2', *flags], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

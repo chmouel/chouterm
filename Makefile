@@ -38,7 +38,7 @@ help:
 		'make stop           Stop the emulator' \
 		'make test / lint    Run local tests or Android lint' \
 		'make check          Run tests, lint and both local builds' \
-		'make release        Publish a dated release from main on GitHub' \
+		'make release        Publish a stable GitHub release and submit it to F-Droid' \
 		'make nightly        Force a signed GitHub nightly from main' \
 		'make release-apk    Build the unsigned release APK' \
 		'make bundle         Build the release AAB' \
@@ -72,6 +72,7 @@ test-native:
 test-release:
 	hack/test-release
 	hack/test-reproducible
+	hack/test-fdroid
 
 test: test-phone test-native test-release
 	$(GRADLE) testDebugUnitTest

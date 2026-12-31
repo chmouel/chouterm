@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish dated Android builds from main on GitHub."""
+"""Publish dated Android builds and submit stable releases to F-Droid."""
 
 import argparse
 import os
@@ -45,8 +45,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="build and sign locally without publishing")
     mode.add_argument("--plan", action="store_true", help="print the workflow version and code")
+    mode.add_argument("--fdroid-only", metavar="VERSION", help="submit an existing stable GitHub release to F-Droid")
     args = parser.parse_args()
+    if args.fdroid_only and args.nightly:
+        parser.error("--fdroid-only cannot be combined with --nightly")
     os.chdir(Path(__file__).resolve().parents[1])
+    if args.fdroid_only:
+        raise SystemExit(subprocess.run([sys.executable, "hack/submit-fdroid", args.fdroid_only]).returncode)
     if args.plan or args.dry_run:
         today = datetime.now(timezone.utc).strftime("%Y%m%d")
         result = plan(output("git", "tag", "--list", "v*").splitlines(), today,
