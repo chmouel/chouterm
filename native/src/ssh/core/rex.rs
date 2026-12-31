@@ -614,15 +614,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Viewer<S> {
         if let Some(closed) = &self.focus
             && !next.contains(closed)
         {
-            let recent = self.recent.iter().rev().find(|f| f.space == closed.space);
-            self.focus = match self.layout.after_exit(closed, &next) {
-                Some(sibling) if sibling.tab == closed.tab => Some(sibling),
-                neighbor => recent
-                    .cloned()
-                    .or(neighbor)
-                    .or_else(|| next.resolve(closed, true))
-                    .or_else(|| next.resume_if_empty(&self.layout, self.recent.last())),
-            };
+            let mut target = self.layout.after_exit(closed, &next);
+            if let Some(neighbor) = &target
+                && neighbor.tab != closed.tab
+                && let Some(last) = self
+                    .recent
+                    .iter()
+                    .rev()
+                    .find(|f| f.space == neighbor.space && f.tab == neighbor.tab)
+            {
+                target = Some(last.clone());
+            }
+            self.focus = target
+                .or_else(|| next.resolve(closed, true))
+                .or_else(|| next.resume_if_empty(&self.layout, self.recent.last()));
         }
         if !next
             .spaces
