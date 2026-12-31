@@ -9,19 +9,19 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
-  <img width="29.4%" src="docs/codex.jpg" alt="Agent status and notifications in ChouTerm, with a Codex demo session">
-  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Herdr agent list with Codex and Claude sessions">
+  <img width="29.4%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/codex.jpg" alt="Agent status and notifications in ChouTerm, with a Codex demo session">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/workspace-switched.png" alt="Expanded workspaces with Codex, Claude and terminal sessions">
 </p>
 <p align="center">
-  <img width="31%" src="docs/hints.png" alt="Pick text with Hints: select terminal paths, links and commits using letter labels">
-  <img width="31%" src="docs/pasteboard.png" alt="Find your copied commands: search clipboard history and pin reusable snippets">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/hints.png" alt="Pick text with Hints: select terminal paths, links and commits using letter labels">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/pasteboard.png" alt="Find your copied commands: search clipboard history and pin reusable snippets">
 </p>
 
 ## Gestures
 
 <p align="center">
-  <img width="72%" src="docs/herdr-gestures.webp" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.">
-  <img width="24%" src="docs/action-wheel.png" alt="Two-finger tap opens the action wheel, shown with Copy output selected">
+  <img width="72%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/herdr-gestures.png" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.">
+  <img width="24%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/action-wheel.png" alt="Two-finger tap opens the action wheel, shown with Copy output selected">
 </p>
 
 You can change or disable these defaults in **Settings** under **Gestures**.

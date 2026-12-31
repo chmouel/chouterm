@@ -7,6 +7,7 @@ plugins {
 
 android {
     namespace = "com.chmouel.chouterm"
+    buildToolsVersion = "37.0.0"
     ndkVersion = "27.1.12297006"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
@@ -49,6 +50,11 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildFeatures {
         compose = true
     }
@@ -81,6 +87,7 @@ androidComponents {
             inputs.file(ndkPath.map { it.file("source.properties") })
             inputs.property("zig", zigVersion)
             inputs.property("rust", rustVersion)
+            inputs.property("libclang", providers.environmentVariable("LIBCLANG_PATH").orElse("system"))
             inputs.files("../hack/build-native", "../native/Cargo.toml", "../native/Cargo.lock", "../native/build.rs")
             inputs.dir("../native/src")
             inputs.dir("../native/vendor/herdr-protocol/src")
@@ -103,6 +110,7 @@ dependencies {
     implementation(libs.datastore)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(libs.compose.ui.test)
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.ui)

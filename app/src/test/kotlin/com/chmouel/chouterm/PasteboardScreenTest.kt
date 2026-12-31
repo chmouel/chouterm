@@ -3,7 +3,6 @@ package com.chmouel.chouterm
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.os.Looper
 import android.util.AtomicFile
 import android.view.View
 import android.view.ViewGroup
@@ -15,23 +14,21 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
-import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.time.Duration
@@ -43,12 +40,12 @@ import javax.crypto.KeyGenerator
 class PasteboardScreenTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Before fun pauseFrames() { ShadowChoreographer.setPaused(true) }
+    @get:Rule val compose = createEmptyComposeRule()
 
     private fun waitUntil(message: String, describe: () -> String = { "" }, condition: () -> Boolean) {
         val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
         do {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            compose.waitForIdle()
             if (condition()) return
             Thread.sleep(10)
         } while (System.nanoTime() < deadline)
@@ -160,7 +157,7 @@ class PasteboardScreenTest {
             assertTrue("${root.width}x${root.height}: ${nodes(root).map(::label)}", nodes(root).any { label(it) == "Pinned · 1" })
             val query = requireNotNull(nodes(root).firstOrNull { it.config.getOrNull(SemanticsActions.SetText) != null }) { "Missing search: ${nodes(root).map { it.config }}" }
             query.config[SemanticsActions.SetText].action!!(AnnotatedString("pods\n  --namespace"))
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            compose.mainClock.advanceTimeBy(16)
             assertTrue("Existing entries stay visible during search", nodes(root).any { label(it).contains("/home/demo/project") })
             waitUntil("search results") { nodes(root).any { label(it).contains("1 matching entry") } }
             assertTrue(nodes(root).any { label(it).contains("1 matching entry") })

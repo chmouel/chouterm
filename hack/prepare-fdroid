@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Prepare local F-Droid metadata for a stable tag; never submit or publish."""
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+def release_version(version):
+    match = re.fullmatch(r"(\d{8})(?:\.([1-9]\d?))?", version)
+    if not match or match[2] == "1":
+        raise ValueError("expected a stable version such as 20261231 or 20261231.2")
+    datetime.strptime(match[1], "%Y%m%d")
+    code = int(match[1] + f"{int(match[2] or 1):02d}")
+    if code > 2100000000:
+        raise ValueError("Android version code exceeds the supported limit")
+    return code
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--output", type=Path, default=Path("build/fdroid/metadata/com.chmouel.chouterm.yml"))
+    args = parser.parse_args()
+    try:
+        code = release_version(args.version)
+    except ValueError as error:
+        parser.error(str(error))
+    root = Path(__file__).resolve().parents[1]
+    commit = subprocess.check_output(["git", "rev-parse", f"refs/tags/v{args.version}^{{commit}}"], cwd=root, text=True).strip()
+    for path in ("hack/prepare-release-tools", "rust-toolchain.toml"):
+        if subprocess.run(["git", "cat-file", "-e", f"{commit}:{path}"], cwd=root,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            parser.error(f"tag v{args.version} predates reproducible release tooling ({path})")
+    # The recipe installs tools outside the scanned application source tree.
+    prebuild = [
+        '"$$SDK$$/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"',
+        'export PATH="$HOME/.cargo/bin:$PATH"',
+        'rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android',
+        'bash hack/prepare-release-tools "$HOME/chouterm-tools"',
+        'hack/build-native prepare',
+    ]
+    build = [
+        'export PATH="$HOME/chouterm-tools/zig:$HOME/.cargo/bin:$PATH"',
+        'export JAVA_HOME="$HOME/chouterm-tools/java"',
+        'export LIBCLANG_PATH=/usr/lib/llvm-18/lib',
+        'export CARGO_NET_OFFLINE=true CHOUTERM_NATIVE_OFFLINE=true TZ=UTC LC_ALL=C.UTF-8',
+        'export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)',
+        f'./gradlew --no-daemon --no-build-cache --no-configuration-cache -PchoutermVersion={args.version} -PchoutermCode={code} assembleRelease',
+    ]
+    entry = f'''Builds:
+  - versionName: {args.version}
+    versionCode: {code}
+    commit: {commit}
+    sudo:
+      - apt-get update
+      - apt-get install -y libclang-18-dev curl xz-utils
+    ndk: 27.1.12297006
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
+    # Verified source archives; their extracted trees are scanned alongside them.
+    scanignore:
+      - build/native/libghostty-vt-1.1.0.tar.gz
+      - build/native/libghostty-vt-1.1.0-deps.tar.gz
+    prebuild:
+'''
+    entry += ''.join('      - ' + json.dumps(command) + '\n' for command in prebuild)
+    entry += '    build:\n' + ''.join('      - ' + json.dumps(command) + '\n' for command in build)
+    text = (root / "fdroid/com.chmouel.chouterm.yml").read_text().replace("Builds: []", entry.rstrip())
+    text += f"\nCurrentVersion: {args.version}\nCurrentVersionCode: {code}\n"
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(text)
+    print(args.output)
+
+
+if __name__ == "__main__":
+    main()

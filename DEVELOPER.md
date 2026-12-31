@@ -1,7 +1,7 @@
 # Building ChouTerm
 
 Use Linux x86-64 with JDK 17, Android SDK 37.1, NDK 27.1.12297006,
-Zig 0.17.x, libclang and stable Rust. Set `ANDROID_HOME` or put
+Zig 0.17.1, libclang and Rust 1.100.1. Set `ANDROID_HOME` or put
 `sdk.dir` in `local.properties`. Add the Android targets once.
 
 ```sh
@@ -56,15 +56,37 @@ the tags and run `./hack/release --dry-run`. This runs the checks and
 uses the signing key in `pass` to write the APK and checksum under
 `build/release/`. It leaves GitHub and the phone untouched.
 
+Stable GitHub releases must pass `hack/verify-reproducible VERSION CODE` before
+signing. It builds the same committed revision in two separate directories,
+compares unsigned APK bytes and saves the verified APK under
+`build/reproducible/`. Failures retain both builds for inspection. Use
+`--working-tree` to check local edits; release CI always checks committed
+source. Nightlies do not run this gate.
+
+CI and the F-Droid recipe use the verified Java and Zig downloads in
+`hack/prepare-release-tools`, Rust from `rust-toolchain.toml`, libclang 18
+and the pinned Android build tools and NDK. Dependency preparation is
+`hack/build-native prepare`; the native compilation can then run with
+`CARGO_NET_OFFLINE=true`.
+
+For a published stable tag, run `hack/prepare-fdroid VERSION`. It writes
+`build/fdroid/metadata/com.chmouel.chouterm.yml` without submitting it.
+Copy that file into an fdroiddata checkout, run `fdroid rewritemeta`,
+`fdroid lint` and `fdroid build --server` for `com.chmouel.chouterm`, and
+verify the upstream APK before proposing inclusion. The builder needs
+rustup and Android SDK 37.1 available. The recipe uses `Binaries` and only
+our release certificate: F-Droid must reproduce the GitHub APK to publish
+it. Local reproducibility does not establish F-Droid build compatibility.
+Updates remain manual until a version has passed the F-Droid build.
+
 Only the publishing job uses the `release` environment on GitHub.
 It reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
 `CHOUTERM_KEY_ALIAS`. The signing script checks the package, version,
 native libraries and signing certificate before upload.
 
 The Android listing lives in [fastlane/metadata/android/en-US](fastlane/metadata/android/en-US).
-The Play Store listing uses the three PNGs in
-`fastlane/metadata/android/en-US/images/phoneScreenshots/`. The README also
-uses [docs/codex.jpg](docs/codex.jpg) and [docs/hints.png](docs/hints.png).
+The listing and README screenshots live in
+`fastlane/metadata/android/en-US/images/phoneScreenshots/`.
 Use demo sessions for captures and check the full image for private data.
 Capture a screen with `android screen capture --device=<serial> -o <path>`.
 The GitHub social preview is [docs/social-preview.png](docs/social-preview.png).

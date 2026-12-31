@@ -23,7 +23,7 @@ jobs:
   build:
     if: github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     outputs:
       version: ${{ steps.plan.outputs.version }}
       code: ${{ steps.plan.outputs.code }}
@@ -50,10 +50,14 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "17.0.21.1+2"
 
       - if: steps.plan.outputs.version
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Select pinned Rust
+        if: steps.plan.outputs.version
+        run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
 
       - name: Compute cache keys
         if: steps.plan.outputs.version
@@ -101,10 +105,16 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006"
           rustup target add aarch64-linux-android x86_64-linux-android
-          curl -fsSL --retry 3 https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c
-          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y libclang-18-dev
+          hack/prepare-release-tools "$RUNNER_TEMP/chouterm-tools"
+          echo "$RUNNER_TEMP/chouterm-tools/zig" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$RUNNER_TEMP/chouterm-tools/java" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
+
+      - name: Prepare native sources
+        if: steps.plan.outputs.version
+        run: hack/build-native prepare
 
       - name: Test, lint and build
         if: steps.plan.outputs.version
@@ -114,6 +124,15 @@ jobs:
         run: |
           make test-phone test-release test-native
           ./gradlew --no-configuration-cache testDebugUnitTest lintRelease assembleRelease
+
+      - name: Verify stable release reproducibility
+        if: steps.plan.outputs.version && !endsWith(steps.plan.outputs.version, '-nightly')
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          CODE: ${{ steps.plan.outputs.code }}
+        run: |
+          hack/verify-reproducible "$VERSION" "$CODE"
+          cp build/reproducible/app-release-unsigned.apk app/build/outputs/apk/release/app-release-unsigned.apk
 
       - if: steps.plan.outputs.version
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

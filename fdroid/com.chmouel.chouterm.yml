@@ -1,0 +1,21 @@
+Categories:
+  - System
+License: AGPL-3.0-or-later
+AuthorName: Chmouel Boudjnah
+SourceCode: https://github.com/chmouel/chouterm
+IssueTracker: https://github.com/chmouel/chouterm/issues
+
+AutoName: ChouTerm
+Summary: SSH terminal with shared workspaces
+Description: Connect to SSH servers and resume Herdr and Rex terminal workspaces.
+
+RepoType: git
+Repo: https://github.com/chmouel/chouterm.git
+Binaries: https://github.com/chmouel/chouterm/releases/download/v%v/chouterm-v%v.apk
+
+Builds: []
+
+AllowedAPKSigningKeys: 394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c6650a94
+
+AutoUpdateMode: None
+UpdateCheckMode: None

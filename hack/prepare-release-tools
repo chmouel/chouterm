@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Download verified build tools into a caller-owned directory.
+set -euo pipefail
+out=${1:?expected tool directory}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+fetch() {
+    local name=$1 url=$2 checksum=$3
+    local archive="$out/$name.tar.gz"
+    if ! echo "$checksum  $archive" | sha256sum --check --status 2>/dev/null; then
+        curl --fail --location --retry 3 "$url" -o "$archive.part"
+        echo "$checksum  $archive.part" | sha256sum --check
+        mv "$archive.part" "$archive"
+    fi
+    mkdir -p "$out/$name"
+    tar -xf "$archive" --strip-components=1 -C "$out/$name"
+}
+fetch zig https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
+    3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+fetch java https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz \
+    0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4

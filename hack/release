@@ -11,7 +11,8 @@ from pathlib import Path
 
 REPO = "chmouel/chouterm"
 SHIPPING = ("app", "native", "hack/build-native", "gradle", "gradlew",
-            "gradlew.bat", "*.gradle.kts", "gradle.properties")
+            "gradlew.bat", "*.gradle.kts", "gradle.properties", "rust-toolchain.toml",
+            "hack/verify-reproducible", "hack/prepare-release-tools", ".github/workflows/nightly.yml")
 
 
 def output(*args):

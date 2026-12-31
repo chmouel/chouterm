@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $1 != test ]]; then
+if [[ $1 != test && $1 != prepare ]]; then
     export ANDROID_NDK_HOME=$1
     out=$2
     shift 2
@@ -20,6 +20,10 @@ flock 9
 fetch() {
     local name=$1 checksum=$2
     if ! echo "$checksum  $name.tar.gz" | sha256sum --check --status 2>/dev/null; then
+        if [[ ${CHOUTERM_NATIVE_OFFLINE:-false} == true ]]; then
+            echo "Missing verified $name archive; run hack/build-native prepare first." >&2
+            exit 1
+        fi
         curl --fail --location --retry 3 --output "$name.tar.gz.part" \
             "https://release.files.ghostty.org/libghostty-vt/$version/$name.tar.gz"
         echo "$checksum  $name.tar.gz.part" | sha256sum --check
@@ -35,6 +39,12 @@ fetch() {
 }
 fetch "$vt" e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
 fetch "$vt-deps" a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+
+if [[ $1 == prepare ]]; then
+    cd "$root/native"
+    cargo fetch --locked
+    exit
+fi
 
 if [[ $1 == test ]]; then
     cd "$work/$vt"
@@ -61,6 +71,9 @@ for abi in "$@"; do
     linker="$toolchain/${target}26-clang"
     export "CC_${target//-/_}=$linker" "AR_${target//-/_}=$toolchain/llvm-ar"
     flags="-C linker=$linker -C link-arg=-Wl,-z,max-page-size=16384"
+    flags+=" --remap-path-prefix=$root=/chouterm"
+    flags+=" --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+    flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust"
     export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$toolchain/../sysroot --target=${target}26"
     GHOSTTY_DIR="$work/$abi" RUSTFLAGS="$flags" \
         cargo build --locked --release --target "$target"

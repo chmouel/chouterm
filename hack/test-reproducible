@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+import contextlib
+import io
+import os
+import shutil
+import subprocess
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+import zipfile
+
+compare = runpy.run_path(str(Path(__file__).with_name('verify-reproducible')))['compare']
+release_version = runpy.run_path(str(Path(__file__).with_name('prepare-fdroid')))['release_version']
+
+
+class ReproducibleTest(unittest.TestCase):
+    def test_release_versions_exclude_nightlies(self):
+        self.assertEqual(release_version('20261231'), 2026123101)
+        self.assertEqual(release_version('20261231.12'), 2026123112)
+        for version in ('20261231-nightly', '20261231.2-nightly', '20261231.1', '20261231.0', '20261231.100', 'v20261231', '99991231'):
+            with self.assertRaises(ValueError):
+                release_version(version)
+
+    def test_offline_native_build_rejects_missing_sources(self):
+        with tempfile.TemporaryDirectory() as work:
+            script = Path(work, 'hack/build-native')
+            script.parent.mkdir()
+            shutil.copy2(Path(__file__).with_name('build-native'), script)
+            result = subprocess.run([str(script), 'prepare'],
+                                    env=dict(os.environ, CHOUTERM_NATIVE_OFFLINE='true'),
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('run hack/build-native prepare first', result.stderr)
+
+    def test_compares_payload_and_zip_metadata(self):
+        with tempfile.TemporaryDirectory() as work:
+            a, b = Path(work, 'a.apk'), Path(work, 'b.apk')
+            def write(path, content, timestamp=(2026, 1, 1, 0, 0, 0)):
+                with zipfile.ZipFile(path, 'w') as archive:
+                    archive.writestr(zipfile.ZipInfo('lib/arm64-v8a/libchouterm.so', timestamp), content)
+            write(a, b'first')
+            write(b, b'first')
+            self.assertTrue(compare(a, b))
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                write(b, b'second')
+                self.assertFalse(compare(a, b))
+            self.assertIn('Different entry: lib/arm64-v8a/libchouterm.so', output.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                write(b, b'first', (2026, 1, 2, 0, 0, 0))
+                self.assertFalse(compare(a, b))
+            self.assertIn('ZIP metadata', output.getvalue())
+
+
+if __name__ == '__main__':
+    unittest.main()

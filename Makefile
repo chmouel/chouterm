@@ -71,6 +71,7 @@ test-native:
 
 test-release:
 	hack/test-release
+	hack/test-reproducible
 
 test: test-phone test-native test-release
 	$(GRADLE) testDebugUnitTest
