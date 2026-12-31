@@ -148,8 +148,8 @@ internal class Hosts(private val context: Context) {
                 val action = gestures?.optString(gesture.name)
                 gesture.actions.find { it.name == action } ?: gesture.default
             },
-            defaultWheel.mapIndexed { index, fallback ->
-                parseWheelAction(wheel?.opt(index), fallback)
+            List((wheel?.length() ?: 6).coerceIn(6, 12)) { index ->
+                parseWheelAction(wheel?.opt(index), defaultWheel[index % defaultWheel.size])
             })
     }
 

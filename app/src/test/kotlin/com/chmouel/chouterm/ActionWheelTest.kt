@@ -31,6 +31,21 @@ import java.time.Duration
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w390dp-h740dp-mdpi", shadows = [TestSession::class])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ActionWheelTest {
+    @Test fun everySlotIsReachableForSixThroughTwelveActions() {
+        val bounds = WheelBounds(Offset(200f, 200f), 150f)
+        for (count in 6..12) {
+            for (index in 0 until count) {
+                val angle = index * 2 * kotlin.math.PI / count
+                val point = bounds.center + Offset(
+                    (kotlin.math.sin(angle) * 100).toFloat(),
+                    (-kotlin.math.cos(angle) * 100).toFloat())
+                assertEquals(index, bounds.slot(point, count))
+            }
+            assertNull(bounds.slot(bounds.center, count))
+            assertNull(bounds.slot(Offset(200f, 400f), count))
+        }
+    }
+
     @Test fun tracksWidthClampsAtEdgesAndLeavesRoomForThePrompt() {
         val edge = Offset(0f, 900f)
         val tablet = wheelBounds(1200, 1600, 2f, edge, null, 40)!!

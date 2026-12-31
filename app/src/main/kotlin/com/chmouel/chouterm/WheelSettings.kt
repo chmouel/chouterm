@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 
 private val positions = listOf("Top", "Upper right", "Lower right", "Bottom", "Lower left", "Upper left")
 
+private fun position(index: Int, count: Int) = if (count == 6) positions[index] else "Action ${index + 1}"
+
 @Composable
 internal fun WheelSettings(actions: List<WheelAction>, keyboard: KeyboardLayout, snippets: List<Snippet>, accent: Color,
     save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
@@ -35,19 +37,27 @@ internal fun WheelSettings(actions: List<WheelAction>, keyboard: KeyboardLayout,
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                 if (maxWidth >= minWheelDiameter.dp) {
                     WheelFace(actions, accent, false, editing, { true }, ::select, ::select,
-                        Modifier.size(maxWidth.coerceAtMost(maxWheelDiameter.dp)).pointerInput(Unit) {
+                        Modifier.size(maxWidth.coerceAtMost(maxWheelDiameter.dp)).pointerInput(actions.size) {
                             detectTapGestures { point ->
                                 val radius = size.width / 2f
                                 val center = Offset(radius, radius)
-                                if ((point - center).getDistance() <= radius) select(WheelBounds(center, radius).slot(point))
+                                if ((point - center).getDistance() <= radius) select(WheelBounds(center, radius).slot(point, actions.size))
                             }
                         }, snippets)
                 } else Column {
                     actions.forEachIndexed { index, action ->
-                        ListItem(supportingContent = { Text(positions[index]) },
+                        ListItem(supportingContent = { Text(position(index, actions.size)) },
                             leadingContent = { KeyIcon(action.icon, null, 24.dp) },
                             modifier = Modifier.clickable { editing = index }) { Text(action.displayLabel(false, snippets)) }
                     }
+                }
+            }
+            Row(Modifier.align(Alignment.CenterHorizontally)) {
+                TextButton(onClick = { save(actions + WheelAction(WheelBuiltin.entries.first { builtin -> actions.none { it.builtin == builtin } })) }, enabled = actions.size < 12) {
+                    Text("Add action")
+                }
+                TextButton(onClick = { save(actions.dropLast(1)) }, enabled = actions.size > 6) {
+                    Text("Remove last action")
                 }
             }
             TextButton(onClick = { save(defaultWheel) }, enabled = actions != defaultWheel,
@@ -61,7 +71,7 @@ internal fun WheelSettings(actions: List<WheelAction>, keyboard: KeyboardLayout,
 internal fun WheelPicker(actions: List<WheelAction>, slot: Int, keyboard: KeyboardLayout, snippets: List<Snippet>,
     accent: Color, save: (List<WheelAction>) -> Unit, dismiss: () -> Unit) {
     var editingKey by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(positions[slot]) }, text = {
+    AlertDialog(onDismissRequest = dismiss, title = { Text(position(slot, actions.size)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             TextButton(onClick = { editingKey = true }) {
                 Text(if (actions[slot].key == null) "Choose a keyboard action" else "Edit keyboard action")

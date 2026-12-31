@@ -138,6 +138,11 @@ class HostsTest {
         store.save(Library(gestures = gestures, wheel = wheel))
         assertEquals(wheel, store.load().wheel)
         assertEquals(gestures, store.load().gestures)
+        for (count in 7..12) {
+            val expanded = wheel + List(count - wheel.size) { WheelAction.Keyboard }
+            store.save(Library(wheel = expanded))
+            assertEquals(expanded, store.load().wheel)
+        }
         store.save(Library())
         assertEquals(defaultGestures, store.load().gestures)
         assertEquals(defaultWheel, store.load().wheel)

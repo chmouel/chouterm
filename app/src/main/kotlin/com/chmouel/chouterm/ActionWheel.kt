@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,11 +40,11 @@ import kotlin.math.*
 internal data class WheelRequest(val target: InputTarget, val bounds: WheelBounds)
 
 internal data class WheelBounds(val center: Offset, val radius: Float) {
-    fun slot(point: Offset): Int? {
+    fun slot(point: Offset, count: Int = 6): Int? {
         val delta = point - center
         if (delta.getDistance() !in radius * .29f..radius) return null
         val angle = atan2(delta.x, -delta.y)
-        return ((angle * 3 / PI).roundToInt() + 6) % 6
+        return ((angle * count / (2 * PI)).roundToInt() + count) % count
     }
 }
 
@@ -104,11 +105,11 @@ internal fun ActionWheel(view: TerminalView, request: WheelRequest, actions: Lis
             edit(index)
         }
     }
-    Box(contentAlignment = AbsoluteAlignment.TopLeft, modifier = Modifier.fillMaxSize().pointerInput(request) {
+    Box(contentAlignment = AbsoluteAlignment.TopLeft, modifier = Modifier.fillMaxSize().pointerInput(request, actions.size) {
         awaitEachGesture {
             val down = awaitFirstDown()
             down.consume()
-            val first = bounds.slot(down.position)
+            val first = bounds.slot(down.position, actions.size)
             val outside = (down.position - bounds.center).getDistance() > bounds.radius
             selected = first
             val hold = first?.let { Runnable { assign(it) } }
@@ -124,7 +125,7 @@ internal fun ActionWheel(view: TerminalView, request: WheelRequest, actions: Lis
                     change.consume()
                     if (hold != null && (change.position - down.position).getDistance() > viewConfiguration.touchSlop)
                         view.removeCallbacks(hold)
-                    selected = if (outside) null else bounds.slot(change.position)
+                    selected = if (outside) null else bounds.slot(change.position, actions.size)
                     if (!change.pressed) {
                         choose(selected)
                         break
@@ -143,15 +144,16 @@ internal fun ActionWheel(view: TerminalView, request: WheelRequest, actions: Lis
     }
 }
 
-private fun wedge(radius: Float, outer: Float): Path {
+private fun wedge(radius: Float, outer: Float, count: Int): Path {
     val inner = radius * .29f
     val gap = radius * .012f
     val corner = radius * .042f
-    fun edge(r: Float) = Offset(.5f * r - gap, -.8660254f * r)
+    val half = (PI / count).toFloat()
+    fun edge(r: Float) = Offset(sin(half) * r - gap, -cos(half) * r)
     fun Offset.left() = copy(x = -x)
     fun arc(r: Float, angle: Float) = Offset(r * sin(angle), -r * cos(angle))
-    val a = (PI / 6).toFloat() - (gap + corner) / outer
-    val b = (PI / 6).toFloat() - (gap + corner) / inner
+    val a = half - (gap + corner) / outer
+    val b = half - (gap + corner) / inner
     return Path().apply {
         fun curve(control: Offset, end: Offset) = quadraticTo(control.x, control.y, end.x, end.y)
         val start = edge(inner + corner).left()
@@ -179,28 +181,29 @@ internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, 
     val rim = accent.copy(alpha = .42f).compositeOver(surface)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val radius = constraints.maxWidth / 2f
-        val normal = remember(radius) { wedge(radius, radius * .95f) }
-        val grown = remember(radius) { wedge(radius, radius * .99f) }
+        val normal = remember(radius, actions.size) { wedge(radius, radius * .95f, actions.size) }
+        val grown = remember(radius, actions.size) { wedge(radius, radius * .99f, actions.size) }
         val active = selected?.takeIf { enabled(actions[it]) }
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(Color(0xff0b0e12), radius * .94f)
             drawCircle(base, radius * .25f)
-            for (i in actions.indices) rotate(i * 60f) {
+            for (i in actions.indices) rotate(i * 360f / actions.size) {
                 val path = if (i == active) grown else normal
                 translate(left = center.x, top = center.y) {
                     drawPath(path, if (i == active) accent else surface)
                     drawPath(path, if (i == active) accent else rim, style = Stroke(.65.dp.toPx()))
                 }
-                if (i == active) drawArc(accent, -116f, 52f, false, center - Offset(radius * .255f, radius * .255f),
+                if (i == active) drawArc(accent, -90f - 180f / actions.size + 4f, 360f / actions.size - 8f, false, center - Offset(radius * .255f, radius * .255f),
                     Size(radius * .51f, radius * .51f), style = Stroke(2.dp.toPx()))
             }
         }
         val unit = maxWidth / 2
-        val icon = (unit * .23f).coerceAtMost(46.dp)
-        val font = with(LocalDensity.current) { (unit * .087f).coerceAtMost(18.dp).toSp() }
+        val icon = (unit * minOf(.23f, 1.65f / actions.size)).coerceAtMost(46.dp)
+        val font = with(LocalDensity.current) { (unit * minOf(.087f, .72f / actions.size)).coerceAtMost(18.dp).toSp() }
         actions.forEachIndexed { index, action ->
-            val angle = index * PI / 3
-            val distance = radius * (if (index == active) .665f else .635f)
+            val angle = index * 2 * PI / actions.size
+            val labelRadius = if (actions.size > 6) .72f else .635f
+            val distance = radius * (labelRadius + if (index == active) .03f else 0f)
             val label = action.displayLabel(ssh, snippets)
             val available = enabled(action)
             val color = when {
@@ -210,14 +213,14 @@ internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, 
             }
             Column(Modifier.absoluteOffset {
                 IntOffset((sin(angle) * distance).roundToInt(), (-cos(angle) * distance).roundToInt())
-            }.width(unit * .62f).clearAndSetSemantics {
+            }.width(unit * minOf(.62f, (2 * labelRadius * sin(PI / actions.size) * .78).toFloat())).clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
                 if (available) onClick { choose(index); true } else disabled()
                 onLongClick("Change action") { edit(index); true }
             }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 KeyIcon(action.icon, null, icon, if (available && index != active) accent else color)
-                BasicText(label, style = TextStyle(color = color, fontWeight = FontWeight.SemiBold), maxLines = 1,
+                BasicText(label, style = TextStyle(color = color, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     autoSize = TextAutoSize.StepBased(minFontSize = font * .75f, maxFontSize = font, stepSize = .5.sp))
             }
         }
