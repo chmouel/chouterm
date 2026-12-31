@@ -15,6 +15,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/hints.png" alt="Pick text with Hints: select terminal paths, links and commits using letter labels">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/pasteboard.png" alt="Find your copied commands: search clipboard history and pin reusable snippets">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/dictation.png" alt="Offline dictation transcribing “Run the tests and show me what failed.”">
 </p>
 
 ## Gestures
