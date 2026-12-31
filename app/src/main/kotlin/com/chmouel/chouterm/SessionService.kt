@@ -21,6 +21,7 @@ import java.util.UUID
 
 class ChouTermApp : Application(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
+    internal val pasteboard by lazy { Pasteboard(this) }
     internal val model by lazy {
         ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(this))[TerminalModel::class.java]
     }

@@ -46,7 +46,11 @@ internal fun HerdrPalette(dismiss: () -> Unit, layout: CoreLayout? = null,
         val query = fieldState.text.toString()
         var shortcuts by remember { mutableStateOf(bindings.isNotEmpty() && query.isEmpty()) }
         var selected by remember(query) { mutableIntStateOf(0) }
-        val choices = remember(query, bindings, layout) { matchingActions(query, bindings, layout) }
+        val choices = remember(query, bindings, layout) {
+            matchingActions(query, bindings, layout) +
+                if (query.trim().split(Regex("\\s+")).all { "Pasteboard clipboard history".contains(it, ignoreCase = true) })
+                    listOf("pasteboard") else emptyList()
+        }
         val highlight = selected.coerceAtMost(choices.lastIndex)
         fun submit() {
             if (shortcuts && query.isEmpty()) {
@@ -128,11 +132,12 @@ internal fun HerdrPalette(dismiss: () -> Unit, layout: CoreLayout? = null,
                                 "agent" -> robot
                                 "tab" -> "M3 5H21V19H3Z M3 9H21 M10 5V9"
                                 "pane" -> "M3 5H21V19H3Z M12 5V19"
+                                "pasteboard" -> keyIcon("pasteboard")!!
                                 else -> search
                             }
                             KeyIcon(icon, null, 21.dp, tint)
                             Column(Modifier.weight(1f)) {
-                                Text(herdrActions.getValue(command).label, style = MaterialTheme.typography.bodyLarge)
+                                Text(if (command == "pasteboard") "Pasteboard" else herdrActions.getValue(command).label, style = MaterialTheme.typography.bodyLarge)
                                 if (layout == null) Text(command, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             }
                             if (hotkey != null) Text(hotkey.replace("shift-", "⇧"),

@@ -43,6 +43,7 @@ ChouTerm uses Ghostty’s terminal engine and ships with JetBrains Mono Nerd Fon
 
 - Keep up to 50,000 lines of scrollback. Search the output without losing your place.
 - Copy the last command’s output or preview a multiline paste before sending it.
+- Find copied commands and snippets in the searchable pasteboard. Pin the ones you reuse; ChouTerm keeps the history encrypted on your device.
 - Tap links to preview their destination. In apps that support a mouse, taps work as clicks.
 - Hints adapts [kitty’s hints](https://sw.kovidgoyal.net/kitty/kittens/hints/) for mobile.
   It labels on-screen links, paths, commits, IP addresses and words. Tap or

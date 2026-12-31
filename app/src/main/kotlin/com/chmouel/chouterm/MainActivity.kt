@@ -1,7 +1,5 @@
 package com.chmouel.chouterm
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
@@ -189,6 +187,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var keyboardSettings by rememberSaveable { mutableStateOf(false) }
+    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     val fullScreenOpen = (hosts && loaded && current != null) ||
         settings ||
         (keyboardSettings && loaded) ||
@@ -196,7 +195,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         (searching && current != null) ||
         (palette && core != null && status == ShellState.Active) ||
         (snippets && current != null && status == ShellState.Active)
-    val overlayOpen = current == null || fullScreenOpen || showing
+    val overlayOpen = current == null || fullScreenOpen || showing || terminalView?.pasteboardTarget != null
     SideEffect { model.setOverlayOpen(overlayOpen) }
     LaunchedEffect(current, focused, overlayOpen) {
         if (current != null && focused != null) {
@@ -209,7 +208,6 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     var closing by remember { mutableStateOf<TerminalSession?>(null) }
-    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     var wheelKeyHandler: ((KeyAction) -> Unit)? = null
     var handledAlert by rememberSaveable { mutableLongStateOf(alertOpened) }
     LaunchedEffect(alertOpened) {
@@ -226,6 +224,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             palette = false
             snippets = false
             terminalView?.closeHints()
+            terminalView?.closePasteboard()
         }
     }
     val primary = library.primaryKeyboard
@@ -359,6 +358,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             DropdownMenuItem(text = { Text("Copy last output") },
                                 leadingIcon = { KeyIcon(keyIcon("copy_output")!!, null, 24.dp) },
                                 onClick = { expanded = false; terminalView?.copyLastOutput() })
+                            DropdownMenuItem(text = { Text("Pasteboard") },
+                                leadingIcon = { KeyIcon(keyIcon("pasteboard")!!, null, 24.dp) },
+                                onClick = { expanded = false; terminalView?.openPasteboard() })
                             DropdownMenuItem(text = { Text("Search history") }, leadingIcon = { KeyIcon(search, null, 24.dp) },
                                 onClick = { expanded = false; searching = true })
                             DropdownMenuItem(text = { Text("Upload files…") }, leadingIcon = { KeyIcon(uploadIcon, null, 24.dp) },
@@ -433,6 +435,15 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     onDispose { if (terminalView === view) terminalView = null }
                 }
                 val sessionEpoch = session.inputEpoch.collectAsState().value
+                val pasteboardTarget = view.pasteboardTarget
+                LaunchedEffect(fullScreenOpen, showing) {
+                    if (fullScreenOpen || showing) view.closePasteboard()
+                }
+                if (pasteboardTarget != null) {
+                    PasteboardScreen(context.pasteboard, pasteboardTarget.current(model), view::closePasteboard) { text, confirm ->
+                        if (pasteboardTarget.current(model)) view.pasteFromPasteboard(pasteboardTarget, text, confirm)
+                    }
+                }
                 LaunchedEffect(status, fullScreenOpen, showing, live?.channel, focused, sessionEpoch) {
                     if (status != ShellState.Active || fullScreenOpen || showing ||
                         (session.host.core && focused == null) ||
@@ -483,6 +494,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             "snippets" -> snippets = true
                             "goto" -> jump = true
                             "search" -> searching = true
+                            "pasteboard" -> view.openPasteboard()
                             "new_workspace" -> if (core?.canCreateWorkspace == true) naming = true
                                 else model.error.value = "Create a workspace from a shared workspace"
                             "close_tab" -> if (core?.shared == true) closingTab = core.tabs.find { it.id == focused?.tab }
@@ -941,7 +953,7 @@ private fun CopyPathItem(path: String?, dismiss: () -> Unit) {
         onClick = {
             if (path == null) return@DropdownMenuItem
             dismiss()
-            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", path))
+            context.copyToClipboard(path, "Path")
             Toast.makeText(context, "Path copied", Toast.LENGTH_SHORT).show()
         })
 }

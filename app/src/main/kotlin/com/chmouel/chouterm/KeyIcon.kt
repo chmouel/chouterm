@@ -85,7 +85,7 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "dictate" -> "M9 5A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11Z M5 11A7 7 0 0 0 19 11 M12 18V22"
     "hints" -> "M4 8V5Q4 4 5 4H8 M16 4H19Q20 4 20 5V8 M20 16V19Q20 20 19 20H16 M8 20H5Q4 20 4 19V16"
     "autocomplete" -> lockBody + if (active) "M8 10V7A4 4 0 0 1 16 7V10" else "M8 10V7A4 4 0 0 1 16 7"
-    "paste" -> "M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13"
+    "paste", "pasteboard" -> "M8 5H4V21H20V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13"
     "copy_output" -> "M8 8H21V21H8Z M4 16H3V3H16V4"
     "snippets" -> "M8 7A3 3 0 1 1 2 7A3 3 0 1 1 8 7 M8 17A3 3 0 1 1 2 17A3 3 0 1 1 8 17 M8 8L21 19 M8 16L21 5"
     else -> null

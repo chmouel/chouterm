@@ -1,7 +1,5 @@
 package com.chmouel.chouterm
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -190,8 +188,8 @@ private fun KeyboardOptions(initial: KeyboardLayout, dismiss: () -> Unit, apply:
         } else {
             Row {
                 TextButton(onClick = { importer.launch("*/*") }) { Text("Import JSON") }
-                TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Keyboard", json))
+                TextButton(enabled = !json.isNullOrEmpty(), onClick = {
+                    context.copyToClipboard(json.orEmpty(), "Keyboard")
                     Toast.makeText(context, "Layout copied", Toast.LENGTH_SHORT).show()
                 }) { Text("Copy JSON") }
             }

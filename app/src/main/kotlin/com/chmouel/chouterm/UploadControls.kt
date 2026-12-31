@@ -1,7 +1,5 @@
 package com.chmouel.chouterm
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -99,8 +97,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
                     Text("Tap to copy a path from this session.", style = MaterialTheme.typography.bodySmall)
                     recent.forEach { file ->
                         Column(Modifier.fillMaxWidth().clickable {
-                            context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText(file.name, file.path))
+                            context.copyToClipboard(file.path, file.name)
                             history = false
                             Toast.makeText(context, "Path copied", Toast.LENGTH_SHORT).show()
                         }.padding(vertical = 12.dp)) {

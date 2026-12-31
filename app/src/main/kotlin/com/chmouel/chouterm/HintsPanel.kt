@@ -1,8 +1,6 @@
 package com.chmouel.chouterm
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -71,8 +69,7 @@ internal fun HintsPanel(
             Toast.makeText(context, "Selection too large", Toast.LENGTH_SHORT).show()
             return
         }
-        context.getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText("ChouTerm", text))
+        context.copyToClipboard(text)
         val message = when {
             singleLink != null -> "Link copied"
             selected.size == 1 -> "Copied"

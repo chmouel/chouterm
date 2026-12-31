@@ -2,7 +2,6 @@ package com.chmouel.chouterm
 
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.core.net.toUri
@@ -84,7 +83,7 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
 
     private fun copy(text: String) {
         if (text.toByteArray().size > MAX_BYTES) return notify("Selection too large")
-        clipboard.setPrimaryClip(ClipData.newPlainText("ChouTerm", text))
+        context.copyToClipboard(text)
     }
 
     fun export(text: String?, share: Boolean) {
@@ -105,16 +104,25 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
             .setMessage(preview(text)).setPositiveButton("Copy") { _, _ -> copy(text) })
     }
 
-    fun paste(value: String? = null) {
+    fun paste(value: String? = null) = paste(session.inputTarget(), value)
+
+    fun paste(target: InputTarget, value: String?, confirm: ((() -> Unit) -> Unit)? = null,
+        pasted: () -> Unit = {}) {
+        if (!target.current()) return
         val text = value ?: clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
         if (text.isNullOrEmpty()) return notify("No text on clipboard")
         if (text.length > MAX_BYTES || text.toByteArray().size > MAX_BYTES) return notify("Paste too large")
-        if (text.any { it.isISOControl() }) {
-            show(AlertDialog.Builder(context).setTitle("Paste may run commands")
-                .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> view.paste(text) })
-        } else {
-            view.paste(text)
+        val send = {
+            if (target.current()) {
+                view.paste(target, text)
+                pasted()
+            }
         }
+        if (text.any { it.isISOControl() }) {
+            if (confirm != null) confirm(send)
+            else show(AlertDialog.Builder(context).setTitle("Paste may run commands")
+                .setMessage(preview(text)).setPositiveButton("Paste") { _, _ -> send() })
+        } else send()
     }
 
     fun link(target: String) {
@@ -133,7 +141,7 @@ internal class TerminalActions(private val view: TerminalView, private val sessi
     }
 
     fun menu(line: String, uri: String?) {
-        val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() })
+        val items = linkedMapOf<String, () -> Unit>("Paste" to { paste() }, "Pasteboard" to view::openPasteboard)
         items["Show keyboard"] = { view.performClick() }
         if (line.isNotBlank()) items["Copy line"] = { copy(line) }
         items["Copy last output"] = ::requestLastOutput

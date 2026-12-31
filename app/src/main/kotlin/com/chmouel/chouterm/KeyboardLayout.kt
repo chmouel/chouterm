@@ -26,7 +26,7 @@ internal val keyCodes = mapOf("esc" to 120, "tab" to 64, "enter" to 58, "backspa
     (1..12).associate { "f$it" to 120 + it }
 
 internal val keyLabels = mapOf("keyboard" to "⌨", "dictate" to "Mic", "hints" to "Hints", "esc" to "Esc", "tab" to "Tab", "enter" to "↵",
-    "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "autocomplete" to "Lock",
+    "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "pasteboard" to "Pasteboard", "autocomplete" to "Lock",
     "snippets" to "✂", "copy_output" to "Out", "backspace" to "⌫", "home" to "Home", "end" to "End",
     "arrow_up" to "↑", "arrow_down" to "↓", "arrow_left" to "←", "arrow_right" to "→",
     "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "Prefix") +

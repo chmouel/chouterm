@@ -143,6 +143,21 @@ internal class TerminalView(
     private var rows = emptyArray<Array<Cell>?>()
     private var wraps = BooleanArray(0)
     private val actions = TerminalActions(this, session)
+    var pasteboardTarget by mutableStateOf<InputTarget?>(null)
+        private set
+
+    fun openPasteboard() {
+        selection?.finish()
+        closeHints()
+        if (acceptsInput()) pasteboardTarget = session.inputTarget()
+    }
+
+    fun closePasteboard() { pasteboardTarget = null }
+
+    fun pasteFromPasteboard(target: InputTarget, text: String, confirm: (() -> Unit) -> Unit) {
+        actions.paste(target, text, confirm, ::closePasteboard)
+    }
+
     private var bg = 0xff101318.toInt()
     private var cursorX = -1
     private var cursorY = -1
@@ -546,6 +561,7 @@ internal class TerminalView(
         when {
             id == "keyboard" -> toggleKeyboard()
             id == "paste" -> actions.paste()
+            id == "pasteboard" -> openPasteboard()
             id == "copy_output" -> actions.lastOutput()
             id == "autocomplete" -> toggleSuggestions()
             id.startsWith("prefix+") -> sendMacro(target, prefixSequence(id, prefix))
