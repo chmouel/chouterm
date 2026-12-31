@@ -56,6 +56,7 @@ internal fun KeyAction.description(snippets: List<Snippet>): String = when (this
     is KeyAction.Control -> when (id) {
         "keyboard" -> "Toggle keyboard"
         "dictate" -> "Dictate message with offline voice input"
+        "agent" -> "Agent shortcuts"
         "hints" -> "Hints"
         "autocomplete" -> "Toggle suggestions"
         "esc" -> "Escape"

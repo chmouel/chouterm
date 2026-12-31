@@ -87,9 +87,10 @@ class CoreLayoutTest {
     }
 
     @Test fun agentMarksFollowCoreIdentifiersAndIgnoreUnknownPrograms() {
-        assertEquals(AgentMark.Codex, agentMark(layout.nextAgent(1)?.let { focus ->
-            layout.spaces.first().destinations.first { it.focus == focus }.pane.agent
-        }))
+        assertNull(layout.focusedAgent)
+        val focus = layout.nextAgent(1)!!
+        assertEquals(AgentMark.Codex, layout.copy(focus = focus).focusedAgent)
+        assertNull(layout.copy(focus = focus.copy(created = 9)).focusedAgent)
         assertEquals(AgentMark.Claude, agentMark(" Claude Code "))
         assertEquals(AgentMark.Claude, agentMark("claude-code"))
         assertEquals(AgentMark.Antigravity, agentMark("agy"))
@@ -97,6 +98,13 @@ class CoreLayoutTest {
         assertEquals(AgentMark.Pi, agentMark("pi"))
         assertNull(agentMark("shell"))
         assertNull(agentMark(null))
+    }
+
+    @Test fun agentShortcutWheelKeyRequiresAFocusedAgent() {
+        val action = WheelAction(key = ToolbarKey(namedAction("agent")))
+        assertFalse(action.available(null, 1, false))
+        assertFalse(action.available(layout, 1, false))
+        assertTrue(action.available(layout.copy(focus = layout.nextAgent(1)), 1, false))
     }
 
     @Test fun creationIgnoresPresentationChangesButRejectsStaleSources() {

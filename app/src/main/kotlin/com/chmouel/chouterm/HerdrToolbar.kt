@@ -97,7 +97,8 @@ private fun barAction(id: String): KeyAction = when {
 
 @Composable
 internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent: Color,
-    toggleCompose: () -> Unit, keyboard: () -> Unit, action: (KeyAction) -> Unit, modifier: Modifier = Modifier) {
+    toggleCompose: () -> Unit, keyboard: () -> Unit, action: (KeyAction) -> Unit, modifier: Modifier = Modifier,
+    agent: AgentMark? = null) {
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val ink = if (dark) Color(0xffececee) else Color(0xff18191c)
     val surface = if (dark) Color(0xff1e1f23) else Color.White
@@ -105,13 +106,13 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent
     val pill = Modifier.height(48.dp).clip(CircleShape).background(surface).border(1.dp, accent.copy(alpha = .24f), CircleShape)
     val visible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showEnter = !visible && !composing
-    val buttonWidth = 38.dp
+    val buttonWidth = 30.dp
     Row(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         BoxWithConstraints(pill.weight(1f)) {
             // Reserve the same keys per page when Enter moves to the soft keyboard or composer.
             val pageWidth = if (showEnter) maxWidth + buttonWidth + 1.dp else maxWidth
-            val count = (pageWidth / 42.dp).toInt().coerceIn(3, 7)
+            val count = (pageWidth / 40.dp).toInt().coerceIn(3, 7)
             // Fit the compact Shift icon beside Esc without moving the other shortcuts to new pages.
             val pages = remember(count) {
                 listOf(barKeys.take(count + 1)) + barKeys.drop(count + 1).chunked(count)
@@ -148,25 +149,34 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent
         }
         Row(pill, verticalAlignment = Alignment.CenterVertically) {
             val button = Modifier.width(buttonWidth).fillMaxHeight()
+            if (agent != null) {
+                AgentShortcutButton(agent, action) { open ->
+                    Box(button.semantics { contentDescription = "${agent.label} shortcuts" }.clickable(onClick = open),
+                        contentAlignment = Alignment.Center) {
+                        AgentIcon(agent, Modifier.size(19.dp), describe = false)
+                    }
+                }
+                Spacer(Modifier.size(1.dp, 24.dp).background(divider))
+            }
             if (showEnter) {
                 Box(button.clickable { action(KeyAction.Control("enter")) }, contentAlignment = Alignment.Center) {
-                    KeyIcon(enter, "Enter", 22.dp, if (dark) Color(0xff80aaff) else Color(0xff316bee), filled = true)
+                    KeyIcon(enter, "Enter", 20.dp, if (dark) Color(0xff80aaff) else Color(0xff316bee), filled = true)
                 }
                 Spacer(Modifier.size(1.dp, 24.dp).background(divider))
             }
             Box(button.clickable(onClick = keyboard), contentAlignment = Alignment.Center) {
                 val icon = if (visible) "$barKeyboard M8 18H16L12 22Z" else barKeyboard
                 Box(Modifier.padding(top = if (visible) 0.dp else 5.dp)) {
-                    KeyIcon(icon, "Toggle keyboard", 22.dp, ink, filled = true)
+                    KeyIcon(icon, "Toggle keyboard", 20.dp, ink, filled = true)
                 }
             }
             Spacer(Modifier.size(1.dp, 24.dp).background(divider))
             Box(button.clickable(onClick = toggleCompose), contentAlignment = Alignment.Center) {
-                KeyIcon(pencil, if (composing) "Close composer" else "Compose", 20.dp, ink, filled = true)
+                KeyIcon(pencil, if (composing) "Close composer" else "Compose", 18.dp, ink, filled = true)
             }
             Spacer(Modifier.size(1.dp, 24.dp).background(divider))
             Box(button.clickable { action(KeyAction.Control("dictate")) }, contentAlignment = Alignment.Center) {
-                KeyIcon(mic, "Dictate message", 20.dp, ink, filled = true)
+                KeyIcon(mic, "Dictate message", 18.dp, ink, filled = true)
             }
         }
     }

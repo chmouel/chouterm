@@ -33,10 +33,17 @@ private val repeating = setOf("backspace", "delete", "pgup", "pgdn", "arrow_left
 
 @Composable
 internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, view: TerminalView, accent: Color,
-    core: Boolean, action: (KeyAction) -> Unit) {
+    core: Boolean, action: (KeyAction) -> Unit, agent: AgentMark? = null) {
     if (layout.rows.all { it.isEmpty() }) return
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
+        if (key.control == "agent") {
+            AgentShortcutButton(agent, action) { open ->
+                KeyButton(key, layout.size, snippets, accent, active = false, locked = false,
+                    enabled = agent != null, agent = agent, onClick = open)
+            }
+            return@KeyboardGrid
+        }
         val bit = modifierBits[key.control] ?: 0
         val active = view.modifiers and bit != 0 ||
             (key.control == "autocomplete" && !view.suggestions) ||
@@ -64,7 +71,7 @@ internal fun KeyboardGrid(layout: KeyboardLayout, modifier: Modifier,
 
 @Composable
 private fun KeyButton(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, accent: Color,
-    active: Boolean, locked: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    active: Boolean, locked: Boolean, enabled: Boolean, agent: AgentMark? = null, onClick: () -> Unit) {
     val source = remember(key) { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
@@ -89,13 +96,13 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, a
         .clickable(interactionSource = source, indication = null, enabled = enabled) {
             if (!repeated) click()
             repeated = false
-        }, active, locked, pressed, enabled)
+        }, active, locked, pressed, enabled, agent)
 }
 
 @Composable
 internal fun KeyFace(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, accent: Color,
     modifier: Modifier = Modifier, active: Boolean = false, locked: Boolean = false,
-    pressed: Boolean = false, enabled: Boolean = true) {
+    pressed: Boolean = false, enabled: Boolean = true, agent: AgentMark? = null) {
     val colors = MaterialTheme.colorScheme
     val ink = if (colors.surfaceContainerHigh.luminance() < .5f) accent else Color.Black.copy(alpha = .58f).compositeOver(accent)
     val missing = key.missing(snippets)
@@ -105,7 +112,7 @@ internal fun KeyFace(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, ac
         pressed -> lerp(ink, colors.onSurface, .3f)
         else -> ink
     }
-    val title = key.action.description(snippets)
+    val title = if (agent == null) key.action.description(snippets) else "${agent.label} shortcuts"
     Box(modifier.widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
         .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(size.radius.dp))
         .drawBehind {
@@ -119,6 +126,10 @@ internal fun KeyFace(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, ac
         }
         .semantics { contentDescription = title }
         .padding(horizontal = size.pad.dp), contentAlignment = Alignment.Center) {
+        if (agent != null && key.label == null && key.icon == null) {
+            AgentIcon(agent, Modifier.size((size.symbol + 3).dp), describe = false)
+            return@Box
+        }
         val icon = if (missing || key.label != null) null else (key.icon ?: key.action.suggestedIcon())?.let { keyIcon(it, active) }
         if (icon != null) {
             KeyIcon(icon, null, (size.symbol + 3).dp, tint)

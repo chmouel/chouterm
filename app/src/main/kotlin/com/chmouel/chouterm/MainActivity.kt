@@ -531,6 +531,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         composing = !composing
                         if (!composing) view.requestFocus()
                     }
+                    val agent = if (composing || activeHints != null) null else live?.focusedAgent
+                    var wheelAgentMenu by remember(agent) { mutableStateOf(false) }
                     fun press(action: KeyAction) {
                         if (action is KeyAction.Herdr && core != null && focused == null) {
                             if (session !== model.selected.value || !session.active || !core.sameActionSource(session.layout.value)) return
@@ -543,6 +545,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (!target.current(model) || core?.channel != session.layout.value?.channel) return
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
+                                "agent" -> wheelAgentMenu = agent != null
                                 "hints" -> view.toggleHints(accent.toArgb())
                                 "esc" -> if (view.hints != null) view.closeHints()
                                     else view.press(target, action.id, keyboardLayout.prefix)
@@ -595,11 +598,16 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         activeBar = activeBar.other
                         view.requestFocus()
                     }
+                    if (agent != null && wheelAgentMenu) {
+                        Box(Modifier.align(Alignment.CenterHorizontally).width(280.dp)) {
+                            AgentShortcutMenu(agent, true, { wheelAgentMenu = false }, ::press)
+                        }
+                    }
                     if (herdrBar) {
                         HerdrKeyBar(view.modifiers, view.locked, composing, accent, ::toggleComposer,
-                            { press(KeyAction.Control("keyboard")) }, ::press, swipe)
+                            { press(KeyAction.Control("keyboard")) }, ::press, swipe, agent)
                     } else Column(swipe) {
-                        TerminalKeyboard(keyboardLayout, library.snippets, view, accent, session.host.core, ::press)
+                        TerminalKeyboard(keyboardLayout, library.snippets, view, accent, session.host.core, ::press, agent)
                     }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(target, it.payload()) }) { snippets = false }

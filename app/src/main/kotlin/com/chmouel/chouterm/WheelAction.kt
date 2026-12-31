@@ -47,8 +47,12 @@ internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: Tool
     fun displayLabel(ssh: Boolean, snippets: List<Snippet>) = builtin?.label(ssh)
         ?: key?.label ?: key?.action?.description(snippets).orEmpty()
     fun available(layout: CoreLayout?, shellCount: Int, uploading: Boolean) =
-        builtin?.available(layout, shellCount, uploading) ?: (key!!.action !is KeyAction.Herdr ||
-            layout != null || (key.action as KeyAction.Herdr).supportsSsh)
+        when {
+            builtin != null -> builtin.available(layout, shellCount, uploading)
+            key?.control == "agent" -> layout?.focusedAgent != null
+            key?.action is KeyAction.Herdr -> layout != null || key.action.supportsSsh
+            else -> true
+        }
 
     companion object {
         val NewTab = WheelAction(WheelBuiltin.NewTab)
