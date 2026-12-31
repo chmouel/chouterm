@@ -36,7 +36,7 @@ def main():
             parser.error(f"tag v{args.version} predates reproducible release tooling ({path})")
     # The recipe installs tools outside the scanned application source tree.
     prebuild = [
-        '"$$SDK$$/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"',
+        'sdkmanager "platforms;android-37.1" "build-tools;37.0.0"',
         'export PATH="$HOME/.cargo/bin:$PATH"',
         'rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android',
         'bash hack/prepare-release-tools "$HOME/chouterm-tools"',
@@ -48,7 +48,16 @@ def main():
         'export LIBCLANG_PATH=/usr/lib/llvm-18/lib',
         'export CARGO_NET_OFFLINE=true CHOUTERM_NATIVE_OFFLINE=true TZ=UTC LC_ALL=C.UTF-8',
         'export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)',
-        f'./gradlew --no-daemon --no-build-cache --no-configuration-cache -PchoutermVersion={args.version} -PchoutermCode={code} assembleRelease',
+        # Match the GitHub source archive for Ghostty and Android's VCS metadata.
+        'work=$(mktemp -d)',
+        'tar --exclude=./.git -cf - . | tar -xf - -C "$work"',
+        'cd "$work"',
+        f'gradle --no-daemon --no-build-cache --no-configuration-cache --max-workers=2 -PchoutermVersion={args.version} -PchoutermCode={code} assembleRelease',
+        'cd -',
+        'mkdir -p app/build/outputs/apk/release',
+        # Build Tools 37 rewrites ZIP padding when signing the GitHub APK.
+        'python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
+        '"$work/app/build/outputs/apk/release/app-release-unsigned.apk" app/build/outputs/apk/release/app-release-unsigned.apk',
     ]
     entry = f'''Builds:
   - versionName: {args.version}
@@ -56,7 +65,9 @@ def main():
     commit: {commit}
     sudo:
       - apt-get update
-      - apt-get install -y libclang-18-dev curl xz-utils
+      - apt-get install -y build-essential libclang-18-dev curl xz-utils rustup
+    srclibs:
+      - reproducible-apk-tools@v0.3.0
     ndk: 27.1.12297006
     output: app/build/outputs/apk/release/app-release-unsigned.apk
     # Verified source archives; their extracted trees are scanned alongside them.

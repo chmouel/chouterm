@@ -171,6 +171,8 @@ def submit(candidate, api, work):
     if upstream_data is not None and merge_metadata(upstream_data, candidate) == upstream_data:
         print(f"F-Droid already includes the recipe for {version}.")
         return
+    new_app = upstream is None
+    title = f"New App: ChouTerm ({APP})" if new_app else f"ChouTerm: update to {version}"
     requests = [mr for mr in api.open_requests(target["id"]) if
                 mr["source_project_id"] == fork["id"] and mr["source_branch"].startswith("chouterm-") and
                 mr["target_branch"] == target_ref]
@@ -182,22 +184,33 @@ def submit(candidate, api, work):
     if mr and branch_info is None:
         raise ValueError("The pending merge request's source branch is missing.")
     base_file = api.file(fork["id"], METADATA, branch) if branch_info else upstream
-    document = merge_metadata(read_metadata(base_file) or upstream_data, candidate)
+    base = read_metadata(base_file) or upstream_data
+    document = merge_metadata(base, candidate)
     content = validate_metadata(document, api, target["id"], target_ref, work)
     previous = base64.b64decode(base_file["content"]).decode() if base_file else None
     if content != previous:
         action = {"action": "update" if base_file else "create", "file_path": METADATA, "content": content}
         if base_file:
             action["last_commit_id"] = base_file["last_commit_id"]
-        payload = {"branch": branch, "commit_message": f"feat: add ChouTerm {version} to F-Droid", "actions": [action]}
+        payload = {"branch": branch, "commit_message": title, "actions": [action]}
         if branch_info is None:
             payload.update(start_branch=target_ref, start_project=target["id"])
         api.request("POST", f"projects/{fork['id']}/repository/commits", payload)
     details = {
-        "title": f"ChouTerm: update to {version}",
+        "title": title,
         "description": f"ChouTerm {version}: https://github.com/{REPO}/releases/tag/v{version}\n\n"
                        "Builds from source and verifies the upstream APK before publishing with the developer's signature.",
     }
+    if new_app:
+        release_url = f"https://github.com/{REPO}/releases/tag/v"
+        if mr and mr.get("description") and base and base.get("CurrentVersion"):
+            # Keep reviewer notes and disclosures while the inclusion request is open.
+            old = base["CurrentVersion"]
+            details["description"] = mr["description"].replace(
+                f"[{old}]({release_url}{old})", f"[{version}]({release_url}{version})")
+        else:
+            details["description"] = (f"ChouTerm [{version}]({release_url}{version}) is an SSH terminal for Android."
+                                      "\n\nRelated packaging request fdroid/rfp#5202.")
     if mr is None:
         mr = api.request("POST", f"projects/{fork['id']}/merge_requests", {
             "source_branch": branch, "target_branch": target_ref, "target_project_id": target["id"],

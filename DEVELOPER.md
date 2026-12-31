@@ -71,7 +71,10 @@ and the pinned Android build tools and NDK. Dependency preparation is
 
 After publishing a stable GitHub release, CI submits its recipe to
 F-Droid. It verifies the APK's package, version and release certificate,
-then opens or updates a ChouTerm merge request in fdroiddata. Existing
+then opens or updates a merge request in fdroiddata. Until ChouTerm is
+included, the merge request uses the New App title and links to
+[the packaging request](https://gitlab.com/fdroid/rfp/-/issues/5202).
+F-Droid reads the summary and description from Fastlane. Existing
 build recipes and maintainer settings are preserved. Nightlies skip this
 step. A submission failure leaves the GitHub release available.
 
@@ -86,9 +89,12 @@ re-sign or republish the APK, and does not require a clean working tree.
 To prepare metadata without submitting, use `hack/prepare-fdroid VERSION`.
 The recipe uses `Binaries` and our release certificate: F-Droid must
 reproduce the GitHub APK to publish it. A submitted merge request is not
-a successful F-Droid build or publication. The builder needs rustup and
-Android SDK 37.1; local reproducibility does not establish compatibility
-with that environment.
+a successful F-Droid build or publication. The recipe installs rustup and
+Android SDK 37.1 and uses F-Droid's Gradle launcher because the builder
+removes the project's Gradle wrapper before compilation. It builds a copy
+of the scanned source without `.git` to match GitHub's source archive.
+Before F-Droid copies the signature, `zipalign.py` reproduces the ZIP
+padding that Build Tools 37 adds when signing the GitHub APK.
 
 Signing and F-Droid submission use GitHub's `release` environment.
 Signing reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and

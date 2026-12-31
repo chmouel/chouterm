@@ -6,8 +6,6 @@ SourceCode: https://github.com/chmouel/chouterm
 IssueTracker: https://github.com/chmouel/chouterm/issues
 
 AutoName: ChouTerm
-Summary: SSH terminal with shared workspaces
-Description: Connect to SSH servers and resume Herdr and Rex terminal workspaces.
 
 RepoType: git
 Repo: https://github.com/chmouel/chouterm.git
