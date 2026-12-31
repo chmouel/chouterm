@@ -21,7 +21,7 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
 
 <p align="center">
   <img width="72%" src="docs/herdr-gestures.webp" alt="Swipe left or right on the terminal with one finger to switch tabs or two fingers to switch Herdr workspaces. Swipe up or down with two fingers to switch connected hosts. Double-tap to show or hide the keyboard.">
-  <img width="24%" src="docs/action-wheel.png" alt="Action wheel with Copy output selected over a terminal session">
+  <img width="24%" src="docs/action-wheel.png" alt="Two-finger tap opens the action wheel, shown with Copy output selected">
 </p>
 
 You can change or disable these defaults in **Settings** under **Gestures**.
