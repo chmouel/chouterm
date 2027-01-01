@@ -11,6 +11,11 @@ on:
         options: [nightly, release]
         default: nightly
         required: true
+      notes:
+        description: Pre-generated release notes (stable builds only); generated from commits when empty
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -157,6 +162,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.build.outputs.artifact }}
@@ -165,6 +171,26 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
 
+      - name: Resolve release notes
+        env:
+          NOTES_INPUT: ${{ inputs.notes }}
+        run: |
+          if [[ "$VERSION" == *-nightly ]]; then exit 0; fi
+          notes_file="$RUNNER_TEMP/notes.md"
+          if [[ -n "${NOTES_INPUT//[[:space:]]/}" ]]; then
+            printf '%s\n' "${NOTES_INPUT%$'\n'}" > "$notes_file"
+          else
+            python3 hack/release-notes --no-polish --no-compare --version "$VERSION" > "$notes_file" || rm -f "$notes_file"
+          fi
+          if [[ -s "$notes_file" ]]; then
+            if ! grep -q '^\*\*Full changelog\*\*:' "$notes_file"; then
+              compare=$(python3 hack/release-notes --compare-line --version "$VERSION" || true)
+              if [[ -n "$compare" ]]; then
+                printf '\n%s\n' "$compare" >> "$notes_file"
+              fi
+            fi
+            printf '\nAndroid 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm.\n' >> "$notes_file"
+          fi
       - name: Sign and verify
         env:
           CHOUTERM_KEYSTORE_BASE64: ${{ secrets.CHOUTERM_KEYSTORE_BASE64 }}
@@ -178,10 +204,14 @@ jobs:
         run: |
           apk="build/release/chouterm-v$VERSION.apk"
           flags=(--latest)
-          if [[ $VERSION == *-nightly ]]; then flags=(--prerelease --latest=false); fi
-          gh release create "v$VERSION" "$apk" "$apk.sha256" "${flags[@]}" \
+          notes_args=(--notes "Android 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm.")
+          if [[ $VERSION == *-nightly ]]; then
+            flags=(--prerelease --latest=false)
+          elif [[ -s "$RUNNER_TEMP/notes.md" ]]; then
+            notes_args=(--notes-file "$RUNNER_TEMP/notes.md")
+          fi
+          gh release create "v$VERSION" "$apk" "$apk.sha256" "${flags[@]}" "${notes_args[@]}" \
             --target "$GITHUB_SHA" --title "ChouTerm $VERSION" \
-            --notes "Android 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm." \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   fdroid:

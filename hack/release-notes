@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Generate release notes for ChouTerm from conventional commits.
+
+The draft is deterministic (git log only, no network). By default it is
+rewritten through pi (free EnMaaS model) as user-facing notes; any failure
+falls back to the draft, never to no notes.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = "chmouel/chouterm"
+COMPARE = f"https://github.com/{REPO}/compare"
+MODEL = os.environ.get("CHOUTERM_RELEASE_NOTES_MODEL", "enmaas/rits/thinkingmachines/Inkling-2-Small")
+STABLE = re.compile(r"v(\d{8})(?:\.([1-9]\d?))?$")
+COMMIT = re.compile(r"^(?P<type>[A-Za-z]+)(\([^)]*\))?(?P<bang>!)?: (?P<subject>.+)$")
+BREAKING = re.compile(r"^BREAKING[ -]CHANGE:\s*", re.MULTILINE)
+BULLET = re.compile(r"^\s*[-*] \S", re.MULTILINE)
+FENCE = re.compile(r"^```[A-Za-z0-9_-]*\n(.*)\n```$", re.DOTALL)
+SECTIONS = [("feat", "What's new"), ("fix", "Fixes"), ("perf", "Performance")]
+POLISH_SYSTEM = (
+    "You write release notes for ChouTerm, an Android SSH terminal app. "
+    "Rewrite the draft notes the user provides as polished, user-facing Markdown release notes. "
+    "Stay factual: never invent features, fixes or details that are not in the draft. "
+    "Keep the same sections (Breaking changes / What's new / Fixes / Performance), dropping empty ones. "
+    "Group related items, remove duplicates, one short line per item. "
+    "No preamble, no sign-off, no title, no code fences: output only the Markdown body."
+)
+
+
+def git(*args, cwd=None):
+    return subprocess.check_output(["git", *args], cwd=cwd or ROOT, text=True).strip()
+
+
+def normalize_version(version):
+    return version.removeprefix("v") if version else None
+
+
+def previous_stable_tag(exclude=None, cwd=None):
+    excluded = f"v{normalize_version(exclude)}" if exclude else None
+    best = None
+    for tag in git("tag", "--merged", "HEAD", "--list", "v*", cwd=cwd).splitlines():
+        if tag == excluded:
+            continue
+        match = STABLE.fullmatch(tag)
+        if not match:
+            continue
+        key = (int(match[1]), int(match[2] or 1))
+        if best is None or key > best[0]:
+            best = (key, tag)
+    return best[1] if best else None
+
+
+def commits(prev, cwd=None):
+    log = git("log", "--no-merges", "--format=%s%x00%b%x00", f"{prev}..HEAD" if prev else "HEAD", cwd=cwd)
+    items = log.split("\x00")
+    for i in range(0, len(items) - 1, 2):
+        subject, body = items[i].strip(), items[i + 1]
+        if subject:
+            yield subject, body
+
+
+def collect(prev, cwd=None):
+    breaking, grouped = [], {title: [] for _, title in SECTIONS}
+    for subject, body in commits(prev, cwd=cwd):
+        match = COMMIT.match(subject)
+        if not match:
+            continue
+        text = match["subject"].strip()
+        if not text:
+            continue
+        text = text[0].upper() + text[1:]
+        if match["bang"] or BREAKING.search(body):
+            breaking.append(text)
+            continue
+        for type_, title in SECTIONS:
+            if match["type"].lower() == type_:
+                grouped[title].append(text)
+                break
+    return breaking, grouped
+
+
+def draft(prev, cwd=None):
+    breaking, grouped = collect(prev, cwd=cwd)
+    parts = []
+    if breaking:
+        parts.append("### Breaking changes\n" + "\n".join(f"- {item}" for item in breaking))
+    for _, title in SECTIONS:
+        if grouped[title]:
+            parts.append(f"### {title}\n" + "\n".join(f"- {item}" for item in grouped[title]))
+    return "\n\n".join(parts) + "\n" if parts else ""
+
+
+def compare_line(prev, version):
+    if not prev:
+        return ""
+    norm = normalize_version(version)
+    upper = f"v{norm}" if norm else "HEAD"
+    return f"**Full changelog**: {COMPARE}/{prev}...{upper}\n"
+
+
+def clean_polished(output):
+    text = output.strip()
+    match = FENCE.fullmatch(text)
+    if match:
+        text = match.group(1).strip()
+    if not text or "```" in text or not BULLET.search(text):
+        return None
+    return text + "\n"
+
+
+def polish(text, cwd=None):
+    pi = shutil.which("pi")
+    if not pi:
+        print("pi not found; using the draft notes.", file=sys.stderr)
+        return text
+    try:
+        result = subprocess.run(
+            [pi, "-p", "--no-tools", "--no-session", "--no-context-files",
+             "--no-extensions", "--no-skills", "--no-mcp",
+             "--model", MODEL, "--system-prompt", POLISH_SYSTEM],
+            input=f"Draft release notes:\n\n{text}", cwd=cwd or ROOT,
+            capture_output=True, text=True, timeout=90)
+        cleaned = clean_polished(result.stdout) if result.returncode == 0 else None
+        if cleaned:
+            return cleaned
+        detail = result.stderr.strip()
+        suffix = f": {detail}" if detail else ""
+        print(f"pi polish failed (exit {result.returncode}); using the draft notes{suffix}", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"pi polish failed ({error}); using the draft notes.", file=sys.stderr)
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", help="version being released (used in the compare link)")
+    parser.add_argument("--no-polish", action="store_true",
+                        help="print the deterministic draft without the pi rewrite")
+    parser.add_argument("--no-compare", action="store_true",
+                        help="omit the trailing compare link")
+    parser.add_argument("--compare-line", action="store_true",
+                        help="print only the compare link for the release")
+    args = parser.parse_args()
+    prev = previous_stable_tag(exclude=args.version)
+    if args.compare_line:
+        line = compare_line(prev, args.version)
+        if line:
+            sys.stdout.write(line)
+        return 0
+    text = draft(prev)
+    if not text:
+        print("No user-facing changes found since the last stable tag.", file=sys.stderr)
+        return 1
+    if not args.no_polish:
+        text = polish(text)
+    if not args.no_compare:
+        link = compare_line(prev, args.version)
+        if link:
+            text = text.rstrip("\n") + "\n\n" + link
+    sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

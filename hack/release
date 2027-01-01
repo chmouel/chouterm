@@ -2,6 +2,7 @@
 """Publish dated Android builds and submit stable releases to F-Droid."""
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -37,6 +38,32 @@ def plan(tags, today, nightly, scheduled):
         raise SystemExit("Cannot allocate a higher Android version code today.")
     version = today + (f".{sequence}" if sequence > 1 else "") + ("-nightly" if nightly else "")
     return version, f"{today}{sequence:02d}"
+
+
+def generate_local_notes(channel, root=None, runner=subprocess.run):
+    cwd = root or Path(__file__).resolve().parents[1]
+    try:
+        runner(["git", "fetch", "--tags", "--quiet"], cwd=cwd, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"Could not fetch remote tags ({error}); the workflow will generate release notes.", file=sys.stderr)
+        return None
+    print("Generating release notes...", flush=True)
+    try:
+        notes = runner([sys.executable, "hack/release-notes", "--no-compare"],
+                       cwd=cwd, capture_output=True, text=True)
+    except OSError as error:
+        print(f"Release notes generation failed ({error}); the workflow will generate them.", file=sys.stderr)
+        return None
+    if notes.stderr and notes.stderr.strip():
+        print(notes.stderr.strip(), file=sys.stderr)
+    if notes.returncode != 0 or not notes.stdout.strip():
+        print("Release notes generation failed; the workflow will generate them.", file=sys.stderr)
+        return None
+    payload_bytes = len(json.dumps({"channel": channel, "notes": notes.stdout}).encode())
+    if payload_bytes > 60000:
+        print("Release notes too long; the workflow will generate them.", file=sys.stderr)
+        return None
+    return notes.stdout
 
 
 def main():
@@ -75,8 +102,14 @@ def main():
     if remote != output("git", "rev-parse", "HEAD"):
         parser.error("local main and GitHub main differ")
     channel = "nightly" if args.nightly else "release"
-    url = output("gh", "workflow", "run", "nightly.yml", "--repo", REPO,
-                 "--ref", "main", "-f", f"channel={channel}")
+    command = ["gh", "workflow", "run", "nightly.yml", "--repo", REPO,
+               "--ref", "main", "-f", f"channel={channel}"]
+    if not args.nightly:
+        notes = generate_local_notes(channel)
+        if notes:
+            command += ["-f", f"notes={notes}"]
+            print("Release notes: generated locally and attached to the workflow run.")
+    url = output(*command)
     print(url, flush=True)
     run = re.search(r"/actions/runs/(\d+)", url)
     if run:

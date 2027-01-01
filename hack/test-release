@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
+import io
 import runpy
 import subprocess
 import tempfile
 import unittest
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
-from contextlib import chdir
+from unittest import mock
 
-plan = runpy.run_path(str(Path(__file__).with_name("release")))["plan"]
+release = runpy.run_path(str(Path(__file__).with_name("release")))
+plan = release["plan"]
+generate_local_notes = release["generate_local_notes"]
+release_notes = runpy.run_path(str(Path(__file__).with_name("release-notes")))
 
 
 class ReleaseTest(unittest.TestCase):
@@ -44,6 +49,133 @@ class ReleaseTest(unittest.TestCase):
                 with chdir(repo):
                     result = plan(["v20261227.2-nightly"], "20261228", True, True)
                 self.assertEqual(result is not None, should_build)
+
+    def test_generate_local_notes_happy_path_and_fallbacks(self):
+        # Happy path: fetches tags, runs release-notes --no-compare, surfaces stderr warnings.
+        calls = []
+        def ok_runner(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[:2] == ["git", "fetch"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "### What's new\n- Thing\n", "pi polish failed; using draft\n")
+
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            notes = generate_local_notes("release", runner=ok_runner)
+        self.assertEqual(notes, "### What's new\n- Thing\n")
+        self.assertEqual(calls[0], ["git", "fetch", "--tags", "--quiet"])
+        self.assertIn("--no-compare", calls[1])
+        self.assertIn("pi polish failed", err.getvalue())
+
+        # Tag fetch failure falls back to CI.
+        def fetch_fail(cmd, **kwargs):
+            raise subprocess.CalledProcessError(1, cmd)
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertIsNone(generate_local_notes("release", runner=fetch_fail))
+
+        # OSError launching release-notes falls back to CI.
+        def os_fail(cmd, **kwargs):
+            if cmd[:2] == ["git", "fetch"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            raise PermissionError("not executable")
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertIsNone(generate_local_notes("release", runner=os_fail))
+
+        # Oversized UTF-8 / JSON payload falls back to CI.
+        def huge_runner(cmd, **kwargs):
+            if cmd[:2] == ["git", "fetch"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "- " + ("é" * 35000) + "\n", "")
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            self.assertIsNone(generate_local_notes("release", runner=huge_runner))
+
+
+class ReleaseNotesTest(unittest.TestCase):
+    def _init_repo(self, path):
+        def git(*args):
+            subprocess.run(["git", "-C", path, *args], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        git("init", "-q")
+        git("config", "commit.gpgsign", "false")
+        git("config", "tag.gpgsign", "false")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.org")
+        return git
+
+    def test_previous_stable_tag_and_draft_parsing(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = self._init_repo(repo)
+            git("commit", "-qm", "feat: initial", "--allow-empty")
+            git("tag", "v20261228.2")
+            git("commit", "-qm", "feat: second", "--allow-empty")
+            git("tag", "v20261228.10")
+            git("commit", "-qm", "feat: nightly only", "--allow-empty")
+            git("tag", "v20261229-nightly")
+
+            # Unmerged branch tag should be ignored.
+            git("checkout", "-qb", "side")
+            git("commit", "-qm", "feat: side", "--allow-empty")
+            git("tag", "v20261231")
+            git("checkout", "-q", "-")
+
+            # User-facing and non-user-facing commits after v20261228.10.
+            git("commit", "-qm", "feat(ssh): save passphrase", "--allow-empty")
+            git("commit", "-qm", "feat:   ", "--allow-empty")
+            git("commit", "-qm", "fix: keep focus", "--allow-empty")
+            git("commit", "-qm", "perf: faster rendering", "--allow-empty")
+            git("commit", "-qm", "feat!: drop old config", "--allow-empty")
+            git("commit", "-qm", "chore: mention BREAKING CHANGE: in prose",
+                "-m", "This explains BREAKING CHANGE: handling in release-notes.", "--allow-empty")
+            git("commit", "-qm", "fix: footer breaking",
+                "-m", "Details\n\nBREAKING CHANGE: new key format", "--allow-empty")
+
+            # Tag HEAD as the target release and verify exclude skips it.
+            git("tag", "v20261230")
+            self.assertEqual(
+                release_notes["previous_stable_tag"](exclude="20261230", cwd=repo),
+                "v20261228.10",
+            )
+            self.assertEqual(
+                release_notes["previous_stable_tag"](exclude="v20261230", cwd=repo),
+                "v20261228.10",
+            )
+            self.assertEqual(
+                release_notes["compare_line"]("v20261228.10", "v20261230"),
+                "**Full changelog**: https://github.com/chmouel/chouterm/compare/v20261228.10...v20261230\n",
+            )
+
+            body = release_notes["draft"]("v20261228.10", cwd=repo)
+            self.assertIn("### Breaking changes\n- Footer breaking\n- Drop old config", body)
+            self.assertIn("### What's new\n- Save passphrase\n- Nightly only", body)
+            self.assertIn("### Fixes\n- Keep focus", body)
+            self.assertIn("### Performance\n- Faster rendering", body)
+            self.assertNotIn("Mention BREAKING CHANGE", body)
+            self.assertNotIn("Full changelog", body)
+
+    def test_draft_returns_empty_when_only_internal_commits(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = self._init_repo(repo)
+            git("commit", "-qm", "feat: initial", "--allow-empty")
+            git("tag", "v20261228")
+            git("commit", "-qm", "chore: bump deps", "--allow-empty")
+            git("commit", "-qm", "docs: update readme", "--allow-empty")
+            self.assertEqual(release_notes["draft"]("v20261228", cwd=repo), "")
+
+    def test_clean_polished_and_fallback(self):
+        clean = release_notes["clean_polished"]
+        self.assertEqual(clean("### What's new\n- Added feature\n"), "### What's new\n- Added feature\n")
+        self.assertEqual(clean("```markdown\n### Fixes\n* Fixed bug\n```"), "### Fixes\n* Fixed bug\n")
+        self.assertIsNone(clean("Sorry, rate-limited right now."))
+        self.assertIsNone(clean("   "))
+
+        draft_text = "### Fixes\n- Keep focus\n"
+        err = io.StringIO()
+        with mock.patch("shutil.which", return_value="/usr/bin/pi"), \
+             mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(["pi"], 1, "", "auth expired")), \
+             redirect_stderr(err):
+            result = release_notes["polish"](draft_text)
+        self.assertEqual(result, draft_text)
+        self.assertIn("auth expired", err.getvalue())
 
 
 if __name__ == "__main__":

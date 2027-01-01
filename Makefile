@@ -16,7 +16,7 @@ OPTIMIZED_APK := app/build/outputs/apk/optimized/app-optimized.apk
 # Resolve once so install and launch use the same phone. Wireless serials can contain spaces.
 ifneq ($(filter install run logcat phone,$(MAKECMDGOALS)),)
 ifndef PHONE
-PHONE := $(shell $(ADB) devices | awk -F'\t' '!/^emulator-/ && $$2=="device" {serial=$$1; n++} END {if(n>=1) print serial}')
+PHONE := $(shell $(ADB) devices | awk -F'\t' '!/^emulator-/ && $$2=="device" {serial=$$1; n++} END {if(n==1) print serial}')
 endif
 endif
 export PHONE
