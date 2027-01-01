@@ -63,9 +63,16 @@ class WorkspaceNameTest {
                 assertTrue(model.library.value.hosts.single().recentProjects.isEmpty())
                 compose.onNodeWithText("Jump to App").performClick()
                 val shadow = Shadow.extract<TestSession>(session)
+                compose.waitUntil(5000) {
+                    runCatching { shadow.selection.getJSONObject("target").getString("pane") == "p" }
+                        .getOrDefault(false)
+                }
                 assertEquals("p", shadow.selection.getJSONObject("target").getString("pane"))
                 assertEquals(listOf("/src/team/local"), model.library.value.hosts.single().recentProjects)
                 compose.onNodeWithText("Create").performClick()
+                compose.waitUntil(5000) {
+                    runCatching { shadow.selection.getString("name") == "app-2" }.getOrDefault(false)
+                }
                 assertEquals("app-2", shadow.selection.getString("name"))
                 assertEquals("/src/team/local", shadow.selection.getString("cwd"))
             }

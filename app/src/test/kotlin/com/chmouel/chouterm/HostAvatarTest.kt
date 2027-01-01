@@ -44,7 +44,9 @@ class HostAvatarTest {
         assertEquals(labels, hostInitials(hosts.reversed()))
     }
 
-    @Test fun pictureIsCroppedToTheCentreAndSurvivesReloadAndBackup() = runBlocking {
+    @Test
+    @Config(sdk = [26])
+    fun pictureIsCroppedToTheCentreAndSurvivesReloadAndBackup() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val dir = File(app.cacheDir, "camera").apply { mkdirs() }
         val file = File.createTempFile("avatar", ".png", dir)
