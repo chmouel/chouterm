@@ -159,7 +159,7 @@ def validate_metadata(document, api, project, ref, work):
     return path.read_text()
 
 
-def submit(candidate, api, work):
+def submit(candidate, api, work, require_existing=False):
     version = str(candidate["CurrentVersion"])
     target = api.request("GET", "projects/fdroid%2Ffdroiddata")
     fork = api.request("GET", "projects/" + quote(os.environ.get("FDROID_FORK", "chmouel/fdroiddata"), safe=""))
@@ -178,6 +178,9 @@ def submit(candidate, api, work):
                 mr["target_branch"] == target_ref]
     if len(requests) > 1:
         raise ValueError("Multiple pending ChouTerm merge requests; resolve them before submitting.")
+    if not requests and require_existing:
+        raise ValueError("No pending ChouTerm merge request found; refusing to open a new one. "
+                         "Update the inclusion MR or rerun without --require-existing-mr.")
     mr = requests[0] if requests else None
     branch = mr["source_branch"] if mr else "chouterm-" + version
     branch_info = api.request("GET", f"projects/{fork['id']}/repository/branches/{quote(branch, safe='')}", missing=True)
@@ -227,6 +230,8 @@ def submit(candidate, api, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
+    parser.add_argument("--require-existing-mr", action="store_true",
+                        help="fail instead of opening a new merge request when none is pending")
     args = parser.parse_args()
     try:
         release_version(args.version)
@@ -235,7 +240,8 @@ def main():
         api = GitLab()
         with tempfile.TemporaryDirectory(prefix="chouterm-fdroid-") as directory:
             work = Path(directory)
-            submit(prepare_release(args.version, work), api, work)
+            submit(prepare_release(args.version, work), api, work,
+                   require_existing=args.require_existing_mr)
     except (ValueError, OSError, yaml.YAMLError, subprocess.CalledProcessError) as error:
         print(f"F-Droid submission failed: {error}", file=sys.stderr)
         print(f"Retry with: hack/release --fdroid-only {args.version}", file=sys.stderr)

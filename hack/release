@@ -51,7 +51,8 @@ def main():
         parser.error("--fdroid-only cannot be combined with --nightly")
     os.chdir(Path(__file__).resolve().parents[1])
     if args.fdroid_only:
-        raise SystemExit(subprocess.run([sys.executable, "hack/submit-fdroid", args.fdroid_only]).returncode)
+        raise SystemExit(subprocess.run([sys.executable, "hack/submit-fdroid", args.fdroid_only,
+                                         "--require-existing-mr"]).returncode)
     if args.plan or args.dry_run:
         today = datetime.now(timezone.utc).strftime("%Y%m%d")
         result = plan(output("git", "tag", "--list", "v*").splitlines(), today,
