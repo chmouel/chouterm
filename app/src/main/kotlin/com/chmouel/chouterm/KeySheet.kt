@@ -25,7 +25,7 @@ private enum class Picker { Action, Appearance, Icon, Label }
 @Composable
 internal fun KeySheet(original: ToolbarKey?, layout: KeyboardLayout, snippets: List<Snippet>, accent: Color,
     core: Boolean, canDuplicate: Boolean, dismiss: () -> Unit, remove: () -> Unit,
-    duplicate: (ToolbarKey) -> Unit, done: (ToolbarKey) -> Unit) {
+    duplicate: (ToolbarKey) -> Unit, spacer: Boolean = false, done: (ToolbarKey) -> Unit) {
     var draft by remember { mutableStateOf(original) }
     var page by remember { mutableStateOf(if (original == null) Picker.Action else Picker.Appearance) }
     var discard by remember { mutableStateOf(false) }
@@ -68,8 +68,8 @@ internal fun KeySheet(original: ToolbarKey?, layout: KeyboardLayout, snippets: L
                 }
             }
             if (page == Picker.Action) {
-                ActionPicker(layout.bindings, snippets, core) { next ->
-                    draft = item?.copy(action = next) ?: ToolbarKey(next)
+                ActionPicker(layout.bindings, snippets, core, spacer) { next ->
+                    draft = if (item == null || next == KeyAction.Control("spacer")) ToolbarKey(next) else item.copy(action = next)
                     page = Picker.Appearance
                 }
             } else if (item != null) {
@@ -95,20 +95,22 @@ internal fun KeySheet(original: ToolbarKey?, layout: KeyboardLayout, snippets: L
                     if (action is KeyAction.Literal) OutlinedTextField(action.text,
                         { draft = item.copy(action = KeyAction.Literal(it)) }, Modifier.fillMaxWidth(),
                         label = { Text("Text to send") }, maxLines = 5)
-                    Text("Appearance", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(item.icon == null && item.label == null, {
-                            draft = item.copy(icon = null, label = null)
-                            page = Picker.Appearance
-                        }, { Text("Suggested") })
-                        FilterChip(item.icon != null, { page = Picker.Icon }, { Text("Icon") })
-                        FilterChip(page == Picker.Label || item.label != null, { page = Picker.Label }, { Text("Label") })
-                    }
-                    if (page == Picker.Label || item.label != null) {
-                        OutlinedTextField(item.label.orEmpty(), { value ->
-                            if (value.length <= 64) draft = item.copy(label = value, icon = null)
-                        }, Modifier.fillMaxWidth(), label = { Text("Key label") }, singleLine = true,
-                            isError = item.label?.isBlank() == true)
+                    if (item.control != "spacer") {
+                        Text("Appearance", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(item.icon == null && item.label == null, {
+                                draft = item.copy(icon = null, label = null)
+                                page = Picker.Appearance
+                            }, { Text("Suggested") })
+                            FilterChip(item.icon != null, { page = Picker.Icon }, { Text("Icon") })
+                            FilterChip(page == Picker.Label || item.label != null, { page = Picker.Label }, { Text("Label") })
+                        }
+                        if (page == Picker.Label || item.label != null) {
+                            OutlinedTextField(item.label.orEmpty(), { value ->
+                                if (value.length <= 64) draft = item.copy(label = value, icon = null)
+                            }, Modifier.fillMaxWidth(), label = { Text("Key label") }, singleLine = true,
+                                isError = item.label?.isBlank() == true)
+                        }
                     }
                     if (original != null) {
                         Row {
@@ -134,18 +136,20 @@ private fun KeyAction.group() = when (this) {
         "terminal" -> "History"
         else -> "Workspace"
     }
-    is KeyAction.Control -> if (id in symbols) "Symbols" else "Terminal"
+    is KeyAction.Control -> if (id in symbols) "Symbols" else if (id == "spacer") "Layout" else "Terminal"
     is KeyAction.Literal -> "Text"
     is KeyAction.LinkedSnippet -> "Saved snippets"
     is KeyAction.Shortcut -> "Shortcut"
 }
 
-internal fun actionChoices(query: String, bindings: Map<String, String>, snippets: List<Snippet>): Map<String, List<KeyAction>> {
+internal fun actionChoices(query: String, bindings: Map<String, String>, snippets: List<Snippet>,
+    spacer: Boolean = false): Map<String, List<KeyAction>> {
     val result = mutableListOf<KeyAction>()
     val words = query.lowercase().trim().split(Regex("\\s+"))
     fun matches(text: String) = words.all { it in text.lowercase() }
     matchingActions(query, bindings, null).mapTo(result) { KeyAction.Herdr(it) }
     keyLabels.forEach { (id, label) ->
+        if (id == "spacer" && !spacer) return@forEach
         val action = KeyAction.Control(id)
         if (matches("${action.group()} ${action.description(snippets)} $id $label")) result.add(action)
     }
@@ -156,10 +160,11 @@ internal fun actionChoices(query: String, bindings: Map<String, String>, snippet
 }
 
 @Composable
-private fun ActionPicker(bindings: Map<String, String>, snippets: List<Snippet>, core: Boolean, pick: (KeyAction) -> Unit) {
+private fun ActionPicker(bindings: Map<String, String>, snippets: List<Snippet>, core: Boolean, spacer: Boolean,
+    pick: (KeyAction) -> Unit) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("All") }
-    val choices = remember(query, bindings, snippets) { actionChoices(query, bindings, snippets) }
+    val choices = remember(query, bindings, snippets, spacer) { actionChoices(query, bindings, snippets, spacer) }
     OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search actions") },
         singleLine = true, leadingIcon = { KeyIcon(search, null) })
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

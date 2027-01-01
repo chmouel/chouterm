@@ -29,7 +29,7 @@ internal val keyLabels = mapOf("keyboard" to "⌨", "dictate" to "Mic", "agent" 
     "ctrl" to "Ctrl", "shift" to "Shift", "alt" to "Alt", "paste" to "Paste", "pasteboard" to "Pasteboard", "autocomplete" to "Lock",
     "snippets" to "✂", "copy_output" to "Out", "backspace" to "⌫", "home" to "Home", "end" to "End",
     "arrow_up" to "↑", "arrow_down" to "↓", "arrow_left" to "←", "arrow_right" to "→",
-    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "Prefix") +
+    "pgup" to "PgUp", "pgdn" to "PgDn", "insert" to "Ins", "delete" to "Del", "prefix" to "Prefix", "spacer" to "Spacer") +
     (1..12).associate { "f$it" to "F$it" } + symbols
 
 internal data class KeyboardLayout(

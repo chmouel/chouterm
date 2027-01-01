@@ -125,6 +125,17 @@ class KeyboardLayoutTest {
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
     }
 
+    @Test fun spacersAlignKeysAcrossRowsAndStayOutOfOtherPickers() {
+        val layout = KeyboardLayout.parse("""[["esc","spacer","arrow_up"],["tab","arrow_left","arrow_down"]]""")
+        assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
+        assertEquals("spacer", layout.columns()[1].first?.control)
+        assertEquals("arrow_left", layout.columns()[1].second?.control)
+        assertEquals("arrow_up" to "arrow_down", layout.columns()[2].let { it.first?.control to it.second?.control })
+        val spacer = KeyAction.Control("spacer")
+        assertFalse(spacer in actionChoices("spacer", emptyMap(), emptyList()).values.flatten())
+        assertEquals(listOf(spacer), actionChoices("spacer", emptyMap(), emptyList(), spacer = true).getValue("Layout"))
+    }
+
     @Test fun savedStockKeyboardGetsTheMicWithoutChangingEditedLayouts() = runBlocking {
         val store = Hosts(RuntimeEnvironment.getApplication())
         store.save(Library(keyboard = KeyboardLayout.defaultWithoutMic))

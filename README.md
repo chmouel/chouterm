@@ -61,7 +61,7 @@ Choose your own two rows of shortcuts or the Compact key bar as your primary key
 
 When Herdr or Rex detects an agent in the active pane, the Compact bar shows its icon. The icon opens a menu of shortcuts and slash commands like `/model`. You can add the same **Agent shortcuts** key to either row of your custom keyboard.
 
-All hosts share your custom layout. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. Add a mic key to dictate a command and review it before sending. You can choose an icon or label for each key and share layouts as JSON.
+All hosts share your custom layout. Give a saved snippet or a key sequence like Ctrl+X followed by Ctrl+F its own key. Add a mic key to dictate a command and review it before sending. Insert blank spacers to line up keys across the two rows. You can choose an icon or label for each key and share layouts as JSON.
 
 The jump key finds shells, workspaces and running agents on the current host. With Herdr or Rex, the prefix key opens the command palette. In a plain SSH session, it sends your configured prefix.
 

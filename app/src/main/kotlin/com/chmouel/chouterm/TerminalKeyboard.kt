@@ -1,6 +1,7 @@
 package com.chmouel.chouterm
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +38,10 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, v
     if (layout.rows.all { it.isEmpty() }) return
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
+        if (key.control == "spacer") {
+            Spacer(Modifier.widthIn(min = layout.size.width.dp).height(layout.size.height.dp))
+            return@KeyboardGrid
+        }
         if (key.control == "agent") {
             AgentShortcutButton(agent, action) { open ->
                 KeyButton(key, layout.size, snippets, accent, active = false, locked = false,
@@ -113,8 +118,15 @@ internal fun KeyFace(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, ac
         else -> ink
     }
     val title = if (agent == null) key.action.description(snippets) else "${agent.label} shortcuts"
+    val shape = RoundedCornerShape(size.radius.dp)
+    if (key.control == "spacer") {
+        Box(modifier.widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
+            .border(1.dp, colors.outlineVariant.copy(alpha = .7f), shape)
+            .semantics { contentDescription = title })
+        return
+    }
     Box(modifier.widthIn(min = size.width.dp, max = 180.dp).height(size.height.dp)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(size.radius.dp))
+        .background(colors.surfaceContainerHigh, shape)
         .drawBehind {
             if (active) {
                 val y = this.size.height - 3.dp.toPx()

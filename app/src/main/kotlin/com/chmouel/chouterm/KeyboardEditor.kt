@@ -119,6 +119,7 @@ internal fun KeyboardEditor(library: Library, host: Profile?, save: (KeyboardLay
             dismiss = { editing = null },
             remove = { change(layout.changeRows { it[at.row].removeAt(at.index) }) },
             duplicate = { value -> change(layout.changeRows { it[at.row].add(at.index + 1, value) }) },
+            spacer = true,
         ) { value ->
             change(layout.changeRows {
                 if (original == null) it[at.row].add(value) else it[at.row][at.index] = value
