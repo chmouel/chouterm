@@ -1,5 +1,6 @@
 Categories:
-  - System
+  - Remote Access
+  - Development
 License: AGPL-3.0-or-later
 AuthorName: Chmouel Boudjnah
 SourceCode: https://github.com/chmouel/chouterm
@@ -16,4 +17,5 @@ Builds: []
 AllowedAPKSigningKeys: 394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c6650a94
 
 AutoUpdateMode: None
-UpdateCheckMode: None
+UpdateCheckMode: HTTP
+UpdateCheckData: https://github.com/chmouel/chouterm/releases/latest/download/chouterm-version.properties|versionCode=(\d+)|.|versionName=(\d{8}(?:\.[1-9]\d?)?)

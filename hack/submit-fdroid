@@ -189,6 +189,15 @@ def submit(candidate, api, work, require_existing=False):
     base_file = api.file(fork["id"], METADATA, branch) if branch_info else upstream
     base = read_metadata(base_file) or upstream_data
     document = merge_metadata(base, candidate)
+    if new_app:
+        document['Builds'] = copy.deepcopy(candidate['Builds'])
+        if document.get('Categories') == ['System'] and candidate.get('Categories') != ['System']:
+            document['Categories'] = copy.deepcopy(candidate['Categories'])
+        for field in ('UpdateCheckMode', 'UpdateCheckData', 'AutoUpdateMode'):
+            if field in candidate:
+                document[field] = copy.deepcopy(candidate[field])
+            else:
+                document.pop(field, None)
     content = validate_metadata(document, api, target["id"], target_ref, work)
     previous = base64.b64decode(base_file["content"]).decode() if base_file else None
     if content != previous:

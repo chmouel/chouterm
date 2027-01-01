@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -74,6 +75,20 @@ def formatted(document, *_):
 
 
 class FdroidTest(unittest.TestCase):
+    def test_update_check_reads_stable_release_version_metadata(self):
+        root = Path(__file__).resolve().parents[1]
+        metadata = yaml.safe_load((root / 'fdroid' / f'{APP}.yml').read_text())
+        workflow = (root / '.github' / 'workflows' / 'nightly.yml').read_text()
+        self.assertEqual(metadata['UpdateCheckMode'], 'HTTP')
+        self.assertIn('releases/latest/download/chouterm-version.properties', metadata['UpdateCheckData'])
+        _, code_pattern, _, name_pattern = metadata['UpdateCheckData'].split('|')
+        for version, code in [('20261231', '2026123101'), ('20261231.2', '2026123102')]:
+            contents = f'versionName={version}\nversionCode={code}\n'
+            self.assertEqual(re.search(name_pattern, contents).group(1), version)
+            self.assertEqual(re.search(code_pattern, contents).group(1), code)
+        self.assertIn("printf 'versionName=%s\\nversionCode=%s\\n'", workflow)
+        self.assertIn('assets+=("$manifest")', workflow)
+
     def test_recipe_uses_the_pinned_rust_toolchain(self):
         with tempfile.TemporaryDirectory() as work, patch.object(sys, 'argv', [
                 'prepare-fdroid', '20261231.2', '--output', str(Path(work) / 'recipe.yml')]), \
@@ -104,20 +119,47 @@ class FdroidTest(unittest.TestCase):
         self.run_submit(api)
         self.assertFalse(any(method == 'POST' for method, _, _ in api.calls))
 
-    def test_updates_pending_mr_preserving_history_and_review_edits(self):
+    def test_updates_pending_inclusion_mr_with_latest_build_and_source_settings(self):
+        old = candidate('20261231', 2026123101)
+        old['MaintainerNotes'] = 'Keep this review note'
+        old['Builds'][0]['prebuild'] = ['reviewed command']
+        old['Categories'] = ['System']
+        old['UpdateCheckMode'] = 'None'
+        old.pop('UpdateCheckData', None)
+        api = FakeGitLab(branch=old, pending=True)
+        self.run_submit(api)
+        commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
+        self.assertNotIn('start_project', commit)
+        self.assertEqual(commit['actions'][0]['last_commit_id'], 'base')
+        merged = yaml.safe_load(commit['actions'][0]['content'])
+        self.assertEqual(merged['Builds'], candidate()['Builds'])
+        self.assertEqual(merged['MaintainerNotes'], old['MaintainerNotes'])
+        self.assertEqual(merged['Categories'], candidate()['Categories'])
+        self.assertEqual(merged['UpdateCheckMode'], 'HTTP')
+        self.assertEqual(merged['UpdateCheckData'], candidate()['UpdateCheckData'])
+        self.assertEqual(len(merged['Builds']), 1)
+        self.assertTrue(any(method == 'PUT' and path.endswith('/merge_requests/7') for method, path, _ in api.calls))
+
+    def test_pending_inclusion_refresh_preserves_reviewer_category_choice(self):
+        old = candidate('20261231', 2026123101)
+        old['Categories'] = ['Remote Access']
+        api = FakeGitLab(branch=old, pending=True)
+        self.run_submit(api)
+        commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
+        merged = yaml.safe_load(commit['actions'][0]['content'])
+        self.assertEqual(merged['Categories'], ['Remote Access'])
+
+    def test_updates_pending_existing_app_preserving_build_history(self):
         old = candidate('20261231', 2026123101)
         old['MaintainerNotes'] = 'Keep this review note'
         old['Builds'][0]['prebuild'] = ['reviewed command']
         api = FakeGitLab(base=old, branch=old, pending=True)
         self.run_submit(api)
         commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
-        self.assertNotIn('start_project', commit)
-        self.assertEqual(commit['actions'][0]['last_commit_id'], 'base')
         merged = yaml.safe_load(commit['actions'][0]['content'])
         self.assertEqual(merged['Builds'][0], old['Builds'][0])
         self.assertEqual(merged['MaintainerNotes'], old['MaintainerNotes'])
         self.assertEqual(len(merged['Builds']), 2)
-        self.assertTrue(any(method == 'PUT' and path.endswith('/merge_requests/7') for method, path, _ in api.calls))
 
     def test_recovers_branch_after_mr_creation_failed(self):
         api = FakeGitLab(branch=candidate())

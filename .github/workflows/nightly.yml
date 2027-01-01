@@ -205,12 +205,18 @@ jobs:
           apk="build/release/chouterm-v$VERSION.apk"
           flags=(--latest)
           notes_args=(--notes "Android 8.0 or newer (ARM64 and x86_64). Download the APK below to install ChouTerm.")
+          assets=("$apk" "$apk.sha256")
           if [[ $VERSION == *-nightly ]]; then
             flags=(--prerelease --latest=false)
           elif [[ -s "$RUNNER_TEMP/notes.md" ]]; then
             notes_args=(--notes-file "$RUNNER_TEMP/notes.md")
           fi
-          gh release create "v$VERSION" "$apk" "$apk.sha256" "${flags[@]}" "${notes_args[@]}" \
+          if [[ $VERSION != *-nightly ]]; then
+            manifest="build/release/chouterm-version.properties"
+            printf 'versionName=%s\nversionCode=%s\n' "$VERSION" "$CODE" > "$manifest"
+            assets+=("$manifest")
+          fi
+          gh release create "v$VERSION" "${assets[@]}" "${flags[@]}" "${notes_args[@]}" \
             --target "$GITHUB_SHA" --title "ChouTerm $VERSION" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
