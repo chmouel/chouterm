@@ -407,6 +407,26 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_close(_: JNIEnv, _: J
     close(id);
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_checkKey(
+    mut env: JNIEnv,
+    _: JObject,
+    key: JString,
+    passphrase: JString,
+) -> jboolean {
+    let Ok(private_key) = env.get_string(&key).map(String::from) else {
+        return 0;
+    };
+    let Ok(passphrase) = env.get_string(&passphrase).map(String::from) else {
+        return 0;
+    };
+    decode_secret_key(
+        &private_key,
+        (!passphrase.is_empty()).then_some(passphrase.as_str()),
+    )
+    .is_ok() as jboolean
+}
+
 fn close(id: i64) {
     let slot = SHELLS.lock().ok().and_then(|mut map| map.remove(&id));
     match slot {

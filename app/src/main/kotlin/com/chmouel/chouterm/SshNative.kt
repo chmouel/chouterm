@@ -15,4 +15,5 @@ internal object SshNative {
     external fun select(id: Long, command: String): Boolean
     external fun resize(id: Long, cols: Int, rows: Int, w: Int, h: Int): Boolean
     external fun close(id: Long)
+    external fun checkKey(key: String, passphrase: String): Boolean
 }
