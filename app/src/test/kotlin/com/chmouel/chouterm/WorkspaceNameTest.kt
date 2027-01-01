@@ -39,6 +39,7 @@ class WorkspaceNameTest {
     @Config(shadows = [TestSession::class])
     fun projectChoiceOffersTheExistingWorkspaceAndCreatesACopyInTheSameDirectory() {
         val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
+        model.disconnectAll()
         val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr, projectsDirectory = "/src")
         model.open(host)
         val session = model.selected.value!!
@@ -61,14 +62,18 @@ class WorkspaceNameTest {
                 compose.onNodeWithText("A–Z").assertIsSelected()
                 compose.onNodeWithText("team/local").performClick()
                 assertTrue(model.library.value.hosts.single().recentProjects.isEmpty())
+                assertSame(session, model.selected.value)
+                assertTrue(session in model.tabs.value)
+                assertTrue(session.active)
+                assertEquals(layout, session.layout.value)
                 compose.onNodeWithText("Jump to App").performClick()
+                assertEquals(listOf("/src/team/local"), model.library.value.hosts.single().recentProjects)
                 val shadow = Shadow.extract<TestSession>(session)
                 compose.waitUntil(5000) {
                     runCatching { shadow.selection.getJSONObject("target").getString("pane") == "p" }
                         .getOrDefault(false)
                 }
                 assertEquals("p", shadow.selection.getJSONObject("target").getString("pane"))
-                assertEquals(listOf("/src/team/local"), model.library.value.hosts.single().recentProjects)
                 compose.onNodeWithText("Create").performClick()
                 compose.waitUntil(5000) {
                     runCatching { shadow.selection.getString("name") == "app-2" }.getOrDefault(false)
@@ -85,6 +90,7 @@ class WorkspaceNameTest {
     @Config(shadows = [TestSession::class])
     fun cachedProjectsStayVisibleDuringRefreshAndAfterFailureUntilManualRetry() {
         val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
+        model.disconnectAll()
         val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr, projectsDirectory = "/src")
         model.open(host)
         val session = model.selected.value!!

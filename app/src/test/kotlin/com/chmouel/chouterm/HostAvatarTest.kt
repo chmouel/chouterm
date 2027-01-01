@@ -18,7 +18,8 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [26, 34])
+// Robolectric's native image decoder is unimplemented on API 34.
+@Config(sdk = [26])
 class HostAvatarTest {
     @Test fun initialsSkipSharedPrefixesAndIgnoreHostsWithPictures() {
         val prod = Profile("prod", "prod.local", 22, "tester", 0)
@@ -44,9 +45,7 @@ class HostAvatarTest {
         assertEquals(labels, hostInitials(hosts.reversed()))
     }
 
-    @Test
-    @Config(sdk = [26])
-    fun pictureIsCroppedToTheCentreAndSurvivesReloadAndBackup() = runBlocking {
+    @Test fun pictureIsCroppedToTheCentreAndSurvivesReloadAndBackup() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val dir = File(app.cacheDir, "camera").apply { mkdirs() }
         val file = File.createTempFile("avatar", ".png", dir)
