@@ -46,6 +46,7 @@ internal class BackgroundSessions(
     private var connected = false
     private var deadline = 0L
     private var token: String? = null
+    private var pendingServiceStarts = 0
     private var notificationsEnabled = false
     private var minutes = DEFAULT_MINUTES
 
@@ -81,7 +82,7 @@ internal class BackgroundSessions(
     fun sync(refresh: Boolean = false) {
         if (!connected || minutes == OFF) {
             cancelExpiry()
-            if (token != null) app.stopService(service)
+            if (token != null && pendingServiceStarts == 0) app.stopService(service)
             token = null
         } else if (startedActivities > 0) {
             val enabled = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
@@ -90,6 +91,7 @@ internal class BackgroundSessions(
             notificationsEnabled = enabled
             if (token == null) token = UUID.randomUUID().toString()
             try {
+                pendingServiceStarts++
                 app.startForegroundService(service)
             } catch (_: IllegalStateException) {
                 failed()
@@ -106,8 +108,14 @@ internal class BackgroundSessions(
     }
 
     fun failed() {
+        pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
         token = null
         report("Android couldn't keep the terminal running in the background.")
+    }
+
+    fun serviceStarted(): Boolean {
+        pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
+        return !running
     }
 
     private fun cancelExpiry() {
@@ -185,8 +193,9 @@ class SessionService : Service() {
         if (Build.VERSION.SDK_INT >= 31) notification.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         try {
             startForeground(1, notification.build())
+            val stopAfterStart = sessions.serviceStarted()
             // The last shell can close while Android is delivering the start request.
-            if (!sessions.running) stopSelf(startId)
+            if (stopAfterStart) stopSelf(startId)
         } catch (_: IllegalStateException) {
             sessions.failed()
             stopSelf(startId)

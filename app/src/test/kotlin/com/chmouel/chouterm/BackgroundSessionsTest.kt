@@ -19,11 +19,13 @@ class BackgroundSessionsTest {
     private val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
     private val main = shadowOf(Looper.getMainLooper())
     private var disconnected = 0
-    private val sessions = BackgroundSessions(app, { disconnected++ }, { fail(it) })
+    private var reported = 0
+    private val sessions = BackgroundSessions(app, { disconnected++ }, { reported++ })
 
     @Test fun customMinutesUpdateTheNotificationAndExpiry() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         assertNotNull(shadowOf(app).nextStartedService)
         sessions.configure(7)
         assertNotNull(shadowOf(app).nextStartedService)
@@ -40,6 +42,7 @@ class BackgroundSessionsTest {
     @Test fun noTimeLimitCancelsTheTimerButKeepsManualDisconnect() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         sessions.activityStopped()
         sessions.configure(BackgroundSessions.UNLIMITED)
         assertTrue(alarms.scheduledAlarms.isEmpty())
@@ -55,6 +58,7 @@ class BackgroundSessionsTest {
     @Test fun turningOffBackgroundSessionsStopsTheServiceAndPreservesRotation() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         val old = shadowOf(sessions.disconnectAction()).savedIntent
         sessions.configure(BackgroundSessions.OFF)
         assertFalse(sessions.running)
@@ -69,9 +73,58 @@ class BackgroundSessionsTest {
         assertTrue(alarms.scheduledAlarms.isEmpty())
     }
 
+    @Test fun disconnectingWhileForegroundStartupIsPendingLetsTheServiceStopItself() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        sessions.connected(false)
+        assertFalse(sessions.running)
+        assertNull(shadowOf(app).nextStoppedService)
+
+        assertTrue(sessions.serviceStarted())
+
+        assertNull(shadowOf(app).nextStoppedService)
+    }
+
+    @Test fun overlappingForegroundStartsRemainPendingUntilEachCallbackRuns() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        sessions.configure(7)
+        sessions.connected(false)
+        assertNull(shadowOf(app).nextStoppedService)
+
+        assertTrue(sessions.serviceStarted())
+        sessions.connected(true)
+        sessions.connected(false)
+        assertNull(shadowOf(app).nextStoppedService)
+        assertTrue(sessions.serviceStarted())
+        assertTrue(sessions.serviceStarted())
+
+        sessions.connected(true)
+        sessions.serviceStarted()
+        sessions.connected(false)
+        assertNotNull(shadowOf(app).nextStoppedService)
+    }
+
+    @Test fun failedForegroundStartClearsOnlyItsPendingRequest() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        sessions.configure(7)
+        sessions.failed()
+        assertFalse(sessions.running)
+        assertEquals(1, reported)
+        assertNull(shadowOf(app).nextStoppedService)
+
+        assertTrue(sessions.serviceStarted())
+        sessions.connected(true)
+        sessions.connected(false)
+        assertNull(shadowOf(app).nextStoppedService)
+        assertTrue(sessions.serviceStarted())
+    }
+
     @Test fun overlappingActivitiesKeepTheSessionVisible() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         sessions.activityStarted()
         sessions.activityStopped()
         main.idleFor(Duration.ofHours(2))
@@ -85,9 +138,11 @@ class BackgroundSessionsTest {
     @Test fun disconnectTargetsOnlyTheCurrentServiceLifetime() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         val old = shadowOf(sessions.disconnectAction()).savedIntent
         sessions.connected(false)
         sessions.connected(true)
+        sessions.serviceStarted()
         sessions.receive(old)
         assertTrue(sessions.running)
         assertEquals(0, disconnected)
@@ -99,6 +154,7 @@ class BackgroundSessionsTest {
     @Test fun onlyTimeContinuouslyHiddenCounts() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         main.idleFor(Duration.ofHours(2))
         sessions.activityStopped()
         main.idleFor(Duration.ofMinutes(89))
@@ -107,6 +163,7 @@ class BackgroundSessionsTest {
         sessions.activityStopped()
         main.idleFor(Duration.ofMinutes(89))
         sessions.connected(true)
+        sessions.serviceStarted()
         assertEquals(0, disconnected)
         main.idleFor(Duration.ofMinutes(1))
         assertEquals(1, disconnected)
@@ -117,6 +174,7 @@ class BackgroundSessionsTest {
     @Test fun resumeAfterSleepChecksDeadlineBeforeRestoring() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         sessions.activityStopped()
         ShadowSystemClock.simulateDeepSleep(Duration.ofMinutes(91))
         sessions.activityStarted()
@@ -127,11 +185,13 @@ class BackgroundSessionsTest {
     @Test fun closingLastSessionCancelsExpiryForNextConnection() {
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         sessions.activityStopped()
         sessions.connected(false)
         assertTrue(alarms.scheduledAlarms.isEmpty())
         sessions.activityStarted()
         sessions.connected(true)
+        sessions.serviceStarted()
         main.idleFor(Duration.ofHours(2))
         assertEquals(0, disconnected)
     }
