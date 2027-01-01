@@ -38,7 +38,8 @@ def main():
     prebuild = [
         'sdkmanager "platforms;android-37.1" "build-tools;37.0.0"',
         'export PATH="$HOME/.cargo/bin:$PATH"',
-        'rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android',
+        'rustup show active-toolchain',
+        'rustup target add aarch64-linux-android x86_64-linux-android',
         'bash hack/prepare-release-tools "$HOME/chouterm-tools"',
         'hack/build-native prepare',
     ]

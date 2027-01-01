@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,7 @@ verify_apk = module['verify_apk']
 prepare_release = module['prepare_release']
 APP = module['APP']
 METADATA = module['METADATA']
+prepare_fdroid_main = runpy.run_path(str(Path(__file__).with_name('prepare-fdroid')))['main']
 
 
 def candidate(version='20261231.2', code=2026123102):
@@ -72,6 +74,18 @@ def formatted(document, *_):
 
 
 class FdroidTest(unittest.TestCase):
+    def test_recipe_uses_the_pinned_rust_toolchain(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(sys, 'argv', [
+                'prepare-fdroid', '20261231.2', '--output', str(Path(work) / 'recipe.yml')]), \
+                patch('subprocess.check_output', return_value='a' * 40), \
+                patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)):
+            prepare_fdroid_main()
+            recipe = yaml.safe_load((Path(work) / 'recipe.yml').read_text())
+        prebuild = recipe['Builds'][0]['prebuild']
+        self.assertIn('rustup show active-toolchain', prebuild)
+        self.assertIn('rustup target add aarch64-linux-android x86_64-linux-android', prebuild)
+        self.assertFalse(any('rustup toolchain install' in command for command in prebuild))
+
     def run_submit(self, api, doc=None):
         with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()), \
                 patch.dict(submit.__globals__, validate_metadata=formatted), \
