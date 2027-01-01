@@ -47,6 +47,7 @@ internal class BackgroundSessions(
     private var deadline = 0L
     private var token: String? = null
     private var pendingServiceStarts = 0
+    private var serviceActive = false
     private var notificationsEnabled = false
     private var minutes = DEFAULT_MINUTES
 
@@ -84,6 +85,7 @@ internal class BackgroundSessions(
             cancelExpiry()
             if (token != null && pendingServiceStarts == 0) app.stopService(service)
             token = null
+            serviceActive = false
         } else if (startedActivities > 0) {
             val enabled = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
             // Android drops notifications posted before the first permission grant.
@@ -94,9 +96,9 @@ internal class BackgroundSessions(
                 pendingServiceStarts++
                 app.startForegroundService(service)
             } catch (_: IllegalStateException) {
-                failed()
+                startRequestFailed()
             } catch (_: SecurityException) {
-                failed()
+                startRequestFailed()
             }
         } else if (minutes > 0 && deadline == 0L) {
             val delay = minutes * 60_000L
@@ -110,12 +112,20 @@ internal class BackgroundSessions(
     fun failed() {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
         token = null
+        serviceActive = false
+        report("Android couldn't keep the terminal running in the background.")
+    }
+
+    fun startRequestFailed() {
+        pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
+        if (!serviceActive && pendingServiceStarts == 0) token = null
         report("Android couldn't keep the terminal running in the background.")
     }
 
     fun serviceStarted(): Boolean {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
-        return !running
+        serviceActive = running
+        return !serviceActive
     }
 
     private fun cancelExpiry() {

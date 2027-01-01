@@ -121,6 +121,22 @@ class BackgroundSessionsTest {
         assertTrue(sessions.serviceStarted())
     }
 
+    @Test fun failedServiceRefreshKeepsTheActiveServiceAndDisconnectAction() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        assertFalse(sessions.serviceStarted())
+        val disconnect = shadowOf(sessions.disconnectAction()).savedIntent
+
+        sessions.configure(7)
+        sessions.startRequestFailed()
+
+        assertTrue(sessions.running)
+        assertEquals(1, reported)
+        sessions.receive(disconnect)
+        assertEquals(1, disconnected)
+        assertNotNull(shadowOf(app).nextStoppedService)
+    }
+
     @Test fun overlappingActivitiesKeepTheSessionVisible() {
         sessions.activityStarted()
         sessions.connected(true)
