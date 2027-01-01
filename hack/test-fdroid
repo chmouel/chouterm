@@ -104,6 +104,8 @@ class FdroidTest(unittest.TestCase):
             self.assertEqual(re.search(code_pattern, contents).group(1), code)
         self.assertIn("printf 'versionName=%s\\nversionCode=%s\\n'", workflow)
         self.assertIn('assets+=("$manifest")', workflow)
+        self.assertIn('fdroid_version:', workflow)
+        self.assertIn('fdroidserver==2.4.6', workflow)
 
     def test_recipe_uses_the_pinned_rust_toolchain(self):
         with tempfile.TemporaryDirectory() as work, patch.object(sys, 'argv', [

@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: ""
+      fdroid_version:
+        description: Submit an existing stable release to F-Droid without rebuilding
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -26,7 +31,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main'
+    if: github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main' && inputs.fdroid_version == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -222,7 +227,12 @@ jobs:
 
   fdroid:
     needs: [build, publish]
-    if: needs.build.outputs.version && !endsWith(needs.build.outputs.version, '-nightly')
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main' &&
+      (inputs.fdroid_version != '' ||
+      (needs.build.result == 'success' && needs.publish.result == 'success' &&
+      needs.build.outputs.version && !endsWith(needs.build.outputs.version, '-nightly')))
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 15
@@ -245,5 +255,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITLAB_TOKEN: ${{ secrets.CHOUTERM_GITLAB_TOKEN }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ inputs.fdroid_version || needs.build.outputs.version }}
         run: hack/release --fdroid-only "$VERSION"
