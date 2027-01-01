@@ -254,7 +254,7 @@ def submit(candidate, api, work, require_existing=False):
         reviewed_build = next((build for build in previous.get('Builds', [])
                                if build['versionCode'] == candidate_build['versionCode']), None)
         document['Builds'] = [copy.deepcopy(reviewed_build or candidate_build)]
-        if document.get('Categories') == ['System'] and candidate.get('Categories') != ['System']:
+        if advancing_release and document.get('Categories') == ['System'] and candidate.get('Categories') != ['System']:
             document['Categories'] = copy.deepcopy(candidate['Categories'])
         legacy_defaults = {'UpdateCheckMode': 'None', 'AutoUpdateMode': 'None'}
         if advancing_release:

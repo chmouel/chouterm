@@ -184,6 +184,7 @@ class FdroidTest(unittest.TestCase):
         old['UpdateCheckMode'] = 'None'
         old.pop('UpdateCheckData', None)
         old['AutoUpdateMode'] = 'None'
+        old['Categories'] = ['System']
         api = FakeGitLab(branch=old, pending=True)
         self.run_submit(api)
         self.assertFalse(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
