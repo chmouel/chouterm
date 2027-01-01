@@ -109,7 +109,7 @@ class BackgroundSessionsTest {
         sessions.activityStarted()
         sessions.connected(true)
         sessions.configure(7)
-        sessions.failed()
+        assertTrue(sessions.failed())
         assertFalse(sessions.running)
         assertEquals(1, reported)
         assertNull(shadowOf(app).nextStoppedService)
@@ -119,6 +119,22 @@ class BackgroundSessionsTest {
         sessions.connected(false)
         assertNull(shadowOf(app).nextStoppedService)
         assertTrue(sessions.serviceStarted())
+    }
+
+    @Test fun failedForegroundRefreshKeepsTheActiveServiceAndDisconnectAction() {
+        sessions.activityStarted()
+        sessions.connected(true)
+        assertFalse(sessions.serviceStarted())
+        val disconnect = shadowOf(sessions.disconnectAction()).savedIntent
+
+        sessions.configure(7)
+        assertFalse(sessions.failed())
+
+        assertTrue(sessions.running)
+        assertEquals(1, reported)
+        sessions.receive(disconnect)
+        assertEquals(1, disconnected)
+        assertNotNull(shadowOf(app).nextStoppedService)
     }
 
     @Test fun failedServiceRefreshKeepsTheActiveServiceAndDisconnectAction() {

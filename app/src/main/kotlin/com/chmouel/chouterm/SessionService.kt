@@ -109,11 +109,15 @@ internal class BackgroundSessions(
         }
     }
 
-    fun failed() {
+    fun failed(): Boolean {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
-        token = null
-        serviceActive = false
+        val keepActiveService = serviceActive && token != null
+        if (!keepActiveService) {
+            token = null
+            serviceActive = false
+        }
         report("Android couldn't keep the terminal running in the background.")
+        return !keepActiveService
     }
 
     fun startRequestFailed() {
@@ -207,11 +211,9 @@ class SessionService : Service() {
             // The last shell can close while Android is delivering the start request.
             if (stopAfterStart) stopSelf(startId)
         } catch (_: IllegalStateException) {
-            sessions.failed()
-            stopSelf(startId)
+            if (sessions.failed()) stopSelf(startId)
         } catch (_: SecurityException) {
-            sessions.failed()
-            stopSelf(startId)
+            if (sessions.failed()) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
