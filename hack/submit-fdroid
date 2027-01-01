@@ -25,6 +25,64 @@ REPO = "chmouel/chouterm"
 METADATA = f"metadata/{APP}.yml"
 release_version = runpy.run_path(str(ROOT / "hack/prepare-fdroid"))["release_version"]
 
+INCLUSION_TEMPLATE = """
+
+## Abstract for new app inclusion
+
+ChouTerm is an SSH terminal for Android. It connects to servers over OpenSSH and can resume Herdr and Rex terminal workspaces. It supports saved SSH profiles, terminal shortcuts, snippets, and SFTP uploads.
+
+ChouTerm was written to provide a mobile terminal that can reconnect to remote agent workspaces while keeping input and uploads bound to their original pane.
+
+### Screenshots
+
+![SSH terminal](https://raw.githubusercontent.com/chmouel/chouterm/main/fastlane/metadata/android/en-US/images/phoneScreenshots/1.png)
+![Herdr agents and workspaces](https://raw.githubusercontent.com/chmouel/chouterm/main/fastlane/metadata/android/en-US/images/phoneScreenshots/2.png)
+![Keyboard shortcut editor](https://raw.githubusercontent.com/chmouel/chouterm/main/fastlane/metadata/android/en-US/images/phoneScreenshots/3.png)
+
+## Checklist
+
+### Policy
+
+* [ ] The public development history began on 2026-12-28, so ChouTerm has not yet been public for six months. Evidence for an exception based on existing users has not been supplied.
+* [x] The original app author is requesting inclusion.
+* [ ] Fastlane metadata, screenshots, icon, and English descriptions are present. The changelog will be added to the tagged release that includes it.
+
+### Docs
+
+* [ ] The F-Droid contribution guide and Quick Start Guide have been read.
+* [x] Metadata follows the F-Droid template and build metadata format.
+
+### Merge Request Setup
+
+* [x] The title follows the `New app: app name` format.
+* [x] The public fork and source branch are available.
+* [ ] Rebase guidance was not applicable because this request has no conflict.
+* [x] The related [RFP #5202](https://gitlab.com/fdroid/rfp/-/issues/5202) is referenced.
+* [x] This request covers one app.
+
+### Metadata
+
+* [x] Metadata is in `metadata/com.chmouel.chouterm.yml`, is valid YAML, and uses LF line endings.
+* [x] Listing text and screenshots stay in the upstream Fastlane directory.
+* [x] Releases are tagged and F-Droid update checks read stable release metadata. Automatic build updates stay disabled because the release workflow allocates version codes.
+* [x] The author name, source, and issue tracker are provided.
+* [x] The recipe uses one `srclib` (`reproducible-apk-tools@v0.3.0`) for APK zip alignment tooling.
+* [x] Reproducible Builds are enabled and the recipe verifies the developer-signed APK.
+* [ ] ABI splitting has not been configured. The release is one signed APK for ARM64 and x86_64.
+* [x] The open inclusion request contains only the latest build.
+* [x] No disabled versions are included.
+* [x] The build entry uses a full source commit hash.
+* [x] Categories are the exact `Remote Access` and `Development` entries.
+
+The app also uses agent icons. The upstream notices identify their sources but do not claim a free license for every icon. Please review their licensing before inclusion.
+
+### Pipeline
+
+* [ ] The current GitHub and F-Droid pipelines passed. Check this after the updated merge request has run CI.
+* [ ] Review any F-Droid pipeline warnings and reports before merging.
+* [x] No payment information is required to run F-Droid CI.
+""".strip()
+
 
 def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
@@ -172,7 +230,7 @@ def submit(candidate, api, work, require_existing=False):
         print(f"F-Droid already includes the recipe for {version}.")
         return
     new_app = upstream is None
-    title = f"New App: ChouTerm ({APP})" if new_app else f"ChouTerm: update to {version}"
+    title = f"New app: ChouTerm ({APP})" if new_app else f"ChouTerm: update to {version}"
     requests = [mr for mr in api.open_requests(target["id"]) if
                 mr["source_project_id"] == fork["id"] and mr["source_branch"].startswith("chouterm-") and
                 mr["target_branch"] == target_ref]
@@ -223,6 +281,8 @@ def submit(candidate, api, work, require_existing=False):
         else:
             details["description"] = (f"ChouTerm [{version}]({release_url}{version}) is an SSH terminal for Android."
                                       "\n\nRelated packaging request fdroid/rfp#5202.")
+        if "## Abstract for new app inclusion" not in details["description"]:
+            details["description"] = details["description"].rstrip() + "\n\n" + INCLUSION_TEMPLATE
     if mr is None:
         mr = api.request("POST", f"projects/{fork['id']}/merge_requests", {
             "source_branch": branch, "target_branch": target_ref, "target_project_id": target["id"],

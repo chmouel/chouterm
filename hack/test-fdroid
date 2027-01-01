@@ -59,6 +59,7 @@ class FakeGitLab:
             return {'id': 'new'}
         if '/merge_requests' in path:
             self.pending = True
+            self.mr.update(data or {})
             return self.mr
         raise AssertionError((method, path, data))
 
@@ -115,9 +116,37 @@ class FdroidTest(unittest.TestCase):
         self.assertEqual(commit['actions'][0]['action'], 'create')
         self.assertTrue(commit['actions'][0]['content'].endswith('\n'))
         self.assertEqual(len([1 for method, path, _ in api.calls if method == 'POST' and path.endswith('/merge_requests')]), 1)
+        description = next(data['description'] for method, path, data in api.calls
+                           if method == 'POST' and path.endswith('/merge_requests'))
+        self.assertIn('## Abstract for new app inclusion', description)
+        self.assertIn('public development history began on 2026-12-28', description)
+        self.assertIn('The original app author is requesting inclusion', description)
+        self.assertIn('phoneScreenshots/1.png', description)
+        self.assertIn('[ ] The current GitHub and F-Droid pipelines passed.', description)
+        self.assertEqual(next(data['title'] for method, path, data in api.calls
+                              if method == 'POST' and path.endswith('/merge_requests')),
+                         'New app: ChouTerm (com.chmouel.chouterm)')
         api.calls.clear()
         self.run_submit(api)
         self.assertFalse(any(method == 'POST' for method, _, _ in api.calls))
+
+    def test_pending_inclusion_appends_template_once_and_preserves_disclosures(self):
+        old = candidate('20261231', 2026123101)
+        api = FakeGitLab(branch=old, pending=True)
+        api.mr['description'] = (
+            'Existing app summary.\n\n'
+            '[20261231](https://github.com/chmouel/chouterm/releases/tag/v20261231)\n\n'
+            'Please review the agent icon license disclosures.'
+        )
+        self.run_submit(api)
+        description = api.mr['description']
+        self.assertIn('Existing app summary.', description)
+        self.assertIn('[20261231.2](https://github.com/chmouel/chouterm/releases/tag/v20261231.2)', description)
+        self.assertIn('agent icon license disclosures', description)
+        self.assertEqual(description.count('## Abstract for new app inclusion'), 1)
+
+        self.run_submit(api)
+        self.assertEqual(api.mr['description'].count('## Abstract for new app inclusion'), 1)
 
     def test_updates_pending_inclusion_mr_with_latest_build_and_source_settings(self):
         old = candidate('20261231', 2026123101)
