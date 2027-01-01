@@ -249,6 +249,7 @@ def submit(candidate, api, work, require_existing=False):
     document = merge_metadata(base, candidate)
     if new_app:
         previous = base or {}
+        advancing_release = candidate['CurrentVersionCode'] > previous.get('CurrentVersionCode', 0)
         candidate_build = candidate['Builds'][0]
         reviewed_build = next((build for build in previous.get('Builds', [])
                                if build['versionCode'] == candidate_build['versionCode']), None)
@@ -256,12 +257,13 @@ def submit(candidate, api, work, require_existing=False):
         if document.get('Categories') == ['System'] and candidate.get('Categories') != ['System']:
             document['Categories'] = copy.deepcopy(candidate['Categories'])
         legacy_defaults = {'UpdateCheckMode': 'None', 'AutoUpdateMode': 'None'}
-        for field in ('UpdateCheckMode', 'UpdateCheckData', 'AutoUpdateMode'):
-            if field not in previous or (field in legacy_defaults and previous[field] == legacy_defaults[field]):
-                if field in candidate:
-                    document[field] = copy.deepcopy(candidate[field])
-                else:
-                    document.pop(field, None)
+        if advancing_release:
+            for field in ('UpdateCheckMode', 'UpdateCheckData', 'AutoUpdateMode'):
+                if field not in previous or (field in legacy_defaults and previous[field] == legacy_defaults[field]):
+                    if field in candidate:
+                        document[field] = copy.deepcopy(candidate[field])
+                    else:
+                        document.pop(field, None)
     content = validate_metadata(document, api, target["id"], target_ref, work)
     previous = base64.b64decode(base_file["content"]).decode() if base_file else None
     if content != previous:

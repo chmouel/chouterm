@@ -181,9 +181,9 @@ class FdroidTest(unittest.TestCase):
     def test_same_version_inclusion_retry_preserves_reviewer_edits(self):
         old = candidate()
         old['Builds'][0]['prebuild'] = ['reviewed command']
-        old['UpdateCheckMode'] = 'Tags'
-        old['UpdateCheckData'] = 'reviewed update check'
-        old['AutoUpdateMode'] = 'reviewed auto update mode'
+        old['UpdateCheckMode'] = 'None'
+        old.pop('UpdateCheckData', None)
+        old['AutoUpdateMode'] = 'None'
         api = FakeGitLab(branch=old, pending=True)
         self.run_submit(api)
         self.assertFalse(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
