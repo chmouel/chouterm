@@ -329,8 +329,8 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_upload(
         ))
     })();
     match result {
-        Ok(()) => null_mut(),
-        Err(message) => env.new_string(message).expect("upload message").into_raw(),
+        Ok(path) => env.new_string(format!("ok:{path}")).map_or(null_mut(), |s| s.into_raw()),
+        Err(message) => env.new_string(format!("err:{message}")).map_or(null_mut(), |s| s.into_raw()),
     }
 }
 

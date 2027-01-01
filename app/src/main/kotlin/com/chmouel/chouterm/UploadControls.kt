@@ -75,7 +75,7 @@ internal fun uploadControls(model: TerminalModel, session: TerminalSession?, sta
                     Text("${session.host.user}@${session.host.endpoint}", style = MaterialTheme.typography.bodyMedium)
                     HorizontalDivider()
                     names?.forEach { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    Text("Save in /tmp/s and paste the quoted path without pressing Enter.",
+                    Text("ChouTerm saves uploads in a private folder for this SSH user and inserts the quoted path.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             },

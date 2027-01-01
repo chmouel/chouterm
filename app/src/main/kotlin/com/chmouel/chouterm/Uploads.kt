@@ -45,6 +45,11 @@ internal fun sharedFiles(intent: Intent): List<Uri> {
 }
 
 internal class Uploads(private val context: Context, private val model: TerminalModel, private val scope: CoroutineScope) {
+    private sealed interface SendResult {
+        data class Success(val path: String) : SendResult
+        data class Failure(val message: String) : SendResult
+    }
+
     val pending = MutableStateFlow<PendingUpload?>(null)
     val status = MutableStateFlow<String?>(null)
     var pickerTarget: InputTarget? = null
@@ -105,7 +110,7 @@ internal class Uploads(private val context: Context, private val model: Terminal
         }?.takeIf { it.isNotBlank() } ?: "File"
     } catch (_: Exception) { "File" }
 
-    private fun sendFile(uri: Uri, target: InputTarget, name: String): String? {
+    private fun sendFile(uri: Uri, target: InputTarget, name: String): SendResult {
         // Unlink before writing so even process death leaves no local copy.
         val temp = File.createTempFile("upload-", null, context.cacheDir)
         try {
@@ -116,13 +121,20 @@ internal class Uploads(private val context: Context, private val model: Terminal
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
-                        if (file.length() + count > 128L * 1024 * 1024) return "Choose a file under 128 MiB."
+                        if (file.length() + count > 128L * 1024 * 1024) return SendResult.Failure("Choose a file under 128 MiB.")
                         file.write(buffer, 0, count)
                     }
                 }
-                if (!target.current(model)) return "Terminal changed. Upload cancelled."
+                if (!target.current(model)) return SendResult.Failure("Terminal changed. Upload cancelled.")
                 file.seek(0)
-                return ParcelFileDescriptor.dup(file.fd).use { SshNative.upload(target.session.id, it.fd, name) }
+                val response = ParcelFileDescriptor.dup(file.fd).use {
+                    SshNative.upload(target.session.id, it.fd, name)
+                } ?: return SendResult.Failure("Could not start file transfer.")
+                return when {
+                    response.startsWith("ok:") -> SendResult.Success(response.removePrefix("ok:"))
+                    response.startsWith("err:") -> SendResult.Failure(response.removePrefix("err:"))
+                    else -> SendResult.Failure("Unexpected file transfer response.")
+                }
             }
         } finally {
             temp.delete()
@@ -143,12 +155,13 @@ internal class Uploads(private val context: Context, private val model: Terminal
                     if (!target.current(model)) break
                     val remote = remoteName(names[index])
                     status.value = "Uploading ${index + 1} of ${files.size} to ${target.session.host.name}"
-                    val error = withContext(Dispatchers.IO) { sendFile(uri, target, remote) }
-                    if (error != null) {
-                        failure = error
-                        return@launch
+                    when (val result = withContext(Dispatchers.IO) { sendFile(uri, target, remote) }) {
+                        is SendResult.Success -> uploaded += UploadedFile(names[index], result.path)
+                        is SendResult.Failure -> {
+                            failure = result.message
+                            return@launch
+                        }
                     }
-                    uploaded += UploadedFile(names[index], "/tmp/s/$remote")
                 }
                 val session = target.session
                 val paths = uploaded.joinToString(" ") { "'${it.path}'" }

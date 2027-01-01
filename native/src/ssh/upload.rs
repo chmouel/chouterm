@@ -6,23 +6,28 @@ use russh_sftp::{
 use std::{fs::File, io::Read, time::Duration};
 use tokio::time::timeout;
 
-const DIRECTORY: &str = "/tmp/s";
-const UNSAFE_DIR: &str = "Cannot verify /tmp/s. It must be a directory owned by the SSH user without group or public write access.";
+const DIRECTORY_PREFIX: &str = "/tmp/chouterm-";
+const UNSAFE_DIR: &str = "Cannot verify the private ChouTerm upload directory for this SSH user.";
 const FAILED: &str = "SFTP upload failed. No path was inserted.";
+
+fn directory_path(uid: u32) -> String {
+    format!("{DIRECTORY_PREFIX}{uid}")
+}
 
 fn safe_directory(attrs: &FileAttributes, uid: u32) -> bool {
     attrs.uid == Some(uid)
         && attrs.permissions.is_some_and(|mode| {
-            mode & 0o170000 == 0o040000 && mode & 0o022 == 0 && mode & 0o300 == 0o300
+            mode & 0o170000 == 0o040000 && mode & 0o077 == 0 && mode & 0o300 == 0o300
         })
 }
 
-async fn directory(sftp: &RawSftpSession, uid: u32) -> Result<(), &'static str> {
-    let dir = match sftp.lstat(DIRECTORY).await {
+async fn directory(sftp: &RawSftpSession, uid: u32) -> Result<String, &'static str> {
+    let path = directory_path(uid);
+    let dir = match sftp.lstat(&path).await {
         Ok(dir) => dir,
         Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => {
             sftp.mkdir(
-                DIRECTORY,
+                &path,
                 FileAttributes {
                     permissions: Some(0o700),
                     ..FileAttributes::empty()
@@ -30,13 +35,11 @@ async fn directory(sftp: &RawSftpSession, uid: u32) -> Result<(), &'static str> 
             )
             .await
             .map_err(|_| UNSAFE_DIR)?;
-            sftp.lstat(DIRECTORY).await.map_err(|_| UNSAFE_DIR)?
+            sftp.lstat(&path).await.map_err(|_| UNSAFE_DIR)?
         }
         Err(_) => return Err(UNSAFE_DIR),
     };
-    safe_directory(&dir.attrs, uid)
-        .then_some(())
-        .ok_or(UNSAFE_DIR)
+    if safe_directory(&dir.attrs, uid) { Ok(path) } else { Err(UNSAFE_DIR) }
 }
 
 pub async fn upload(
@@ -44,7 +47,7 @@ pub async fn upload(
     mut file: File,
     name: &str,
     stop: &tokio::sync::Notify,
-) -> Result<(), &'static str> {
+) -> Result<String, &'static str> {
     if name.is_empty()
         || name.starts_with('.')
         || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
@@ -72,14 +75,14 @@ pub async fn upload(
         sftp.init()
             .await
             .map_err(|_| "This host did not start SFTP.")?;
-        directory(&sftp, uid).await?;
-        Ok::<_, &'static str>((sftp, uid))
+        let directory = directory(&sftp, uid).await?;
+        Ok::<_, &'static str>((sftp, uid, directory))
     };
-    let (sftp, uid) = tokio::select! {
+    let (sftp, uid, directory) = tokio::select! {
         _ = stop.notified() => return Err(FAILED),
         result = timeout(Duration::from_secs(30),prepare) => result.map_err(|_| FAILED)??,
     };
-    let path = format!("{DIRECTORY}/{name}");
+    let path = format!("{directory}/{name}");
     let handle = timeout(
         Duration::from_secs(10),
         sftp.open(
@@ -124,7 +127,7 @@ pub async fn upload(
         let _ = timeout(cleanup, sftp.remove(path)).await;
         return Err(FAILED);
     }
-    Ok(())
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -134,16 +137,22 @@ mod tests {
     fn upload_directory_requires_verified_type_owner_and_permissions() {
         let mut attrs = FileAttributes {
             uid: Some(42),
-            permissions: Some(0o040755),
+            permissions: Some(0o040700),
             ..FileAttributes::empty()
         };
         assert!(safe_directory(&attrs, 42));
         assert!(!safe_directory(&attrs, 43));
-        for mode in [0o120700, 0o100700, 0o040777, 0o040775, 0o040500] {
+        for mode in [0o120700, 0o100700, 0o040755, 0o040750, 0o040777, 0o040775, 0o040500] {
             attrs.permissions = Some(mode);
             assert!(!safe_directory(&attrs, 42));
         }
         attrs.permissions = None;
         assert!(!safe_directory(&attrs, 42));
+    }
+
+    #[test]
+    fn upload_directory_is_private_to_each_remote_user() {
+        assert_eq!(directory_path(42), "/tmp/chouterm-42");
+        assert_ne!(directory_path(42), directory_path(43));
     }
 }

@@ -35,8 +35,9 @@ Each terminal owns its Ghostty state across view recreation. Check the
 last row and text selection with the keyboard open and after rotation.
 Switch panes during composition and file transfers. Input must stay
 with its original pane. Use an isolated Herdr session and test files.
-Uploads require SFTP, `id -u` and a user-owned `/tmp/s` without group
-or public write access. ChouTerm creates the directory if needed.
+Uploads require SFTP, `id -u` and a user-owned `/tmp/chouterm-<uid>`
+with no permissions for other users. ChouTerm creates the directory if
+needed and keeps upload folders separate for each remote user.
 
 ## GitHub releases
 
