@@ -1,5 +1,6 @@
 package com.chmouel.chouterm
 
+import android.os.Looper
 import android.view.View.MeasureSpec
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -39,17 +41,22 @@ class WorkspaceNameTest {
     @Config(shadows = [TestSession::class])
     fun projectChoiceOffersTheExistingWorkspaceAndCreatesACopyInTheSameDirectory() {
         val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
-        model.disconnectAll()
         val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr, projectsDirectory = "/src")
-        model.open(host)
-        val session = model.selected.value!!
-        val pane = CorePane("p", "Shell", "t", 1, null, "unknown", "/src/team/local")
-        val space = CoreSpace("a", "App", true, listOf(CoreTab("tab", "Shell", listOf(pane))))
-        val layout = CoreLayout("a", 1, listOf(space), null, 0, null, canCreateWorkspace = true)
-        session.layout.value = layout
-        session.state.value = ShellState.Active
         try {
             Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val main = shadowOf(Looper.getMainLooper())
+                compose.waitUntil(5000) {
+                    main.idle()
+                    model.loaded.value
+                }
+                model.disconnectAll()
+                model.open(host)
+                val session = model.selected.value!!
+                val pane = CorePane("p", "Shell", "t", 1, null, "unknown", "/src/team/local")
+                val space = CoreSpace("a", "App", true, listOf(CoreTab("tab", "Shell", listOf(pane))))
+                val layout = CoreLayout("a", 1, listOf(space), null, 0, null, canCreateWorkspace = true)
+                session.layout.value = layout
+                session.state.value = ShellState.Active
                 controller.get().setContent { NewWorkspace(model, session, layout, {}) }
                 compose.waitUntil(5000) {
                     compose.onAllNodesWithText("owner/app").fetchSemanticsNodes().isNotEmpty()
@@ -90,17 +97,22 @@ class WorkspaceNameTest {
     @Config(shadows = [TestSession::class])
     fun cachedProjectsStayVisibleDuringRefreshAndAfterFailureUntilManualRetry() {
         val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
-        model.disconnectAll()
         val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr, projectsDirectory = "/src")
-        model.open(host)
-        val session = model.selected.value!!
-        session.state.value = ShellState.Active
-        val shadow = Shadow.extract<TestSession>(session)
-        val layout = CoreLayout("", 1, emptyList(), null, 0, null, canCreateWorkspace = true)
-        val show = mutableStateOf(true)
         val finish = CountDownLatch(1)
         try {
             Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val main = shadowOf(Looper.getMainLooper())
+                compose.waitUntil(5000) {
+                    main.idle()
+                    model.loaded.value
+                }
+                model.disconnectAll()
+                model.open(host)
+                val session = model.selected.value!!
+                session.state.value = ShellState.Active
+                val shadow = Shadow.extract<TestSession>(session)
+                val layout = CoreLayout("", 1, emptyList(), null, 0, null, canCreateWorkspace = true)
+                val show = mutableStateOf(true)
                 controller.get().setContent {
                     if (show.value) NewWorkspace(model, session, layout, { show.value = false })
                 }
