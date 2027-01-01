@@ -633,9 +633,14 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         if (selected.value != session || session.state.value != ShellState.Trust(fingerprint)) return
         val current = library.value
         val same = current.hosts.filter { it.endpoint == host.endpoint }
-        if (host !in same || same.any { it.fingerprint.isNotEmpty() && it.fingerprint != fingerprint }) {
+        if (host !in same) {
             close(session)
             error.value = "Host changed. Open the saved host again."
+            return
+        }
+        if (same.any { it.fingerprint.isNotEmpty() && it.fingerprint != fingerprint }) {
+            close(session)
+            error.value = "Host key changed. Open Hosts and choose Forget host key for this endpoint, then verify the new fingerprint before connecting."
             return
         }
         update(current.copy(hosts = current.hosts.map {
@@ -643,6 +648,13 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         }))
         close(session)
         open(host.copy(fingerprint = fingerprint))
+    }
+
+    fun forgetHostKey(endpoint: String) {
+        val current = library.value
+        if (current.hosts.none { it.endpoint == endpoint && it.fingerprint.isNotEmpty() }) return
+        tabs.value.filter { it.host.endpoint == endpoint }.forEach(::close)
+        update(current.withoutHostKey(endpoint))
     }
 
     fun disconnectAll() {

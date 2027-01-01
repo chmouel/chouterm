@@ -51,12 +51,13 @@ internal val hostColors = listOf(Color(0xff70debd), Color(0xff82bfff), Color(0xf
 internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, dismiss: () -> Unit, settings: () -> Unit) {
     var editing by remember { mutableStateOf<Profile?>(null) }
     var removing by remember { mutableStateOf<Profile?>(null) }
+    var forgettingKey by remember { mutableStateOf<Profile?>(null) }
     var saving by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val add = { editing = Profile("", "", 22, "", hostColors.indexOf(logoPink)) }
     val list = @Composable {
-        HostList(model, library, root, { model.open(it); dismiss() }, { editing = it }, { removing = it },
+        HostList(model, library, root, { model.open(it); dismiss() }, { editing = it }, { removing = it }, { forgettingKey = it },
             add, { keys = true }, settings, dismiss)
     }
     if (root) list() else FullScreen(dismiss) { list() }
@@ -86,6 +87,14 @@ internal fun HostPicker(model: TerminalModel, library: Library, root: Boolean, d
             editing = null
         }
     }
+    forgettingKey?.let { host ->
+        val matching = library.hosts.filter { it.endpoint == host.endpoint }
+        Confirm("Forget saved host key?", "This clears the server host key for ${matching.joinToString { it.name }} at ${host.endpoint} and closes open shells there. Saved passwords and private keys stay intact. Verify the new fingerprint before trusting it.",
+            "Forget key", { forgettingKey = null }) {
+            model.forgetHostKey(host.endpoint)
+            forgettingKey = null
+        }
+    }
 }
 
 @Composable
@@ -112,7 +121,8 @@ internal fun HostListAvatar(host: Profile, initials: String?, connected: Boolean
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HostList(model: TerminalModel, library: Library, root: Boolean, open: (Profile) -> Unit,
-    edit: (Profile) -> Unit, remove: (Profile) -> Unit, add: () -> Unit, keys: () -> Unit, settings: () -> Unit,
+    edit: (Profile) -> Unit, remove: (Profile) -> Unit, forgetKey: (Profile) -> Unit, add: () -> Unit,
+    keys: () -> Unit, settings: () -> Unit,
     dismiss: () -> Unit) {
     val sessions by model.tabs.collectAsState()
     val selected by model.selected.collectAsState()
@@ -192,6 +202,8 @@ private fun HostList(model: TerminalModel, library: Library, root: Boolean, open
                                 onClick = { menu = false; open(host) })
                             HorizontalDivider()
                         }
+                        if (host.fingerprint.isNotEmpty()) DropdownMenuItem(text = { Text("Forget host key") },
+                            onClick = { menu = false; forgetKey(host) })
                         DropdownMenuItem(text = { Text("Auto-connect on startup") },
                             leadingIcon = { Checkbox(checked = autoConnect, onCheckedChange = null) },
                             enabled = autoConnect || host.canAutoConnect,

@@ -14,6 +14,17 @@ import org.robolectric.annotation.Config
 class HostsTest {
     private val host = Profile("Test", "localhost", 2222, "tester", 2, "sealed fixture", "test pin")
 
+    @Test fun forgettingHostKeyClearsEveryProfileAtThatEndpointOnly() {
+        val matching = host.copy(id = "other", name = "Production", fingerprint = "same pin")
+        val unrelated = host.copy(id = "different", address = "other.example", name = "Other")
+        val updated = Library(hosts = listOf(host, matching, unrelated)).withoutHostKey(host.endpoint)
+
+        assertEquals(listOf("", "", "test pin"), updated.hosts.map { it.fingerprint })
+        assertEquals(listOf(host, matching).map { it.copy(fingerprint = "") },
+            updated.hosts.take(2))
+        assertEquals(unrelated, updated.hosts.last())
+    }
+
     @Test fun changingTheLoginOrEndpointInvalidatesCredentialBinding() {
         assertArrayEquals(host.identity, host.copy(name = "Renamed", color = 3).identity)
         for (different in listOf(host.copy(id = "new"), host.copy(address = "other"),

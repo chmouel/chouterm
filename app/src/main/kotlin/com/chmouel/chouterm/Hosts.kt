@@ -139,6 +139,10 @@ internal data class Library(
     val wheel: List<WheelAction> = defaultWheel,
     val hostStyles: Map<String, Appearance> = emptyMap(),
 ) {
+    fun withoutHostKey(endpoint: String) = copy(hosts = hosts.map { host ->
+        if (host.endpoint == endpoint) host.copy(fingerprint = "") else host
+    })
+
     fun styleFor(id: String) = hostStyles[id]?.let(appearance::withDisplay) ?: appearance
 
     val usesPin get() = keys.any { it.protection == KeyProtection.Pin }
