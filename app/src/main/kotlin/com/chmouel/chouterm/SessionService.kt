@@ -37,6 +37,10 @@ internal class BackgroundSessions(
     private val app: Application,
     private val disconnect: () -> Unit,
     private val report: (String) -> Unit,
+    private val notificationsEnabledNow: () -> Boolean = {
+        app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    },
+    private val startForegroundService: (Intent) -> Unit = { app.startForegroundService(it) },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val alarms = app.getSystemService(AlarmManager::class.java)
@@ -47,6 +51,7 @@ internal class BackgroundSessions(
     private var deadline = 0L
     private var token: String? = null
     private var pendingServiceStarts = 0
+    private val pendingNotificationStates = java.util.ArrayDeque<Boolean>()
     private var serviceActive = false
     private var notificationsEnabled = false
     private var minutes = DEFAULT_MINUTES
@@ -87,14 +92,15 @@ internal class BackgroundSessions(
             token = null
             serviceActive = false
         } else if (startedActivities > 0) {
-            val enabled = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            val enabled = notificationsEnabledNow()
             // Android drops notifications posted before the first permission grant.
-            if (!refresh && token != null && enabled == notificationsEnabled) return
-            notificationsEnabled = enabled
+            if (!refresh && token != null &&
+                (enabled == notificationsEnabled || pendingNotificationStates.peekLast() == enabled)) return
             if (token == null) token = UUID.randomUUID().toString()
             try {
                 pendingServiceStarts++
-                app.startForegroundService(service)
+                pendingNotificationStates.addLast(enabled)
+                startForegroundService(service)
             } catch (_: IllegalStateException) {
                 startRequestFailed()
             } catch (_: SecurityException) {
@@ -111,6 +117,7 @@ internal class BackgroundSessions(
 
     fun failed(): Boolean {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
+        pendingNotificationStates.pollFirst()
         val keepActiveService = serviceActive && token != null
         if (!keepActiveService) {
             token = null
@@ -122,13 +129,18 @@ internal class BackgroundSessions(
 
     fun startRequestFailed() {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
+        pendingNotificationStates.pollLast()
         if (!serviceActive && pendingServiceStarts == 0) token = null
         report("Android couldn't keep the terminal running in the background.")
     }
 
     fun serviceStarted(): Boolean {
         pendingServiceStarts = (pendingServiceStarts - 1).coerceAtLeast(0)
+        val requestedNotificationsEnabled = pendingNotificationStates.pollFirst()
         serviceActive = running
+        if (serviceActive && requestedNotificationsEnabled != null) {
+            notificationsEnabled = requestedNotificationsEnabled
+        }
         return !serviceActive
     }
 

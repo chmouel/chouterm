@@ -153,6 +153,33 @@ class BackgroundSessionsTest {
         assertNotNull(shadowOf(app).nextStoppedService)
     }
 
+    @Test fun failedNotificationRefreshRemainsEligibleForRetry() {
+        var notificationsEnabled = true
+        var rejectStart = false
+        var starts = 0
+        val refresh = BackgroundSessions(app, {}, {}, { notificationsEnabled }) {
+            starts++
+            if (rejectStart) throw IllegalStateException("rejected")
+        }
+        refresh.activityStarted()
+        refresh.connected(true)
+        assertEquals(1, starts)
+        assertFalse(refresh.serviceStarted())
+
+        notificationsEnabled = false
+        rejectStart = true
+        refresh.sync()
+        assertEquals(2, starts)
+        assertTrue(refresh.running)
+
+        rejectStart = false
+        refresh.sync()
+        assertEquals(3, starts)
+        assertFalse(refresh.failed())
+        refresh.sync()
+        assertEquals(4, starts)
+    }
+
     @Test fun overlappingActivitiesKeepTheSessionVisible() {
         sessions.activityStarted()
         sessions.connected(true)
