@@ -236,7 +236,10 @@ jobs:
       - name: Install F-Droid tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y fdroidserver python3-yaml
+          sudo apt-get install -y python3-venv python3-yaml
+          python3 -m venv "$RUNNER_TEMP/fdroidserver"
+          "$RUNNER_TEMP/fdroidserver/bin/pip" install fdroidserver==2.4.6
+          echo "$RUNNER_TEMP/fdroidserver/bin" >> "$GITHUB_PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
       - name: Submit stable release
         env:

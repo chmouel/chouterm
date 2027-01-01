@@ -90,15 +90,20 @@ def output(*args):
 
 class GitLab:
     def __init__(self):
-        self.token = os.environ.get("GITLAB_TOKEN")
-        if not self.token and shutil.which("glab"):
-            self.token = output("glab", "auth", "token", "--hostname", "gitlab.com")
-        if not self.token:
+        token = os.environ.get("GITLAB_TOKEN")
+        self.headers = {"Content-Type": "application/json"}
+        if token:
+            self.headers["PRIVATE-TOKEN"] = token
+        elif shutil.which("glab"):
+            token = output("glab", "config", "get", "token", "--host", "gitlab.com")
+            if token:
+                self.headers["Authorization"] = f"Bearer {token}"
+        if not token:
             raise ValueError("Set GITLAB_TOKEN with API access to your fdroiddata fork, or sign in with glab.")
 
     def request(self, method, path, data=None, missing=False):
         request = Request("https://gitlab.com/api/v4/" + path, method=method,
-                          headers={"PRIVATE-TOKEN": self.token, "Content-Type": "application/json"},
+                          headers=self.headers,
                           data=json.dumps(data).encode() if data is not None else None)
         try:
             with urlopen(request, timeout=60) as response:

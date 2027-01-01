@@ -19,6 +19,7 @@ submit = module['submit']
 merge = module['merge_metadata']
 verify_apk = module['verify_apk']
 prepare_release = module['prepare_release']
+GitLab = module['GitLab']
 APP = module['APP']
 METADATA = module['METADATA']
 prepare_fdroid_main = runpy.run_path(str(Path(__file__).with_name('prepare-fdroid')))['main']
@@ -76,6 +77,20 @@ def formatted(document, *_):
 
 
 class FdroidTest(unittest.TestCase):
+    def test_gitlab_cli_oauth_uses_bearer_auth(self):
+        calls = []
+
+        def read_token(*args):
+            calls.append(args)
+            return 'oauth-token'
+
+        with patch.dict('os.environ', {'GITLAB_TOKEN': ''}), \
+                patch('shutil.which', return_value='/usr/bin/glab'), \
+                patch.dict(submit.__globals__, output=read_token):
+            api = GitLab()
+        self.assertEqual(api.headers['Authorization'], 'Bearer oauth-token')
+        self.assertEqual(calls, [('glab', 'config', 'get', 'token', '--host', 'gitlab.com')])
+
     def test_update_check_reads_stable_release_version_metadata(self):
         root = Path(__file__).resolve().parents[1]
         metadata = yaml.safe_load((root / 'fdroid' / f'{APP}.yml').read_text())
