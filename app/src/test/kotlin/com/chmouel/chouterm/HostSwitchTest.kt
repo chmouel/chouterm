@@ -213,10 +213,18 @@ class HostSwitchTest {
     @Test fun automaticRetriesAreLimitedToTransientTransportErrors() {
         assertEquals(ShellState.Reconnecting, openFailure("retry Connection timed out", true))
         assertEquals(ShellState.Ended("Could not connect"), openFailure("retry Could not connect", false))
-        for (error in listOf("Authentication failed", "Invalid key or passphrase", "Host key changed. Connection blocked.")) {
+        for (error in listOf("Authentication failed", "Invalid key or passphrase")) {
             assertEquals(ShellState.Ended(error), openFailure(error, true))
         }
         assertEquals(ShellState.Trust("pin"), openFailure("first pin", true))
+    }
+
+    @Test fun changedHostKeyExplainsRecoveryWithoutRetrying() {
+        val failure = openFailure("Host key changed. Connection blocked.\nSHA256: pin", true)
+        assertTrue(failure is ShellState.Ended)
+        assertTrue((failure as ShellState.Ended).message.contains("SHA256: pin"))
+        assertTrue(failure.message.contains("Open Hosts and choose Forget host key for this endpoint"))
+        assertTrue(failure.message.contains("verify the new fingerprint"))
     }
 
     @Test fun autoConnectIsExplicitAndIndependentOfOpenSessions() {

@@ -40,6 +40,9 @@ internal sealed interface ShellState {
 internal fun openFailure(error: String, retry: Boolean): ShellState = when {
     error.startsWith("first ") -> ShellState.Trust(error.substringAfter("first "))
     retry && error.startsWith("retry ") -> ShellState.Reconnecting
+    error.startsWith("Host key changed. Connection blocked.") -> ShellState.Ended(
+        "$error\nOpen Hosts and choose Forget host key for this endpoint, then verify the new fingerprint before connecting."
+    )
     else -> ShellState.Ended(error.removePrefix("retry "))
 }
 
