@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -22,14 +24,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun KeyPassphrase(name: String, cancel: () -> Unit, connect: (String) -> Unit) {
+internal fun KeyPassphrase(name: String, protection: KeyProtection, cancel: () -> Unit,
+    connect: (String, Boolean) -> Unit) {
     var text by remember { mutableStateOf("") }
+    var save by remember { mutableStateOf(false) }
     FullScreen(cancel, secure = true) {
         Page("Unlock $name", cancel, large = false, bottomBar = {
-            BottomAction("Continue", text.isNotEmpty()) { connect(text) }
+            BottomAction("Continue", text.isNotEmpty()) { connect(text, save) }
         }) {
             Field("Key passphrase", text, Modifier.padding(16.dp), KeyboardType.Password, reveal = true,
-                supporting = "Used for this connection only.") { text = it }
+                imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(onDone = { if (text.isNotEmpty()) connect(text, save) }),
+                supporting = if (save) "Saved behind ${protection.label}." else "Used for this connection only.") {
+                text = it
+            }
+            ListItem(headlineContent = { Text("Save passphrase") },
+                supportingContent = { Text("Protect with ${protection.label} so you don’t have to type it every time.") },
+                trailingContent = { Switch(save, null) },
+                modifier = Modifier.toggleable(save, role = Role.Switch) { save = it })
         }
     }
 }

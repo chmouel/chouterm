@@ -111,12 +111,7 @@ internal object KeyVault {
             val mode = newProtection(context, id)
             val pinKey = if (mode == KeyProtection.Pin) requestPin() else null
             val cipher = authorize(context, id, mode, "Save SSH key", name, null, pinKey)
-            return withContext(Dispatchers.IO) {
-                cipher.updateAAD(id.toByteArray())
-                val data = JSONArray(listOf(passphrase, text)).toString().toByteArray()
-                val sealed = try { cipher.iv + cipher.doFinal(data) } finally { data.fill(0) }
-                VaultKey(id, name, Base64.getEncoder().encodeToString(sealed), protection = mode)
-            }
+            return VaultKey(id, name, sealPayload(cipher, id, passphrase, text), protection = mode)
         } catch (e: Exception) {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { delete(id) } }
             if (e.authenticationRejected()) {
@@ -125,6 +120,44 @@ internal object KeyVault {
             throw e
         }
     }
+
+    suspend fun savePassphrase(context: Context, key: VaultKey, passphrase: String, pem: String,
+        pinKey: SecretKey?, verify: (String, String) -> Boolean = SshNative::checkKey): VaultKey {
+        if (!withContext(Dispatchers.Default) { verify(pem, passphrase) }) {
+            throw VaultError("Incorrect passphrase for this SSH key.")
+        }
+        try {
+            val cipher = authorize(context, key.id, key.protection, "Save passphrase", key.name, null, pinKey)
+            return key.copy(encrypted = sealPayload(cipher, key.id, passphrase, pem), askPassphrase = false)
+        } catch (e: Exception) {
+            if (e.authenticationRejected()) {
+                throw VaultError("Keystore rejected authentication. Unlock the phone and try again.")
+            }
+            throw e
+        }
+    }
+
+    suspend fun updatePassphrase(context: Context, key: VaultKey, passphrase: String,
+        requestPin: suspend () -> SecretKey, verify: (String, String) -> Boolean = SshNative::checkKey): VaultKey {
+        val pinKey = if (key.protection == KeyProtection.Pin) requestPin() else null
+        val (_, pem) = try {
+            read(context, key, "Update passphrase", key.name, pinKey)
+        } catch (e: Exception) {
+            if (e.authenticationRejected()) {
+                throw VaultError("Keystore rejected authentication. Unlock the phone and try again.")
+            }
+            throw e
+        }
+        return savePassphrase(context, key, passphrase, pem, pinKey, verify)
+    }
+
+    private suspend fun sealPayload(cipher: Cipher, id: String, passphrase: String, text: String): String =
+        withContext(Dispatchers.IO) {
+            cipher.updateAAD(id.toByteArray())
+            val data = JSONArray(listOf(passphrase, text)).toString().toByteArray()
+            val sealed = try { cipher.iv + cipher.doFinal(data) } finally { data.fill(0) }
+            Base64.getEncoder().encodeToString(sealed)
+        }
 
     suspend fun unlock(context: Context, key: VaultKey, host: Profile, pinKey: SecretKey?): Pair<String, String> =
         read(context, key, "Unlock SSH key", "${key.name} · ${host.user}@${host.endpoint}", pinKey)

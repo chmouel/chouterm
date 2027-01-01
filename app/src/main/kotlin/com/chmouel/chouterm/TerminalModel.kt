@@ -154,6 +154,12 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         update(current.copy(keys = current.keys + key))
     }
 
+    fun updateKey(key: VaultKey) {
+        val current = library.value
+        if (current.keys.none { it.id == key.id }) return
+        update(current.copy(keys = current.keys.map { if (it.id == key.id) key else it }))
+    }
+
     var pendingBackup: ByteArray? = null
 
     fun writeBackup(uri: android.net.Uri?) {

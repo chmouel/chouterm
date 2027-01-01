@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -442,6 +443,7 @@ private fun HostForm(host: Profile, library: Library, addKey: (VaultKey) -> Unit
 @Composable
 internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<VaultKey?>(null) }
     var removing by remember { mutableStateOf<VaultKey?>(null) }
     var changingPin by remember { mutableStateOf(false) }
     FullScreen(dismiss) {
@@ -462,12 +464,22 @@ internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit
                 ListItem(headlineContent = { Text(key.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = {
                         val usage = when (count) { 0 -> "Not used"; 1 -> "Used by 1 host"; else -> "Used by $count hosts" }
-                        Text("${key.protection.label} · $usage")
+                        val details = if (key.askPassphrase) "${key.protection.label} · Passphrase not saved · $usage"
+                            else "${key.protection.label} · $usage"
+                        Text(details)
                     },
                     leadingContent = { Glyph(R.drawable.ic_key, null) },
                     trailingContent = {
-                        if (count == 0) IconButton(onClick = { removing = key }) { Glyph(R.drawable.ic_delete, "Remove ${key.name}") }
-                    })
+                        Row {
+                            IconButton(onClick = { editing = key }) {
+                                Glyph(R.drawable.ic_edit, "Edit passphrase for ${key.name}")
+                            }
+                            if (count == 0) IconButton(onClick = { removing = key }) {
+                                Glyph(R.drawable.ic_delete, "Remove ${key.name}")
+                            }
+                        }
+                    },
+                    modifier = Modifier.clickable { editing = key })
             }
             Spacer(Modifier.height(88.dp))
         }
@@ -478,11 +490,65 @@ internal fun KeyList(model: TerminalModel, library: Library, dismiss: () -> Unit
         model.addKey(it)
         importing = false
     }
+    editing?.let { key ->
+        EditKeyPassphrase(key, library, { editing = null }) {
+            model.updateKey(it)
+            editing = null
+        }
+    }
     removing?.let { key ->
         Confirm("Remove ${key.name}?", "This permanently deletes the saved key and passphrase.",
             "Remove", { removing = null }) {
             model.deleteKey(key)
             removing = null
+        }
+    }
+}
+
+@Composable
+private fun EditKeyPassphrase(key: VaultKey, library: Library, dismiss: () -> Unit, save: (VaultKey) -> Unit) {
+    var passphrase by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val requestPin = rememberPinRequest(library,
+        "${if (key.askPassphrase) "Save" else "Update"} passphrase · ${key.name}")
+    val back = { if (!saving) dismiss() }
+    val ready = !saving && (!key.askPassphrase || passphrase.isNotEmpty())
+    fun submit() {
+        if (!ready) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                save(KeyVault.updatePassphrase(context, key, passphrase, requestPin))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = (e as? VaultError)?.message ?: "Could not update this SSH key."
+            } finally { saving = false }
+        }
+    }
+    FullScreen(back, secure = true) {
+        Page(if (key.askPassphrase) "Save passphrase" else "Update passphrase", back, R.drawable.ic_close, large = false,
+            bottomBar = {
+                BottomAction(if (saving) "Saving…" else "Save passphrase", ready, ::submit)
+            }) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${key.name} · Protected by ${key.protection.label}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Field("Passphrase", passphrase, type = KeyboardType.Password, reveal = true,
+                    imeAction = ImeAction.Done, keyboardActions = KeyboardActions(onDone = { submit() }),
+                    supporting = if (key.askPassphrase)
+                        "Saved behind ${key.protection.label} so you don’t have to type it every time."
+                    else "Leave blank if this key has no passphrase.") {
+                    passphrase = it
+                    error = null
+                }
+                if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
 }

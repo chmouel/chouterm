@@ -751,14 +751,28 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         var started by remember { mutableStateOf(resumed) }
         LaunchedEffect(resumed) { if (resumed) started = true }
         val requestPin = rememberPinRequest(library, "Unlock ${key?.name} · ${host.user}@${host.endpoint}")
-        var phrase by remember(session) { mutableStateOf<String?>(null) }
+        var phrase by remember(session) { mutableStateOf<Pair<String, Boolean>?>(null) }
         if (started && key?.askPassphrase == true && phrase == null) {
-            KeyPassphrase(key.name, { model.close(session) }) { phrase = it }
+            KeyPassphrase(key.name, key.protection, { model.close(session) }) { text, save ->
+                phrase = text to save
+            }
         } else if (started) LaunchedEffect(session) {
             try {
-                val pinKey = if (key?.protection == KeyProtection.Pin) requestPin() else null
-                val credentials = KeyVault.unlock(context, requireNotNull(key), host, pinKey)
-                session.unlock((phrase ?: credentials.first) to credentials.second)
+                val vaultKey = requireNotNull(key)
+                val pinKey = if (vaultKey.protection == KeyProtection.Pin) requestPin() else null
+                val credentials = KeyVault.unlock(context, vaultKey, host, pinKey)
+                val entered = phrase
+                if (entered != null && entered.second) {
+                    try {
+                        val updated = KeyVault.savePassphrase(context, vaultKey, entered.first, credentials.second, pinKey)
+                        model.updateKey(updated)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        model.error.value = "Passphrase not saved. ${(e as? VaultError)?.message ?: "Try again in SSH keys."}"
+                    }
+                }
+                session.unlock((entered?.first ?: credentials.first) to credentials.second)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

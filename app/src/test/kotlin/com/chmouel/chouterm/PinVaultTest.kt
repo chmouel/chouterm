@@ -114,4 +114,64 @@ class PinVaultTest {
         assertSame(failure, runCatching { KeyVault.importKey(app, "Key", "", "private key") { throw failure } }
             .exceptionOrNull())
     }
+
+    @Test fun savePassphraseResealsRestoredKeyBehindPin() = runBlocking {
+        val vault = PinVault(app) { device }
+        val pinKey = vault.setup(pin)
+        val restored = KeyVault.importKey(app, "Work", "", "private key") { pinKey }
+            .copy(source = "backup-id", askPassphrase = true)
+        val host = Profile("Test", "localhost", 22, "tester", 0)
+        assertEquals("Incorrect passphrase for this SSH key.", runCatching {
+            KeyVault.savePassphrase(app, restored, "wrong", "private key", pinKey) { _, _ -> false }
+        }.exceptionOrNull()?.message)
+        val saved = KeyVault.savePassphrase(app, restored, "my-secret", "private key", pinKey) { _, _ -> true }
+        assertEquals(restored.id, saved.id)
+        assertEquals("backup-id", saved.source)
+        assertEquals(KeyProtection.Pin, saved.protection)
+        assertFalse(saved.askPassphrase)
+        assertNotEquals(restored.encrypted, saved.encrypted)
+        assertEquals("my-secret" to "private key", KeyVault.unlock(app, saved, host, pinKey))
+        val backup = exportBackup(app, Library(keys = listOf(saved))) { pinKey }
+        assertTrue(backup.keys.single().needsPassphrase)
+        assertEquals("private key", backup.keys.single().pem)
+    }
+
+    @Test fun updatePassphrasePromptsOnceForPinAndSurvivesPinChange() = runBlocking {
+        val vault = PinVault(app) { device }
+        val original = vault.setup(pin)
+        val restored = KeyVault.importKey(app, "Work", "", "private key") { original }
+            .copy(askPassphrase = true)
+        val host = Profile("Test", "localhost", 22, "tester", 0)
+        assertEquals("Incorrect passphrase for this SSH key.", runCatching {
+            KeyVault.updatePassphrase(app, restored, "wrong", { original }) { _, _ -> false }
+        }.exceptionOrNull()?.message)
+        var prompts = 0
+        val updated = KeyVault.updatePassphrase(app, restored, "new-secret", { prompts++; original }) { _, _ -> true }
+        assertEquals(1, prompts)
+        assertFalse(updated.askPassphrase)
+        vault.unlock(pin, "654321")
+        val reopened = PinVault(app) { device }.unlock("654321")
+        assertEquals("new-secret" to "private key", KeyVault.unlock(app, updated, host, reopened))
+        val cancelled = VaultError("Key access cancelled.")
+        assertSame(cancelled, runCatching {
+            KeyVault.updatePassphrase(app, updated, "other", { throw cancelled }) { _, _ -> true }
+        }.exceptionOrNull())
+    }
+
+    @Test fun updateKeyReplacesMatchingKeyInModel() {
+        val model = (app as ChouTermApp).model
+        val first = VaultKey("k1", "First", "enc1", askPassphrase = true, protection = KeyProtection.Pin)
+        val second = VaultKey("k2", "Second", "enc2", askPassphrase = false, protection = KeyProtection.Pin)
+        model.addKey(first)
+        model.addKey(second)
+        val updated = first.copy(encrypted = "enc1-updated", askPassphrase = false)
+        model.updateKey(updated)
+        model.updateKey(VaultKey("missing", "Missing", "enc"))
+        val keys = model.library.value.keys
+        assertTrue(updated in keys)
+        assertTrue(second in keys)
+        assertTrue(keys.none { it.id == "missing" })
+        model.deleteKey(updated)
+        model.deleteKey(second)
+    }
 }
