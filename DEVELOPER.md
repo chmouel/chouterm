@@ -64,9 +64,10 @@ compares unsigned APK bytes and saves the verified APK under
 `--working-tree` to check local edits; release CI always checks committed
 source. Nightlies do not run this gate.
 
-CI and the F-Droid recipe use the verified Java and Zig downloads in
-`hack/prepare-release-tools`, Rust from `rust-toolchain.toml`, libclang 18
-and the pinned Android build tools and NDK. Dependency preparation is
+CI uses the verified Java and Zig downloads in `hack/prepare-release-tools`.
+The F-Droid recipe uses the installed JDK 21, verified Zig, Rust from
+`rust-toolchain.toml`, libclang 18, and the pinned Android build tools and NDK.
+Dependency preparation is
 `hack/build-native prepare`; the native compilation can then run with
 `CARGO_NET_OFFLINE=true`.
 

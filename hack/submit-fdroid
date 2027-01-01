@@ -170,6 +170,52 @@ def verify_apk(apk, version, code, certificate):
         raise ValueError("Published APK does not have the expected release signature.")
 
 
+def apply_fdroid_build_preferences(metadata, version_code):
+    for build in metadata.get("Builds", []):
+        if build.get("versionCode") != version_code:
+            continue
+        build["gradle"] = "yes"
+        version = str(build["versionName"])
+        code = str(build["versionCode"])
+        build["gradleprops"] = [
+            prop for prop in build.get("gradleprops", [])
+            if not prop.startswith(("choutermVersion=", "choutermCode="))
+        ] + [f"choutermVersion={version}", f"choutermCode={code}"]
+        prebuild = build.setdefault("prebuild", [])
+        legacy_zig_link = 'sudo ln -sfn "$HOME/chouterm-tools/zig/zig" /usr/local/bin/zig'
+        prebuild[:] = [command for command in prebuild if command != legacy_zig_link]
+        zig_link = 'ln -sfn "$HOME/chouterm-tools/zig/zig" "$HOME/fdroidserver/zig"'
+        if zig_link not in prebuild:
+            prepare_index = next((index for index, command in enumerate(prebuild)
+                                  if "hack/prepare-release-tools" in command), len(prebuild) - 1)
+            prebuild.insert(prepare_index + 1, zig_link)
+        build_commands = [
+            command.replace('export JAVA_HOME="$HOME/chouterm-tools/java"',
+                            "export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64")
+            for command in build.get("build", [])
+        ]
+        remove_app_tags = 'git tag -l | while IFS= read -r tag; do git tag -d "$tag"; done'
+        build_commands = [command for command in build_commands if command != remove_app_tags]
+        if 'rm -rf .git' not in build_commands:
+            build_commands.append('rm -rf .git')
+        build["build"] = build_commands
+        legacy_zipalign = ('python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
+                           'app/build/outputs/apk/release/app-release-unsigned.apk '
+                           'app/build/outputs/apk/release/app-release-unsigned.apk')
+        zipalign = ('apk=app/build/outputs/apk/release/app-release-unsigned.apk; aligned="$apk.aligned"; '
+                    'python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
+                    '"$apk" "$aligned"; mv "$aligned" "$apk"')
+        postbuild = build.get("postbuild", [])
+        if isinstance(postbuild, str):
+            postbuild = [postbuild]
+        else:
+            postbuild = list(postbuild)
+        postbuild = [command for command in postbuild if command != legacy_zipalign]
+        if zipalign not in postbuild:
+            postbuild.append(zipalign)
+        build["postbuild"] = postbuild
+
+
 def prepare_release(version, work):
     code = release_version(version)
     tag = "v" + version
@@ -218,8 +264,28 @@ def validate_metadata(document, api, project, ref, work):
     (work / "config/categories.yml").write_text(yaml.safe_dump(config))
     fdroid = os.environ.get("FDROID_BIN", "fdroid")
     subprocess.run([fdroid, "rewritemeta", APP], cwd=work, check=True)
+    rewritten = path.read_text()
+    content = format_update_check_data(rewritten, document.get("UpdateCheckData"))
+    if content != rewritten:
+        path.write_text(content)
     subprocess.run([fdroid, "lint", APP], cwd=work, check=True)
-    return path.read_text()
+    return content
+
+
+def format_update_check_data(content, value):
+    prefix = "UpdateCheckData:"
+    if not value or len(f"{prefix} {value}") <= 80:
+        return content
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        if not line.startswith(prefix):
+            continue
+        end = index + 1
+        if not line[len(prefix):].strip() and end < len(lines) and lines[end].startswith("  "):
+            end += 1
+        lines[index:end] = [prefix + " ", "  " + value]
+        return "\n".join(lines) + "\n"
+    return content
 
 
 def submit(candidate, api, work, require_existing=False):
@@ -269,6 +335,7 @@ def submit(candidate, api, work, require_existing=False):
                         document[field] = copy.deepcopy(candidate[field])
                     else:
                         document.pop(field, None)
+    apply_fdroid_build_preferences(document, candidate["Builds"][0]["versionCode"])
     content = validate_metadata(document, api, target["id"], target_ref, work)
     previous = base64.b64decode(base_file["content"]).decode() if base_file else None
     if content != previous:

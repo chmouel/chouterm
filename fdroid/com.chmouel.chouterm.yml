@@ -18,4 +18,5 @@ AllowedAPKSigningKeys: 394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c
 
 AutoUpdateMode: None
 UpdateCheckMode: HTTP
-UpdateCheckData: https://github.com/chmouel/chouterm/releases/latest/download/chouterm-version.properties|versionCode=(\d+)|.|versionName=(\d{8}(?:\.[1-9]\d?)?)
+UpdateCheckData: >-
+  https://github.com/chmouel/chouterm/releases/latest/download/chouterm-version.properties|versionCode=(\d+)|.|versionName=(\d{8}(?:\.[1-9]\d?)?)

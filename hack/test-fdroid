@@ -18,6 +18,7 @@ module = runpy.run_path(str(Path(__file__).with_name('submit-fdroid')))
 submit = module['submit']
 merge = module['merge_metadata']
 verify_apk = module['verify_apk']
+apply_fdroid_build_preferences = module['apply_fdroid_build_preferences']
 prepare_release = module['prepare_release']
 GitLab = module['GitLab']
 APP = module['APP']
@@ -107,6 +108,16 @@ class FdroidTest(unittest.TestCase):
         self.assertIn('fdroid_version:', workflow)
         self.assertIn('fdroidserver==2.4.6', workflow)
 
+    def test_long_update_check_data_uses_fdroid_line_wrapping(self):
+        format_update_check_data = module['format_update_check_data']
+        value = candidate()['UpdateCheckData']
+        source = f'UpdateCheckData: {value}\n'
+        expected = f'UpdateCheckData: \n  {value}\n'
+        formatted_value = format_update_check_data(source, value)
+        self.assertEqual(formatted_value, expected)
+        self.assertEqual(yaml.safe_load(formatted_value)['UpdateCheckData'], value)
+        self.assertEqual(format_update_check_data(formatted_value, value), expected)
+
     def test_recipe_uses_the_pinned_rust_toolchain(self):
         with tempfile.TemporaryDirectory() as work, patch.object(sys, 'argv', [
                 'prepare-fdroid', '20261231.2', '--output', str(Path(work) / 'recipe.yml')]), \
@@ -118,6 +129,42 @@ class FdroidTest(unittest.TestCase):
         self.assertIn('rustup show active-toolchain', prebuild)
         self.assertIn('rustup target add aarch64-linux-android x86_64-linux-android', prebuild)
         self.assertFalse(any('rustup toolchain install' in command for command in prebuild))
+        build = recipe['Builds'][0]
+        self.assertEqual(build['gradle'], 'yes')
+        self.assertEqual(build['gradleprops'], ['choutermVersion=20261231.2', 'choutermCode=2026123102'])
+        self.assertTrue(any('$HOME/fdroidserver/zig' in command for command in prebuild))
+        self.assertIn('export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64', build['build'])
+        self.assertTrue(any('chouterm-tools/zig' in command for command in build['build']))
+        self.assertIn('rm -rf .git', build['build'])
+        self.assertTrue(any('zipalign.py' in command for command in build['postbuild']))
+        self.assertTrue(any('"$apk" "$aligned"' in command and 'mv "$aligned" "$apk"' in command
+                            for command in build['postbuild']))
+
+    def test_release_submission_uses_fdroid_gradle_and_installed_jdk(self):
+        doc = candidate()
+        legacy_zig_link = 'sudo ln -sfn "$HOME/chouterm-tools/zig/zig" /usr/local/bin/zig'
+        legacy_zipalign = ('python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
+                           'app/build/outputs/apk/release/app-release-unsigned.apk '
+                           'app/build/outputs/apk/release/app-release-unsigned.apk')
+        legacy_tag_cleanup = 'git tag -l | while IFS= read -r tag; do git tag -d "$tag"; done'
+        doc['Builds'][0].update(prebuild=[legacy_zig_link], build=[
+            'export JAVA_HOME="$HOME/chouterm-tools/java"',
+            'gradle assembleRelease',
+            legacy_tag_cleanup,
+        ], postbuild=legacy_zipalign)
+        apply_fdroid_build_preferences(doc, doc['Builds'][0]['versionCode'])
+        build = doc['Builds'][0]
+        self.assertEqual(build['gradle'], 'yes')
+        self.assertEqual(build['gradleprops'], ['choutermVersion=20261231.2', 'choutermCode=2026123102'])
+        self.assertIn('ln -sfn "$HOME/chouterm-tools/zig/zig" "$HOME/fdroidserver/zig"', build['prebuild'])
+        self.assertNotIn(legacy_zig_link, build['prebuild'])
+        self.assertEqual(build['build'][0], 'export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64')
+        self.assertEqual(build['build'][1], 'gradle assembleRelease')
+        self.assertNotIn(legacy_tag_cleanup, build['build'])
+        self.assertIn('rm -rf .git', build['build'])
+        self.assertNotIn(legacy_zipalign, build['postbuild'])
+        self.assertTrue(any('"$apk" "$aligned"' in command and 'mv "$aligned" "$apk"' in command
+                            for command in build['postbuild']))
 
     def run_submit(self, api, doc=None):
         with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()), \
@@ -178,7 +225,9 @@ class FdroidTest(unittest.TestCase):
         self.assertNotIn('start_project', commit)
         self.assertEqual(commit['actions'][0]['last_commit_id'], 'base')
         merged = yaml.safe_load(commit['actions'][0]['content'])
-        self.assertEqual(merged['Builds'], candidate()['Builds'])
+        expected = {'Builds': candidate()['Builds']}
+        apply_fdroid_build_preferences(expected, expected['Builds'][0]['versionCode'])
+        self.assertEqual(merged['Builds'], expected['Builds'])
         self.assertEqual(merged['MaintainerNotes'], old['MaintainerNotes'])
         self.assertEqual(merged['Categories'], candidate()['Categories'])
         self.assertEqual(merged['UpdateCheckMode'], 'HTTP')
@@ -204,9 +253,15 @@ class FdroidTest(unittest.TestCase):
         old['Categories'] = ['System']
         api = FakeGitLab(branch=old, pending=True)
         self.run_submit(api)
-        self.assertFalse(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
+        commit = next(data for _, path, data in api.calls if path.endswith('/repository/commits'))
+        self.assertEqual(commit['actions'][0]['last_commit_id'], 'base')
         persisted = yaml.safe_load(base64.b64decode(api.branch['content']))
-        self.assertEqual(persisted, old)
+        self.assertEqual(persisted['Builds'][0]['prebuild'][0], 'reviewed command')
+        self.assertIn('$HOME/fdroidserver/zig', persisted['Builds'][0]['prebuild'][1])
+        self.assertEqual(persisted['Builds'][0]['gradle'], 'yes')
+        self.assertIn('rm -rf .git', persisted['Builds'][0]['build'])
+        self.assertEqual(persisted['Builds'][0]['gradleprops'],
+                         ['choutermVersion=20261231.2', 'choutermCode=2026123102'])
 
     def test_updates_pending_existing_app_preserving_build_history(self):
         old = candidate('20261231', 2026123101)
@@ -223,7 +278,7 @@ class FdroidTest(unittest.TestCase):
     def test_recovers_branch_after_mr_creation_failed(self):
         api = FakeGitLab(branch=candidate())
         self.run_submit(api)
-        self.assertFalse(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
+        self.assertTrue(any(path.endswith('/repository/commits') for _, path, _ in api.calls))
         self.assertTrue(any(method == 'POST' and path.endswith('/merge_requests') for method, path, _ in api.calls))
 
     def test_merged_submission_is_a_noop(self):

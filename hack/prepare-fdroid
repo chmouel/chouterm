@@ -41,11 +41,12 @@ def main():
         'rustup show active-toolchain',
         'rustup target add aarch64-linux-android x86_64-linux-android',
         'bash hack/prepare-release-tools "$HOME/chouterm-tools"',
+        'ln -sfn "$HOME/chouterm-tools/zig/zig" "$HOME/fdroidserver/zig"',
         'hack/build-native prepare',
     ]
     build = [
         'export PATH="$HOME/chouterm-tools/zig:$HOME/.cargo/bin:$PATH"',
-        'export JAVA_HOME="$HOME/chouterm-tools/java"',
+        'export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64',
         'export LIBCLANG_PATH=/usr/lib/llvm-18/lib',
         'export CARGO_NET_OFFLINE=true CHOUTERM_NATIVE_OFFLINE=true TZ=UTC LC_ALL=C.UTF-8',
         'export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)',
@@ -59,11 +60,17 @@ def main():
         # Build Tools 37 rewrites ZIP padding when signing the GitHub APK.
         'python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
         '"$work/app/build/outputs/apk/release/app-release-unsigned.apk" app/build/outputs/apk/release/app-release-unsigned.apk',
+        # Match the custom archive's Android version-control metadata.
+        'rm -rf .git',
     ]
     entry = f'''Builds:
   - versionName: {args.version}
     versionCode: {code}
     commit: {commit}
+    gradle: "yes"
+    gradleprops:
+      - "choutermVersion={args.version}"
+      - "choutermCode={code}"
     sudo:
       - apt-get update
       - apt-get install -y build-essential libclang-18-dev curl xz-utils rustup
@@ -79,6 +86,10 @@ def main():
 '''
     entry += ''.join('      - ' + json.dumps(command) + '\n' for command in prebuild)
     entry += '    build:\n' + ''.join('      - ' + json.dumps(command) + '\n' for command in build)
+    postbuild = ('apk=app/build/outputs/apk/release/app-release-unsigned.apk; aligned="$apk.aligned"; '
+                 'python3 $$reproducible-apk-tools$$/zipalign.py -P 16 --pad-like-apksigner --replace '
+                 '"$apk" "$aligned"; mv "$aligned" "$apk"')
+    entry += '    postbuild:\n      - ' + json.dumps(postbuild) + '\n'
     text = (root / "fdroid/com.chmouel.chouterm.yml").read_text().replace("Builds: []", entry.rstrip())
     text += f"\nCurrentVersion: {args.version}\nCurrentVersionCode: {code}\n"
     args.output.parent.mkdir(parents=True, exist_ok=True)
