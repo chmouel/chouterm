@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import io
+import json
 import runpy
 import subprocess
 import tempfile
@@ -18,12 +19,25 @@ release_notes = runpy.run_path(str(Path(__file__).with_name("release-notes")))
 class ReleaseTest(unittest.TestCase):
     def test_require_green_ci_waits_for_run_and_watches_it_interactively(self):
         sha = "a" * 40
-        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"]
+        prior_sha = "b" * 40
+        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"]
         watch = ["gh", "run", "watch", "123", "--repo", release["REPO"], "--exit-status"]
+        diff = ["git", "diff", "--name-only", prior_sha, sha, "--"]
         responses = [
-            subprocess.CompletedProcess(api, 0, '{"workflow_runs": []}', ""),
-            subprocess.CompletedProcess(api, 0, '{"workflow_runs": [{"id": 123, "status": "in_progress", "html_url": "https://example.test/run/123"}]}', ""),
+            subprocess.CompletedProcess(api, 0, json.dumps({"workflow_runs": [{
+                "head_sha": prior_sha, "status": "completed", "conclusion": "success",
+                "html_url": "https://example.test/run/122",
+            }]}), ""),
+            subprocess.CompletedProcess(diff, 0, "app/src/main/MainActivity.kt\n", ""),
+            subprocess.CompletedProcess(api, 0, json.dumps({"workflow_runs": [{
+                "id": 123, "head_sha": sha, "status": "in_progress",
+                "html_url": "https://example.test/run/123",
+            }]}), ""),
             subprocess.CompletedProcess(watch, 0),
+            subprocess.CompletedProcess(api, 0, json.dumps({"workflow_runs": [{
+                "head_sha": sha, "status": "completed", "conclusion": "success",
+                "html_url": "https://example.test/run/123",
+            }]}), ""),
         ]
         with mock.patch.object(release["sys"], "stdin", mock.Mock(isatty=lambda: True)), \
              mock.patch.object(release["subprocess"], "run", side_effect=responses) as run, \
@@ -31,13 +45,29 @@ class ReleaseTest(unittest.TestCase):
              redirect_stdout(io.StringIO()) as out:
             require_green_ci(sha)
         sleep.assert_called_once_with(10)
-        self.assertEqual(run.call_args_list[-1].args[0], watch)
+        self.assertEqual(run.call_args_list[3].args[0], watch)
         self.assertIn("waiting for CI to start", out.getvalue())
         self.assertIn("Watching CI", out.getvalue())
 
-    def test_require_green_ci_still_fails_without_a_run_noninteractively(self):
+    def test_require_green_ci_accepts_latest_success_for_docs_only_changes(self):
         sha = "a" * 40
-        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"]
+        prior_sha = "b" * 40
+        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"]
+        diff = ["git", "diff", "--name-only", prior_sha, sha, "--"]
+        responses = [
+            subprocess.CompletedProcess(api, 0, json.dumps({"workflow_runs": [{
+                "head_sha": prior_sha, "status": "completed", "conclusion": "success",
+                "html_url": "https://example.test/run/122",
+            }]}), ""),
+            subprocess.CompletedProcess(diff, 0, "README.md\ndocs/notes.md\n", ""),
+        ]
+        with mock.patch.object(release["sys"], "stdin", mock.Mock(isatty=lambda: False)), \
+             mock.patch.object(release["subprocess"], "run", side_effect=responses):
+            require_green_ci(sha)
+
+    def test_require_green_ci_fails_without_any_run_noninteractively(self):
+        sha = "a" * 40
+        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"]
         with mock.patch.object(release["sys"], "stdin", mock.Mock(isatty=lambda: False)), \
              mock.patch.object(release["subprocess"], "run", return_value=subprocess.CompletedProcess(api, 0, '{"workflow_runs": []}', "")):
             with self.assertRaisesRegex(SystemExit, "No CI run found"):

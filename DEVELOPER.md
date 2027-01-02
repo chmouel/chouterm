@@ -53,10 +53,12 @@ Tests and lint run in the CI workflow (`.github/workflows/ci.yml`) on
 pushes and pull requests to `main`, where `make check` covers the phone
 selection tests, Rust and JVM tests, Android lint and both local builds.
 Before dispatching the release workflow, `hack/release` requires the CI
-run for the exact `main` commit to pass; nightlies included. In an
-interactive terminal it waits for a missing run, then watches an active
-run with `gh run watch`. Noninteractive invocations fail if CI has not
-started or is still running.
+run for the current `main` changes to pass; nightlies included. Changes
+ignored by the CI workflow, such as Markdown and documentation, reuse
+the most recent passing `main` run. In an interactive terminal it waits
+for a run that covers newer code changes, then watches active runs with
+`gh run watch`. Noninteractive invocations fail while required CI is
+missing or running.
 
 The first build of a UTC day uses the date. A release tagged `v20261228`
 could be followed by `v20261228.2-nightly` and then `v20261228.3`.

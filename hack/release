@@ -45,16 +45,16 @@ def require_green_ci(sha):
     interactive = sys.stdin.isatty()
     waiting_for_run = False
     while True:
-        result = subprocess.run(["gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"],
+        result = subprocess.run(["gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"],
                                 capture_output=True, text=True)
         if result.returncode != 0:
             raise SystemExit(f"Could not query CI runs for {sha}: {result.stderr.strip()}")
         runs = json.loads(result.stdout).get("workflow_runs", [])
         if not runs:
             if not interactive:
-                raise SystemExit(f"No CI run found for main commit {sha[:12]}; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
+                raise SystemExit(f"No CI run found for main; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
             if not waiting_for_run:
-                print(f"No CI run found for main commit {sha[:12]}; waiting for CI to start (Ctrl-C to cancel).", flush=True)
+                print("No CI run found for main; waiting for CI to start (Ctrl-C to cancel).", flush=True)
                 waiting_for_run = True
             time.sleep(10)
             continue
@@ -62,14 +62,34 @@ def require_green_ci(sha):
         run = runs[0]
         if run.get("status") != "completed":
             if not interactive:
-                raise SystemExit(f"CI is still {run.get('status')} for {sha[:12]} ({run.get('html_url')}); wait for it to pass before releasing.")
-            print(f"Watching CI for {sha[:12]} ({run.get('html_url')})...", flush=True)
+                raise SystemExit(f"CI is still {run.get('status')} ({run.get('html_url')}); wait for it to pass before releasing.")
+            print(f"Watching CI for main ({run.get('html_url')})...", flush=True)
             watched = subprocess.run(["gh", "run", "watch", str(run["id"]), "--repo", REPO, "--exit-status"])
             if watched.returncode != 0:
                 raise SystemExit(watched.returncode)
-            return
+            continue
+
+        run_sha = run.get("head_sha")
+        needs_ci = run_sha != sha
+        if needs_ci:
+            changed = subprocess.run(["git", "diff", "--name-only", run_sha, sha, "--"],
+                                     capture_output=True, text=True)
+            if changed.returncode != 0:
+                raise SystemExit(f"Could not compare main with the latest CI run: {changed.stderr.strip()}")
+            paths = changed.stdout.splitlines()
+            needs_ci = any(not (path.endswith(".md") or path == "LICENSE" or
+                                path.startswith(("docs/", "fastlane/", "fdroid/", "metadata/")))
+                           for path in paths)
+        if needs_ci:
+            if not interactive:
+                raise SystemExit(f"No completed CI run covers the current main changes; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
+            if not waiting_for_run:
+                print("No CI run covers the current main changes; waiting for CI to start (Ctrl-C to cancel).", flush=True)
+                waiting_for_run = True
+            time.sleep(10)
+            continue
         if run.get("conclusion") != "success":
-            raise SystemExit(f"CI did not pass for {sha[:12]} (conclusion: {run.get('conclusion')}): {run.get('html_url')}")
+            raise SystemExit(f"CI did not pass for main (conclusion: {run.get('conclusion')}): {run.get('html_url')}")
         return
 
 def generate_local_notes(channel, root=None, runner=subprocess.run):
