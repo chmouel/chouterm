@@ -135,6 +135,19 @@ class KeyboardLayoutTest {
         assertTrue(wheel.available(null, 1, false))
     }
 
+    @Test fun agentsViewCanBeOpenedFromAKeyOrWheel() {
+        val action = actionChoices("Open agents", emptyMap(), emptyList()).getValue("Agent").single() as KeyAction.Herdr
+        assertEquals(KeyAction.Herdr("agent.list"), action)
+        assertFalse(action.supportsSsh)
+        val keyLayout = KeyboardLayout(listOf(listOf(ToolbarKey(action)), emptyList()))
+        assertEquals(keyLayout, KeyboardLayout.parse(keyLayout.configJson()))
+
+        val wheel = WheelAction.Agents
+        assertEquals(wheel, parseWheelAction(wheelActionJson(wheel), WheelAction.NewTab))
+        assertFalse(wheel.available(null, 1, false))
+        assertTrue(wheel.available(CoreLayout("", 1, emptyList(), null, 0, null), 1, false))
+    }
+
     @Test fun spacersAlignKeysAcrossRowsAndStayOutOfOtherPickers() {
         val layout = KeyboardLayout.parse("""[["esc","spacer","arrow_up"],["tab","arrow_left","arrow_down"]]""")
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))

@@ -17,6 +17,7 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
     NextTab("Next tab", keyIcon("next_tab")!!),
     NextPane("Next pane", keyIcon("next_pane")!!),
     NextAgent("Next agent", keyIcon("next_agent")!!),
+    Agents("Agents", keyIcon("agents")!!),
     Commands("Commands", keyIcon("prefix")!!),
     GitChanges("Git Changes", keyIcon("branch")!!),
     Hints("Hints", keyIcon("hints")!!);
@@ -29,6 +30,7 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
         NextTab -> (layout?.tabs?.size ?: shellCount) > 1
         NextPane -> layout != null && layout.tabs.any { it.id == layout.focus?.tab && it.panes.size > 1 }
         NextAgent -> layout?.nextAgent(1) != null
+        Agents -> layout != null
         Commands -> layout != null
         else -> true
     }
@@ -68,6 +70,7 @@ internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: Tool
         val NextTab = WheelAction(WheelBuiltin.NextTab)
         val NextPane = WheelAction(WheelBuiltin.NextPane)
         val NextAgent = WheelAction(WheelBuiltin.NextAgent)
+        val Agents = WheelAction(WheelBuiltin.Agents)
         val Commands = WheelAction(WheelBuiltin.Commands)
         val Hints = WheelAction(WheelBuiltin.Hints)
     }

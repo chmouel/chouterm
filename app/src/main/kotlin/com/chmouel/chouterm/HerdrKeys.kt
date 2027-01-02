@@ -18,6 +18,7 @@ internal val herdrActions = buildMap {
     put("pane.next", HerdrAction("Next pane", "next_pane"))
     put("agent.prev", HerdrAction("Previous agent", "prev_agent"))
     put("agent.next", HerdrAction("Next agent", "next_agent"))
+    put("agent.list", HerdrAction("Open agents", "agents"))
     put("terminal.search", HerdrAction("Search history", "search"))
     for (n in 1..9) {
         put("tab.select:$n", HerdrAction("Go to tab $n", "tab.select:$n"))

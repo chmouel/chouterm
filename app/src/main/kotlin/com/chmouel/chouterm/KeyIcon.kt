@@ -25,7 +25,7 @@ internal const val keyboardIcon = "M2 5H22V19H2Z M6 9H6.1 M10 9H10.1 M14 9H14.1 
 
 internal val iconGroups = mapOf(
     "Herdr" to listOf("goto", "prev_workspace", "next_workspace", "new_workspace", "prev_tab", "next_tab",
-        "new_tab", "move_tab", "close_tab", "next_pane", "prev_agent", "next_agent", "agent", "search"),
+        "new_tab", "move_tab", "close_tab", "next_pane", "prev_agent", "next_agent", "agents", "agent", "search"),
     "Terminal" to listOf("keyboard", "dictate", "hints", "prefix", "shortcut", "autocomplete", "paste", "copy_output", "snippets",
         "enter", "shift", "backspace", "delete", "text"),
     "Navigation" to listOf("home", "end", "arrow_left", "arrow_right", "arrow_up", "arrow_down", "pgup", "pgdn"),
@@ -47,6 +47,7 @@ internal fun keyIcon(id: String, active: Boolean = false): String? = when (id) {
     "goto" -> stack
     "search" -> search
     "agent" -> robot
+    "agents" -> robot
     "prev_agent" -> agentHead + "M9 19L6 21L9 23 M6 21H18"
     "next_agent" -> agentHead + "M15 19L18 21L15 23 M6 21H18"
     "prev_workspace" -> workspace + "M8 18L4 21L8 23 M4 21H19"

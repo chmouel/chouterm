@@ -43,14 +43,15 @@ private const val terminal = "M4 5L11 12L4 19 M12 19H21"
 private data class RenameTarget(val spaceId: String, val tabId: String?, val current: String)
 
 @Composable
-internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session: TerminalSession, dismiss: () -> Unit) {
+internal fun TabJump(model: TerminalModel, tabs: List<TerminalSession>, session: TerminalSession,
+    initialAgents: Boolean = false, dismiss: () -> Unit) {
     val layout = session.layout.collectAsState().value
     val shells = if (session.host.core) emptyList() else tabs.sortedByDescending { it === session }
     val colors = MaterialTheme.colorScheme
     val list = rememberLazyListState()
     val query = rememberTextFieldState()
     val filter = query.text.toString().trim()
-    var agents by remember { mutableStateOf(false) }
+    var agents by remember { mutableStateOf(initialAgents) }
     var renaming by remember(session, layout?.channel, layout?.version) { mutableStateOf<RenameTarget?>(null) }
     val library by model.library.collectAsState()
     val collapsed = library.hosts.find { it.id == session.host.id }?.collapsedWorkspaces.orEmpty()

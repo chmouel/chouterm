@@ -174,6 +174,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     val agentText by model.agentText.collectAsState()
     val pickFile = uploadControls(model, current, status, core)
     var jump by remember(current, core?.channel, status) { mutableStateOf(false) }
+    var jumpToAgents by remember(current, core?.channel, status) { mutableStateOf(false) }
+    fun openJump(agents: Boolean = false) {
+        jumpToAgents = agents
+        jump = true
+    }
     var searching by remember(current, core?.channel, status) { mutableStateOf(false) }
     var picking by remember(current, core?.channel) { mutableStateOf(false) }
     var palette by remember(current, core?.channel, status) { mutableStateOf(false) }
@@ -265,7 +270,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         },
     ) {
         if (jump && current != null) key(current, core?.channel) {
-            TabJump(model, tabs, current) { jump = false }
+            TabJump(model, tabs, current, jumpToAgents) { jump = false; jumpToAgents = false }
         }
         if (gitOpen && current != null && status == ShellState.Active) key(current, focused, gitDirectory) {
             GitChangesSheet(current, gitDirectory, resumed, { gitSummary = it }) { gitOpen = false }
@@ -538,7 +543,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         when (val action = herdr?.id ?: command) {
                             "prefix" -> if (core == null) view.sendMacro(target, prefixBytes(keyboardLayout.prefix)) else palette = true
                             "snippets" -> snippets = true
-                            "goto" -> jump = true
+                            "goto" -> openJump()
+                            "agents" -> openJump(agents = true)
                             "search" -> searching = true
                             "pasteboard" -> view.openPasteboard()
                             "new_workspace" -> if (core?.canCreateWorkspace == true) naming = true
@@ -575,7 +581,8 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (action is KeyAction.Herdr && core != null && focused == null) {
                             if (session !== model.selected.value || !session.active || !core.sameActionSource(session.layout.value)) return
                             when (action.entry.id) {
-                                "goto" -> jump = true
+                                "goto" -> openJump()
+                                "agents" -> openJump(agents = true)
                                 "new_workspace" -> naming = core.canCreateWorkspace
                             }
                             return
@@ -686,7 +693,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     wheelKeyHandler?.invoke(action.key!!.action)
                 } else when (builtin) {
                     WheelBuiltin.NewTab -> model.navigate(current, "new_tab")
-                    WheelBuiltin.Workspaces -> jump = true
+                    WheelBuiltin.Workspaces -> openJump()
                     WheelBuiltin.Search -> searching = true
                     WheelBuiltin.CopyOutput -> view.copyLastOutput()
                     WheelBuiltin.Upload -> pickFile(UploadSource.Files, target)
@@ -697,6 +704,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     WheelBuiltin.NextTab -> model.navigate(current, "next_tab")
                     WheelBuiltin.NextPane -> model.navigate(current, "next_pane")
                     WheelBuiltin.NextAgent -> model.navigate(current, "next_agent")
+                    WheelBuiltin.Agents -> openJump(agents = true)
                     WheelBuiltin.Commands -> palette = true
                     WheelBuiltin.GitChanges -> gitOpen = true
                     WheelBuiltin.Hints -> view.toggleHints(hostColors[current.host.color].toArgb())
