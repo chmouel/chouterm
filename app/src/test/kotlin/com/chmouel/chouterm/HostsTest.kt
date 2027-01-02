@@ -204,7 +204,8 @@ class HostsTest {
     @Test fun agentShortcutOverridesSurviveReloadAndDefaultsAreOmitted() = runBlocking {
         val store = Hosts(RuntimeEnvironment.getApplication())
         val changed = AgentMark.Codex.defaultShortcuts().copy(
-            commands = listOf(AgentShortcutCommand("/model"), AgentShortcutCommand("/commit", true)),
+            commands = listOf(AgentShortcutCommand("/model"), AgentShortcutCommand("/commit", true),
+                AgentShortcutCommand("/review uncommitted")),
             snippets = listOf(AgentShortcutSnippet("review"), AgentShortcutSnippet("always", true),
                 AgentShortcutSnippet("never", false)),
             keys = listOf(AgentShortcutKey("Submit", listOf("ctrl+enter", "arrow_down"))),
@@ -221,7 +222,9 @@ class HostsTest {
     @Test fun agentCommandsNormalizeAndRejectUnsafeValues() {
         assertEquals("/commit", validAgentCommand("  commit  "))
         assertEquals("/usage", validAgentCommand("/usage"))
-        assertNull(validAgentCommand("/two words"))
+        assertEquals("/review uncommitted", validAgentCommand("review uncommitted"))
+        assertEquals("/review uncommitted", validAgentCommand("/review uncommitted"))
+        assertNull(validAgentCommand("/ review"))
         assertNull(validAgentCommand("/bad\u0000command"))
         assertNull(validAgentCommand("/trailing newline\n"))
         assertNull(validAgentCommand("/"))

@@ -213,7 +213,7 @@ private fun parseAgentShortcuts(value: JSONObject?): Map<AgentMark, AgentShortcu
 internal fun validAgentCommand(value: String): String? {
     if (value.any(Char::isISOControl)) return null
     val command = value.trim().let { if (it.startsWith('/')) it else "/$it" }
-    return command.takeIf { it.length in 2..80 && it.drop(1).none(Char::isWhitespace) }
+    return command.takeIf { it.length in 2..80 && it.drop(1).firstOrNull()?.isWhitespace() != true }
 }
 
 internal class Hosts(private val context: Context) {

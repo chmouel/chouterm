@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal val CoreLayout.focusedAgent: AgentMark?
@@ -103,13 +104,29 @@ internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> U
         if (shortcuts.commands.isNotEmpty()) {
             Text("Commands", Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            for (row in shortcuts.commands.chunked(2)) {
-                Row(Modifier.fillMaxWidth()) {
-                    for (item in row) {
-                        DropdownMenuItem(text = { Text(item.command, maxLines = 1) }, modifier = Modifier.weight(1f),
-                            trailingIcon = { if (item.sendEnter) Text("↵", color = MaterialTheme.colorScheme.primary) },
-                            onClick = { choose(KeyAction.Literal(if (item.sendEnter) "${item.command}\r" else "${item.command} ")) })
+            var index = 0
+            while (index < shortcuts.commands.size) {
+                val item = shortcuts.commands[index]
+                val fullWidth = item.command.length > 18 || item.command.any(Char::isWhitespace)
+                val next = shortcuts.commands.getOrNull(index + 1)
+                    ?.takeUnless { it.command.length > 18 || it.command.any(Char::isWhitespace) }
+                if (fullWidth || next == null) {
+                    DropdownMenuItem(text = { Text(item.command, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = { if (item.sendEnter) Text("↵", color = MaterialTheme.colorScheme.primary) },
+                        onClick = { choose(KeyAction.Literal(if (item.sendEnter) "${item.command}\r" else "${item.command} ")) })
+                    index++
+                } else {
+                    Row(Modifier.fillMaxWidth()) {
+                        for (command in listOf(item, next)) {
+                            DropdownMenuItem(text = {
+                                Text(command.command, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }, modifier = Modifier.weight(1f),
+                                trailingIcon = { if (command.sendEnter) Text("↵", color = MaterialTheme.colorScheme.primary) },
+                                onClick = { choose(KeyAction.Literal(if (command.sendEnter) "${command.command}\r"
+                                    else "${command.command} ")) })
+                        }
                     }
+                    index += 2
                 }
             }
         }

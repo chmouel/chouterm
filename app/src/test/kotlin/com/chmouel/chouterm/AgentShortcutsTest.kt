@@ -96,7 +96,7 @@ class AgentShortcutsTest {
         val actions = mutableListOf<KeyAction>()
         var customized = false
         val config = AgentShortcutConfig(
-            listOf(AgentShortcutCommand("/run", true), AgentShortcutCommand("/draft")),
+            listOf(AgentShortcutCommand("/run", true), AgentShortcutCommand("/review uncommitted")),
             listOf(AgentShortcutSnippet("review", false)),
             listOf(AgentShortcutKey("Repeat", listOf("ctrl+r", "enter"))),
         )
@@ -107,6 +107,8 @@ class AgentShortcutsTest {
             }
             compose.onNodeWithText("/run").performClick()
             assertEquals(KeyAction.Literal("/run\r"), actions.last())
+            compose.onNodeWithText("/review uncommitted").performClick()
+            assertEquals(KeyAction.Literal("/review uncommitted "), actions.last())
             compose.onNodeWithText("Review").performClick()
             assertEquals(KeyAction.LinkedSnippet("review", false), actions.last())
             compose.onNodeWithText("Repeat").performClick()

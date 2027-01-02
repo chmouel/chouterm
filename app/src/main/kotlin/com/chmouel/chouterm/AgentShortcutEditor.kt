@@ -159,6 +159,11 @@ internal fun AgentShortcutEditor(agent: AgentMark, initial: AgentShortcutConfig,
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(command, { command = it }, Modifier.fillMaxWidth(), label = { Text("Slash command") },
                     singleLine = true, isError = command.isNotBlank() && command != "/" && (normalized == null || duplicate))
+                if (command.isNotBlank() && command != "/" && normalized == null)
+                    Text("Use /command followed by optional arguments, up to 80 characters.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("Add arguments after the command, for example /review uncommitted.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (duplicate) Text("That command is already in this menu.", color = MaterialTheme.colorScheme.error)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
