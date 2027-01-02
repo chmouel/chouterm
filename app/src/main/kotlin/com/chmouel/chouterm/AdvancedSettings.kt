@@ -13,8 +13,9 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, library: Library,
-    model: TerminalModel, dismiss: () -> Unit) {
+    model: TerminalModel, editAgentShortcut: (AgentMark) -> Unit, dismiss: () -> Unit) {
     var dictation by rememberSaveable { mutableStateOf(false) }
+    var agentList by rememberSaveable { mutableStateOf(false) }
     var hostId by rememberSaveable { mutableStateOf<String?>(null) }
     FullScreen(dismiss) {
         Page("Advanced", dismiss) {
@@ -28,6 +29,7 @@ internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, lib
             }
             Toggle("Scroll to bottom on output", style.followOutput) { save(style.copy(followOutput = it)) }
             Section("Input")
+            Link("Agent shortcuts", "Commands and keys for each detected agent") { agentList = true }
             val primary = library.primaryKeyboard
             Choice("Primary keyboard", KeyboardBar.entries.map { it.label }, primary.ordinal) {
                 model.keyboardBars(KeyboardBar.entries[it], library.secondaryEnabled)
@@ -59,6 +61,23 @@ internal fun AdvancedSettings(style: Appearance, save: (Appearance) -> Unit, lib
             for (host in library.hosts) {
                 val mode = if (host.id in library.hostStyles) "Custom" else "Default"
                 Link(host.name, "${host.user}@${host.endpoint} · $mode") { hostId = host.id }
+            }
+        }
+    }
+    if (agentList) FullScreen({ agentList = false }) {
+        Page("Agent shortcuts", { agentList = false }) {
+            Text("Customize the menu shown for each agent.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (agent in AgentMark.entries) {
+                val config = library.agentShortcutsFor(agent)
+                ListItem(headlineContent = { Text(agent.label) },
+                    supportingContent = { Text(if (config == agent.defaultShortcuts()) "Default shortcuts" else "Custom shortcuts") },
+                    leadingContent = { AgentIcon(agent, Modifier.size(24.dp)) },
+                    trailingContent = { Glyph(R.drawable.ic_chevron_right, null) },
+                    modifier = Modifier.clickable {
+                        agentList = false
+                        editAgentShortcut(agent)
+                    })
             }
         }
     }

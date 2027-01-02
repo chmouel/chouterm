@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -98,7 +99,9 @@ private fun barAction(id: String): KeyAction = when {
 @Composable
 internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent: Color,
     toggleCompose: () -> Unit, keyboard: () -> Unit, action: (KeyAction) -> Unit, modifier: Modifier = Modifier,
-    agent: AgentMark? = null) {
+    agent: AgentMark? = null, agentShortcuts: AgentShortcutConfig? = null,
+    snippets: List<Snippet> = emptyList(), customizeAgent: () -> Unit = {}, agentIdentity: Any? = null,
+    agentAction: ((KeyAction) -> Unit)? = null) {
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val ink = if (dark) Color(0xffececee) else Color(0xff18191c)
     val surface = if (dark) Color(0xff1e1f23) else Color.White
@@ -150,12 +153,14 @@ internal fun HerdrKeyBar(modifiers: Int, locked: Int, composing: Boolean, accent
         Row(pill, verticalAlignment = Alignment.CenterVertically) {
             val button = Modifier.width(buttonWidth).fillMaxHeight()
             if (agent != null) {
-                AgentShortcutButton(agent, action) { open ->
-                    Box(button.semantics { contentDescription = "${agent.label} shortcuts" }.clickable(onClick = open),
+                AgentShortcutButton(agent, agentAction ?: action, { open, customize ->
+                    Box(button.semantics { contentDescription = "${agent.label} shortcuts" }
+                        .combinedClickable(onClick = open, onLongClick = customize,
+                            onLongClickLabel = "Customize ${agent.label} shortcuts"),
                         contentAlignment = Alignment.Center) {
                         AgentIcon(agent, Modifier.size(19.dp), describe = false)
                     }
-                }
+                }, agentShortcuts, snippets, customizeAgent, agentIdentity)
                 Spacer(Modifier.size(1.dp, 24.dp).background(divider))
             }
             if (showEnter) {

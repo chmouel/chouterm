@@ -180,10 +180,9 @@ private fun parseAgentShortcuts(value: JSONObject?): Map<AgentMark, AgentShortcu
                 AgentShortcutCommand(command, row.optBoolean("sendEnter"))
             }
             require(commands.map { it.command.lowercase(Locale.ROOT) }.distinct().size == commands.size)
-            val snippetsJson = when (saved.opt("snippets")) {
-                null, JSONObject.NULL -> JSONArray()
-                else -> saved.getJSONArray("snippets")
-            }
+            val snippetsValue = saved.opt("snippets")
+            val snippetsJson = if (snippetsValue == null || snippetsValue == JSONObject.NULL) JSONArray()
+                else saved.getJSONArray("snippets")
             require(snippetsJson.length() <= 32)
             val snippets = List(snippetsJson.length()) { index ->
                 val row = snippetsJson.getJSONObject(index)
@@ -212,9 +211,9 @@ private fun parseAgentShortcuts(value: JSONObject?): Map<AgentMark, AgentShortcu
 }
 
 internal fun validAgentCommand(value: String): String? {
+    if (value.any(Char::isISOControl)) return null
     val command = value.trim().let { if (it.startsWith('/')) it else "/$it" }
-    return command.takeIf { it.length in 2..80 && it.none(Char::isISOControl) &&
-        it.drop(1).none(Char::isWhitespace) }
+    return command.takeIf { it.length in 2..80 && it.drop(1).none(Char::isWhitespace) }
 }
 
 internal class Hosts(private val context: Context) {

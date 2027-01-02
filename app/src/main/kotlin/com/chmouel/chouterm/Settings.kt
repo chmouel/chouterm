@@ -28,6 +28,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
     var style by remember { mutableStateOf(initial) }
     var size by remember { mutableFloatStateOf(initial.size.toFloat()) }
     var page by rememberSaveable { mutableStateOf("") }
+    var agentShortcutEdit by rememberSaveable { mutableStateOf<String?>(null) }
     fun apply(value: Appearance) {
         style = value
         save(value)
@@ -70,7 +71,8 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             size = it.toFloat()
             apply(style.copy(size = it))
         }
-        "advanced" -> AdvancedSettings(style, ::apply, library, model) { page = "" }
+        "advanced" -> AdvancedSettings(style, ::apply, library, model,
+            { agentShortcutEdit = it.name }) { page = "" }
         "background" -> BackgroundDialog(library.backgroundMinutes, { page = "" }) {
             model.backgroundMinutes(it)
             page = ""
@@ -81,6 +83,13 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
         "snippets" -> Snippets(library.snippets, model::snippets, null) { page = "" }
         "backup" -> BackupPage(model, library, saveFile) { page = "" }
         "keys" -> KeyList(model, library) { page = "" }
+    }
+    agentShortcutEdit?.let { name ->
+        AgentMark.entries.find { it.name == name }?.let { agent ->
+            AgentShortcutEditor(agent, library.agentShortcutsFor(agent), library.snippets,
+                { config -> model.agentShortcuts(agent, config); agentShortcutEdit = null },
+                { agentShortcutEdit = null })
+        }
     }
 }
 

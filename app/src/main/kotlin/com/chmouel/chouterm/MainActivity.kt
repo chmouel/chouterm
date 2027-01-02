@@ -187,10 +187,12 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var hosts by remember(current == null) { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var keyboardSettings by rememberSaveable { mutableStateOf(false) }
+    var agentShortcutEdit by rememberSaveable { mutableStateOf<String?>(null) }
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     val fullScreenOpen = (hosts && loaded && current != null) ||
         settings ||
         (keyboardSettings && loaded) ||
+        (agentShortcutEdit != null && loaded) ||
         (jump && current != null) ||
         (searching && current != null) ||
         (palette && core != null && status == ShellState.Active) ||
@@ -219,6 +221,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             hosts = false
             settings = false
             keyboardSettings = false
+            agentShortcutEdit = null
             jump = false
             searching = false
             picking = false
@@ -544,7 +547,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         if (!composing) view.requestFocus()
                     }
                     val agent = if (composing || activeHints != null) null else live?.focusedAgent
-                    var wheelAgentMenu by remember(agent) { mutableStateOf(false) }
+                    val agentIdentity = listOf(session.id, target.epoch, target.channel, focused).toString()
+                    val agentShortcuts = agent?.let(library::agentShortcutsFor)
+                    var wheelAgentMenu by remember(agent, agentIdentity) { mutableStateOf(false) }
                     fun press(action: KeyAction) {
                         if (action is KeyAction.Herdr && core != null && focused == null) {
                             if (session !== model.selected.value || !session.active || !core.sameActionSource(session.layout.value)) return
@@ -589,9 +594,16 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                             is KeyAction.Shortcut -> view.shortcut(target, action)
                             is KeyAction.LinkedSnippet -> {
                                 val item = action.resolve(model.library.value.snippets)
-                                if (item == null) keyboardSettings = true else view.sendMacro(target, item.payload())
+                                if (item == null) keyboardSettings = true
+                                else view.sendMacro(target, item.copy(sendEnter = action.sendEnter ?: item.sendEnter).payload())
                             }
                         }
+                    }
+                    fun pressAgent(action: KeyAction) {
+                        if (agent == null || session.layout.value?.focusedAgent != agent) return
+                        if (!target.current(model) || (session.host.core && session.layout.value?.focus != focused)) return
+                        if (action is KeyAction.LinkedSnippet && model.library.value.snippets.none { it.id == action.id }) return
+                        press(action)
                     }
                     wheelKeyHandler = ::press
                     val draft = remember { TextFieldState() }
@@ -612,14 +624,19 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     }
                     if (agent != null && wheelAgentMenu) {
                         Box(Modifier.align(Alignment.CenterHorizontally).width(280.dp)) {
-                            AgentShortcutMenu(agent, true, { wheelAgentMenu = false }, ::press)
+                            AgentShortcutMenu(agent, true, { wheelAgentMenu = false }, ::pressAgent,
+                                agentShortcuts ?: agent.defaultShortcuts(), library.snippets,
+                                { agentShortcutEdit = agent.name })
                         }
                     }
                     if (herdrBar) {
                         HerdrKeyBar(view.modifiers, view.locked, composing, accent, ::toggleComposer,
-                            { press(KeyAction.Control("keyboard")) }, ::press, swipe, agent)
+                            { press(KeyAction.Control("keyboard")) }, ::press, swipe, agent,
+                            agentShortcuts, library.snippets, { agentShortcutEdit = agent?.name }, agentIdentity,
+                            agentAction = ::pressAgent)
                     } else Column(swipe) {
-                        TerminalKeyboard(keyboardLayout, library.snippets, view, accent, session.host.core, ::press, agent)
+                        TerminalKeyboard(keyboardLayout, library.snippets, view, accent, session.host.core, ::press, agent,
+                            agentShortcuts, { agentShortcutEdit = agent?.name }, agentIdentity, ::pressAgent)
                     }
                     if (palette && core != null) HerdrPalette({ palette = false }, core, library.keyboard.bindings, accent, ::execute)
                     if (snippets) Snippets(library.snippets, model::snippets, { view.sendMacro(target, it.payload()) }) { snippets = false }
@@ -728,6 +745,13 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         }
     }
     if (hosts && loaded && current != null) HostPicker(model, library, false, { hosts = false }) { hosts = false; settings = true }
+    if (loaded) agentShortcutEdit?.let { name ->
+        AgentMark.entries.find { it.name == name }?.let { mark ->
+            AgentShortcutEditor(mark, library.agentShortcutsFor(mark), library.snippets,
+                { config -> model.agentShortcuts(mark, config); agentShortcutEdit = null },
+                { agentShortcutEdit = null })
+        }
+    }
     if (keyboardSettings && loaded) KeyboardEditor(library, current?.host, model::keyboard) { keyboardSettings = false }
     // Keep the result registered even if rotation closes the settings dialog.
     val backupFile = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -741,7 +765,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             throw e
         }
     }) { settings = false }
-    val showPrompts = !hosts && !settings && !keyboardSettings
+    val showPrompts = !hosts && !settings && !keyboardSettings && agentShortcutEdit == null
     if (current != null && status == ShellState.Locked && showPrompts) key(current) {
         val session = current
         val context = LocalContext.current

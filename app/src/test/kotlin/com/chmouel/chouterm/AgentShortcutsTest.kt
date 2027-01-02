@@ -91,4 +91,29 @@ class AgentShortcutsTest {
             assertEquals(4, actions.size)
         }
     }
+
+    @Test fun customMenuRunsConfiguredCommandsLinksAndKeySequencesAndOpensEditor() {
+        val actions = mutableListOf<KeyAction>()
+        var customized = false
+        val config = AgentShortcutConfig(
+            listOf(AgentShortcutCommand("/run", true), AgentShortcutCommand("/draft")),
+            listOf(AgentShortcutSnippet("review", false)),
+            listOf(AgentShortcutKey("Repeat", listOf("ctrl+r", "enter"))),
+        )
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            controller.get().setContent {
+                AgentShortcutMenu(AgentMark.Codex, true, {}, actions::add, config,
+                    listOf(Snippet("review", "Review", "git diff", true)), { customized = true })
+            }
+            compose.onNodeWithText("/run").performClick()
+            assertEquals(KeyAction.Literal("/run\r"), actions.last())
+            compose.onNodeWithText("Review").performClick()
+            assertEquals(KeyAction.LinkedSnippet("review", false), actions.last())
+            compose.onNodeWithText("Repeat").performClick()
+            assertEquals(KeyAction.Shortcut(listOf(KeyStep.parse("ctrl+r"), KeyStep.parse("enter"))), actions.last())
+            compose.onNodeWithContentDescription("Customize Codex shortcuts").performClick()
+            assertTrue(customized)
+        }
+    }
+
 }

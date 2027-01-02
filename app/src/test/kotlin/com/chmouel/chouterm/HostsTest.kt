@@ -223,6 +223,7 @@ class HostsTest {
         assertEquals("/usage", validAgentCommand("/usage"))
         assertNull(validAgentCommand("/two words"))
         assertNull(validAgentCommand("/bad\u0000command"))
+        assertNull(validAgentCommand("/trailing newline\n"))
         assertNull(validAgentCommand("/"))
     }
 

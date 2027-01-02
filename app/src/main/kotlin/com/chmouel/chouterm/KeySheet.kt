@@ -253,7 +253,7 @@ private fun IconPicker(item: ToolbarKey, pick: (String) -> Unit) {
 }
 
 @Composable
-private fun ShortcutBuilder(steps: List<KeyStep>, change: (List<KeyStep>) -> Unit) {
+internal fun ShortcutBuilder(steps: List<KeyStep>, change: (List<KeyStep>) -> Unit) {
     var selected by remember { mutableIntStateOf(steps.size) }
     var mods by remember { mutableIntStateOf(0) }
     fun select(index: Int) {

@@ -33,7 +33,7 @@ internal sealed interface KeyAction {
         val supportsSsh get() = entry.id in setOf("new_tab", "prev_tab", "next_tab", "goto")
     }
     data class Literal(val text: String) : KeyAction
-    data class LinkedSnippet(val id: String) : KeyAction {
+    data class LinkedSnippet(val id: String, val sendEnter: Boolean? = null) : KeyAction {
         fun resolve(snippets: List<Snippet>) = snippets.find { it.id == id }
     }
     data class Shortcut(val steps: List<KeyStep>) : KeyAction

@@ -3,6 +3,7 @@ package com.chmouel.chouterm
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -72,40 +73,71 @@ internal fun AgentMark.defaultShortcuts() = when (this) {
 
 @Composable
 internal fun AgentShortcutButton(agent: AgentMark?, action: (KeyAction) -> Unit,
-    button: @Composable (() -> Unit) -> Unit) {
-    key(agent) {
+    button: @Composable (() -> Unit, () -> Unit) -> Unit, config: AgentShortcutConfig? = null,
+    snippets: List<Snippet> = emptyList(), customize: () -> Unit = {}, identity: Any? = null) {
+    key(agent, identity) {
         var open by remember { mutableStateOf(false) }
         Box {
-            button { open = true }
-            if (agent != null) AgentShortcutMenu(agent, open, { open = false }, action)
+            button({ open = true }, customize)
+            if (agent != null) AgentShortcutMenu(agent, open, { open = false }, action,
+                config ?: agent.defaultShortcuts(), snippets, customize)
         }
     }
 }
 
 @Composable
-internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> Unit, action: (KeyAction) -> Unit) {
+internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> Unit, action: (KeyAction) -> Unit,
+    shortcuts: AgentShortcutConfig = agent.defaultShortcuts(), snippets: List<Snippet> = emptyList(), customize: () -> Unit = {}) {
     fun choose(event: KeyAction) {
         dismiss()
         action(event)
     }
     DropdownMenu(expanded = open, onDismissRequest = dismiss, modifier = Modifier.width(280.dp)) {
-        val shortcuts = remember(agent) { agent.defaultShortcuts() }
-        Text("Insert command", Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for (row in shortcuts.commands.chunked(2)) {
-            Row(Modifier.fillMaxWidth()) {
-                for (item in row) {
-                    val command = item.command
-                    DropdownMenuItem(text = { Text(command) }, modifier = Modifier.weight(1f),
-                        onClick = { choose(KeyAction.Literal(if (item.sendEnter) "$command\r" else "$command ")) })
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            AgentIcon(agent, Modifier.size(20.dp))
+            Text(agent.label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleSmall)
+            IconButton(onClick = { dismiss(); customize() }) {
+                Glyph(R.drawable.ic_edit, "Customize ${agent.label} shortcuts")
+            }
+        }
+        if (shortcuts.commands.isNotEmpty()) {
+            Text("Commands", Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (row in shortcuts.commands.chunked(2)) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (item in row) {
+                        DropdownMenuItem(text = { Text(item.command, maxLines = 1) }, modifier = Modifier.weight(1f),
+                            trailingIcon = { if (item.sendEnter) Text("↵", color = MaterialTheme.colorScheme.primary) },
+                            onClick = { choose(KeyAction.Literal(if (item.sendEnter) "${item.command}\r" else "${item.command} ")) })
+                    }
                 }
             }
         }
-        HorizontalDivider()
-        for (item in shortcuts.keys) {
-            val steps = item.steps.map(KeyStep::parse)
-            DropdownMenuItem(text = { Text(item.label) }, trailingIcon = { Text(steps.joinToString(" › ") { it.label }) },
-                onClick = { choose(KeyAction.Shortcut(steps)) })
+        if (shortcuts.snippets.isNotEmpty()) {
+            Text("Snippets", Modifier.padding(start = 16.dp, top = 6.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (item in shortcuts.snippets) {
+                val snippet = snippets.find { it.id == item.id }
+                val runs = snippet?.copy(sendEnter = item.sendEnter ?: snippet.sendEnter)?.payload()?.contains('\r') == true
+                DropdownMenuItem(enabled = snippet != null, text = {
+                    Text(snippet?.title ?: "Unlinked snippet", maxLines = 1)
+                }, trailingIcon = { if (runs) Text("↵", color = MaterialTheme.colorScheme.primary) else Text("▏") },
+                    onClick = { if (snippet != null) choose(KeyAction.LinkedSnippet(item.id, item.sendEnter)) })
+            }
+        }
+        if (shortcuts.keys.isNotEmpty()) {
+            Text("Shortcuts", Modifier.padding(start = 16.dp, top = 6.dp, bottom = 2.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (item in shortcuts.keys) {
+                val steps = item.steps.map(KeyStep::parse)
+                DropdownMenuItem(text = { Text(item.label, maxLines = 1) },
+                    trailingIcon = { Text(steps.joinToString(" › ") { it.label }, maxLines = 1) },
+                    onClick = { choose(KeyAction.Shortcut(steps)) })
+            }
+        }
+        if (shortcuts.commands.isEmpty() && shortcuts.snippets.isEmpty() && shortcuts.keys.isEmpty()) {
+            Text("Add commands, snippets or shortcuts in Customize.",
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

@@ -3,6 +3,7 @@ package com.chmouel.chouterm
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -34,7 +35,9 @@ private val repeating = setOf("backspace", "delete", "pgup", "pgdn", "arrow_left
 
 @Composable
 internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, view: TerminalView, accent: Color,
-    core: Boolean, action: (KeyAction) -> Unit, agent: AgentMark? = null) {
+    core: Boolean, action: (KeyAction) -> Unit, agent: AgentMark? = null,
+    agentShortcuts: AgentShortcutConfig? = null, customizeAgent: () -> Unit = {}, agentIdentity: Any? = null,
+    agentAction: ((KeyAction) -> Unit)? = null) {
     if (layout.rows.all { it.isEmpty() }) return
     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     KeyboardGrid(layout, Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { _, key ->
@@ -43,10 +46,11 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, v
             return@KeyboardGrid
         }
         if (key.control == "agent") {
-            AgentShortcutButton(agent, action) { open ->
+            AgentShortcutButton(agent, agentAction ?: action, { open, customize ->
                 KeyButton(key, layout.size, snippets, accent, active = false, locked = false,
-                    enabled = agent != null, agent = agent, onClick = open)
-            }
+                    enabled = agent != null, agent = agent, onClick = open, onLongClick = customize,
+                    longClickLabel = "Customize ${agent?.label.orEmpty()} shortcuts")
+            }, agentShortcuts, snippets, customizeAgent, agentIdentity)
             return@KeyboardGrid
         }
         val bit = modifierBits[key.control] ?: 0
@@ -54,7 +58,8 @@ internal fun TerminalKeyboard(layout: KeyboardLayout, snippets: List<Snippet>, v
             (key.control == "autocomplete" && !view.suggestions) ||
             (key.control == "hints" && view.hints != null)
         val enabled = core || key.action !is KeyAction.Herdr || key.action.supportsSsh
-        KeyButton(key, layout.size, snippets, accent, active, view.locked and bit != 0, enabled) { action(key.action) }
+        KeyButton(key, layout.size, snippets, accent, active, view.locked and bit != 0, enabled,
+            onClick = { action(key.action) })
     }
 }
 
@@ -76,7 +81,8 @@ internal fun KeyboardGrid(layout: KeyboardLayout, modifier: Modifier,
 
 @Composable
 private fun KeyButton(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, accent: Color,
-    active: Boolean, locked: Boolean, enabled: Boolean, agent: AgentMark? = null, onClick: () -> Unit) {
+    active: Boolean, locked: Boolean, enabled: Boolean, agent: AgentMark? = null, onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null, longClickLabel: String? = null) {
     val source = remember(key) { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val click by rememberUpdatedState(onClick)
@@ -98,7 +104,8 @@ private fun KeyButton(key: ToolbarKey, size: KeySize, snippets: List<Snippet>, a
         }
     }
     KeyFace(key, size, snippets, accent, Modifier.fillMaxWidth()
-        .clickable(interactionSource = source, indication = null, enabled = enabled) {
+        .combinedClickable(interactionSource = source, indication = null, enabled = enabled,
+            onLongClick = onLongClick, onLongClickLabel = longClickLabel) {
             if (!repeated) click()
             repeated = false
         }, active, locked, pressed, enabled, agent)
