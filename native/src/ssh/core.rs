@@ -722,11 +722,7 @@ impl Viewer {
                 let Some(source) = self.snapshot.terminal(&focus.terminal) else {
                     return Ok(());
                 };
-                let cwd = if workspace.is_some() {
-                    directory.or_else(|| Some(source.cwd.clone()))
-                } else {
-                    layout::pane_cwd(source)
-                };
+                let cwd = directory.or_else(|| layout::pane_cwd(source));
                 (focus.tab.clone(), cwd)
             }
             None if workspace.is_some() => (String::new(), directory),
@@ -1489,15 +1485,20 @@ mod tests {
 
     #[tokio::test]
     async fn new_tab_opens_beside_the_source_in_the_focused_panes_directory() {
-        check_shell_directory(None).await;
+        check_shell_directory(None, None).await;
+    }
+
+    #[tokio::test]
+    async fn new_workspace_uses_the_focused_panes_directory() {
+        check_shell_directory(Some("my repo"), None).await;
     }
 
     #[tokio::test]
     async fn project_workspace_overrides_the_focused_directory_and_sets_its_folder() {
-        check_shell_directory(Some("/projects/my app")).await;
+        check_shell_directory(Some("app"), Some("/projects/my app")).await;
     }
 
-    async fn check_shell_directory(project: Option<&str>) {
+    async fn check_shell_directory(workspace: Option<&str>, project: Option<&str>) {
         let (stream, mut peer) = tokio::io::duplex(8192);
         let mut link = Link::new(stream);
         let server = async {
@@ -1547,8 +1548,9 @@ mod tests {
             let request = next_request(&mut peer).await;
             assert_eq!(request["method"], "doc.set");
             let spaces = &request["params"]["value"]["spaces"];
-            if let Some(path) = project {
-                assert_eq!(spaces[1]["folder"], path);
+            if let Some(name) = workspace {
+                assert_eq!(spaces[1]["name"], name);
+                assert_eq!(spaces[1]["folder"].as_str(), project);
                 assert_eq!(spaces[1]["tabs"][0]["root"]["content"]["terminal"], "d");
                 return;
             }
@@ -1577,7 +1579,7 @@ mod tests {
                 .create_shell(
                     &mut link,
                     Some("test"),
-                    project.map(|_| "app"),
+                    workspace,
                     project.map(str::to_owned),
                 )
                 .await

@@ -16,7 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
@@ -97,8 +99,10 @@ internal fun NewWorkspace(model: TerminalModel, session: TerminalSession, layout
     val limit = if (host.rex) 128 else 160
     var picking by remember { mutableStateOf(host.projectsDirectory.isNotEmpty()) }
     var project by remember { mutableStateOf<Project?>(null) }
+    val cwd = if (host.rex) null else layout.current?.destinations?.find { it.focus == layout.focus }?.pane?.cwd
+    val directoryName = cwd?.trimEnd('/')?.substringAfterLast('/')?.trim()?.ifEmpty { null }
     if (picking) {
-        ProjectPicker(model, session, dismiss) {
+        ProjectPicker(model, session, directoryName, dismiss) {
             project = it
             picking = false
         }
@@ -108,9 +112,12 @@ internal fun NewWorkspace(model: TerminalModel, session: TerminalSession, layout
     val names = remember(layout.spaces, layout.version) { layout.workspaceNames() }
     val selected = project
     val existing = selected?.existing(layout)
-    var name by remember { mutableStateOf(selected?.let { names.availableName(it.name, limit, existing != null) }.orEmpty()) }
+    var name by remember {
+        val suggestion = names.availableName(selected?.name ?: directoryName.orEmpty(), limit, existing != null)
+        mutableStateOf(TextFieldValue(suggestion, TextRange(0, suggestion.length)))
+    }
     val focus = remember { FocusRequester() }
-    val requested = name.trim()
+    val requested = name.text.trim()
     val available = names.availableName(requested, limit)
     val match = existing ?: layout.spaces.find { it.title.equals(requested, ignoreCase = true) }
     fun current() = session === model.selected.value && session in model.tabs.value
@@ -143,7 +150,7 @@ internal fun NewWorkspace(model: TerminalModel, session: TerminalSession, layout
                         }
                     }) { Text("Jump to ${match.title}") }
                 }
-                OutlinedTextField(name, { if (it.length <= limit && it.none(Char::isISOControl)) name = it },
+                OutlinedTextField(name, { if (it.text.length <= limit && it.text.none(Char::isISOControl)) name = it },
                     Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
@@ -160,14 +167,15 @@ internal fun NewWorkspace(model: TerminalModel, session: TerminalSession, layout
 }
 
 @Composable
-private fun ProjectPicker(model: TerminalModel, session: TerminalSession, dismiss: () -> Unit, choose: (Project?) -> Unit) {
+private fun ProjectPicker(model: TerminalModel, session: TerminalSession, directoryName: String?,
+    dismiss: () -> Unit, choose: (Project?) -> Unit) {
     val root = session.host.projectsDirectory
     val query = rememberTextFieldState()
     val filter = query.text.toString().trim()
     val list by model.projectList(session.host.id).collectAsState()
     val projects = list.projects
     val loading = list.scanningSession != null
-    LaunchedEffect(session) { model.refreshProjects(session) }
+    LaunchedEffect(session) { model.loadProjects(session) }
     val library by model.library.collectAsState()
     val host = library.hosts.find { it.id == session.host.id } ?: session.host
     val sort = host.projectSort
@@ -186,7 +194,7 @@ private fun ProjectPicker(model: TerminalModel, session: TerminalSession, dismis
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = dismiss) { Glyph(R.drawable.ic_close, "Close") }
                     Text("New workspace", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    IconButton(enabled = !loading, onClick = { model.refreshProjects(session) }) {
+                    IconButton(enabled = !loading, onClick = { model.loadProjects(session, refresh = true) }) {
                         KeyIcon(keyIcon("refresh")!!, "Refresh projects", 24.dp)
                     }
                 }
@@ -200,7 +208,7 @@ private fun ProjectPicker(model: TerminalModel, session: TerminalSession, dismis
                     }
                 }
                 TextButton(onClick = { choose(null) }, Modifier.padding(horizontal = 8.dp)) {
-                    Text("Continue without a project")
+                    Text(if (directoryName == null) "Continue without a project" else "Use current directory · $directoryName")
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (list.failed) {

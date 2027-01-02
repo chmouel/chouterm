@@ -259,9 +259,9 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
 
     fun target(layout: CoreLayout, tab: CoreTab) = layout.target(tab, tabPane(layout, tab))
 
-    fun projects(): List<Project>? {
+    fun projects(): ByteArray? {
         if (!active || host.projectsDirectory.isEmpty()) return null
-        return SshNative.projects(id, host.projectsDirectory)?.let(::decodeProjects)
+        return SshNative.projects(id, host.projectsDirectory)
     }
 
     fun coreAction(action: String, current: CoreLayout, name: String? = null, cwd: String? = null): Boolean {

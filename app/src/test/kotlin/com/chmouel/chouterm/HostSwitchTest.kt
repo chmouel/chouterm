@@ -44,7 +44,7 @@ internal class TestSession {
 
     @Implementation fun close() {}
     @Implementation fun stopTransport() {}
-    @Volatile var scanProjects: () -> List<Project>? = { listOf(Project("/src/team/local", "team/local", "owner/app")) }
+    @Volatile var scanProjects: () -> ByteArray? = { "/src\u0000./team/local\u0000owner/app\u0000\u0000\u0000".toByteArray() }
     @Implementation fun projects() = scanProjects()
     @Volatile lateinit var selection: org.json.JSONObject
     @Implementation fun switchTarget(command: String): Boolean {

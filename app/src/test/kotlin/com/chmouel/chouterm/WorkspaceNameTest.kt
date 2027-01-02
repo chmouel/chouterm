@@ -11,7 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -69,19 +72,51 @@ class WorkspaceNameTest {
                 shadow.scanProjects = { finish.await(10, TimeUnit.SECONDS); null }
                 show.value = true
                 compose.onNodeWithText("owner/app").assertExists()
+                compose.onNodeWithContentDescription("Refresh projects").assertIsEnabled().performClick()
                 compose.onNodeWithContentDescription("Refresh projects").assertIsNotEnabled()
+                compose.onNodeWithText("owner/app").assertExists()
                 finish.countDown()
                 waitFor("Refresh failed. Showing the last project list.")
                 compose.onNodeWithText("owner/app").assertExists()
-                shadow.scanProjects = { listOf(Project("/src/new", "new", "owner/new")) }
+                shadow.scanProjects = { "/src\u0000./new\u0000owner/new\u0000\u0000\u0000".toByteArray() }
                 compose.onNodeWithContentDescription("Refresh projects").performClick()
                 waitFor("owner/new")
                 compose.onNodeWithText("owner/app").assertDoesNotExist()
+                compose.onNodeWithContentDescription("Close").performClick()
+                compose.waitForIdle()
+                model.projectList(host.id).value = ProjectList()
+                shadow.scanProjects = { error("Reopening should use the disk cache") }
+                show.value = true
+                waitFor("owner/new")
                 model.delete(host)
                 assertNull(model.projectList(host.id).value.projects)
             }
         } finally {
             finish.countDown()
+            model.disconnectAll()
+        }
+    }
+
+    @Test
+    @Config(shadows = [TestSession::class])
+    fun currentDirectorySuggestsTheFocusedBasenameAndSelectsItForReplacement() {
+        val model = (RuntimeEnvironment.getApplication() as ChouTermApp).model
+        val host = Profile("Test", "demo", 22, "user", 0, backend = Backend.Herdr, projectsDirectory = "/src")
+        val left = CorePane("left", "a", "Shell", 1, null, "unknown", "/other")
+        val right = left.copy(id = "right", terminal = "b", cwd = "/src/team/my repo/")
+        val space = CoreSpace("s", "Work", true, listOf(CoreTab("t", "Tab", listOf(left, right))))
+        val layout = CoreLayout("s", 1, listOf(space), space.destinations.last().focus, 1, null, canCreateWorkspace = true)
+        try {
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                model.open(host)
+                val session = model.selected.value!!
+                session.state.value = ShellState.Active
+                controller.get().setContent { NewWorkspace(model, session, layout, {}) }
+                compose.onNodeWithText("Use current directory · my repo").performClick()
+                compose.onNodeWithText("my repo").assertIsFocused().performTextInput("custom")
+                compose.onNodeWithText("custom").assertExists()
+            }
+        } finally {
             model.disconnectAll()
         }
     }

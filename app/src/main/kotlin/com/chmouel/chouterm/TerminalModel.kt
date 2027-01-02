@@ -6,6 +6,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
+import android.util.AtomicFile
+import androidx.core.util.writeBytes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +24,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
 import javax.crypto.SecretKey
 
 internal fun List<TerminalSession>.onHost(id: String) = filter { it.host.id == id }
@@ -41,6 +46,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
     private val saves = Channel<Library>(Channel.CONFLATED)
     val library = MutableStateFlow(Library())
     val tabs = MutableStateFlow(emptyList<TerminalSession>())
+    private val projectFiles = Dispatchers.IO.limitedParallelism(1)
     private val projectLists = mutableMapOf<String, MutableStateFlow<ProjectList>>()
     private val lastSelected = mutableMapOf<String, TerminalSession>()
     val selected = MutableStateFlow<TerminalSession?>(null)
@@ -239,7 +245,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val current = library.value
         val pin = current.hosts.firstOrNull { it.endpoint == host.endpoint && it.fingerprint.isNotEmpty() }
         val saved = host.copy(fingerprint = pin?.fingerprint.orEmpty())
-        projectLists.remove(saved.id)
+        if (existing != null && existing.projectCacheKey() != saved.projectCacheKey()) clearProjects(existing)
         val hosts = current.hosts.toMutableList()
         val index = hosts.indexOfFirst { it.id == saved.id }
         if (index < 0) hosts.add(saved) else hosts[index] = saved
@@ -271,7 +277,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(host: Profile) {
         val current = library.value
-        projectLists.remove(host.id)
+        clearProjects(host)
         tabs.value.onHost(host.id).forEach(::close)
         update(current.copy(hosts = current.hosts.filterNot { it.id == host.id },
             hostStyles = current.hostStyles - host.id,
@@ -290,18 +296,47 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         update(current.copy(hosts = current.hosts.map { if (it.id == hostId) it.usedProject(path) else it }))
     }
 
-    fun refreshProjects(session: TerminalSession) {
+    private fun Profile.projectCacheKey(): String {
+        val key = identity + "\u0000$fingerprint\u0000$projectsDirectory".toByteArray()
+        return MessageDigest.getInstance("SHA-256").digest(key).toHexString()
+    }
+
+    private fun projectFile(host: Profile) =
+        AtomicFile(File(getApplication<Application>().cacheDir, "projects-${host.projectCacheKey()}"))
+
+    private fun clearProjects(host: Profile) {
+        projectLists.remove(host.id)
+        if (host.projectsDirectory.isNotEmpty()) viewModelScope.launch(projectFiles) { projectFile(host).delete() }
+    }
+
+    fun loadProjects(session: TerminalSession, refresh: Boolean = false) {
         if (!session.active || session !in tabs.value) return
-        val list = projectList(session.host.id)
-        if (list.value.scanningSession == session.id) return
+        val host = session.host
+        val list = projectList(host.id)
+        if (list.value.scanningSession == session.id || (!refresh && list.value.projects != null)) return
         list.value = list.value.copy(scanningSession = session.id, failed = false)
         viewModelScope.launch {
-            val projects = withContext(Dispatchers.IO) { session.projects() }
-            if (list.value.scanningSession != session.id) return@launch
-            list.value = when {
-                !session.active || session !in tabs.value -> list.value.copy(scanningSession = null)
-                projects == null -> list.value.copy(scanningSession = null, failed = true)
-                else -> ProjectList(projects)
+            val cached = if (refresh) null else withContext(projectFiles) {
+                try { decodeProjects(projectFile(host).readFully()) } catch (_: IOException) { null }
+            }
+            val (bytes, projects) = if (cached != null) null to cached else withContext(Dispatchers.IO) {
+                val scan = session.projects()
+                scan to scan?.let(::decodeProjects)
+            }
+            if (projectLists[host.id] !== list || list.value.scanningSession != session.id) return@launch
+            if (!session.active || session !in tabs.value) {
+                list.value = list.value.copy(scanningSession = null)
+            } else if (projects == null) {
+                list.value = list.value.copy(scanningSession = null, failed = true)
+            } else {
+                list.value = ProjectList(projects)
+                if (bytes != null) withContext(projectFiles) {
+                    try {
+                        projectFile(host).writeBytes(bytes)
+                    } catch (_: IOException) {
+                        // The list remains available in memory.
+                    }
+                }
             }
         }
     }
@@ -654,6 +689,7 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
         val current = library.value
         if (current.hosts.none { it.endpoint == endpoint && it.fingerprint.isNotEmpty() }) return
         tabs.value.filter { it.host.endpoint == endpoint }.forEach(::close)
+        current.hosts.filter { it.endpoint == endpoint }.forEach(::clearProjects)
         update(current.withoutHostKey(endpoint))
     }
 
