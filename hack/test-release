@@ -11,10 +11,38 @@ from unittest import mock
 release = runpy.run_path(str(Path(__file__).with_name("release")))
 plan = release["plan"]
 generate_local_notes = release["generate_local_notes"]
+require_green_ci = release["require_green_ci"]
 release_notes = runpy.run_path(str(Path(__file__).with_name("release-notes")))
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_require_green_ci_waits_for_run_and_watches_it_interactively(self):
+        sha = "a" * 40
+        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"]
+        watch = ["gh", "run", "watch", "123", "--repo", release["REPO"], "--exit-status"]
+        responses = [
+            subprocess.CompletedProcess(api, 0, '{"workflow_runs": []}', ""),
+            subprocess.CompletedProcess(api, 0, '{"workflow_runs": [{"id": 123, "status": "in_progress", "html_url": "https://example.test/run/123"}]}', ""),
+            subprocess.CompletedProcess(watch, 0),
+        ]
+        with mock.patch.object(release["sys"], "stdin", mock.Mock(isatty=lambda: True)), \
+             mock.patch.object(release["subprocess"], "run", side_effect=responses) as run, \
+             mock.patch.object(release["time"], "sleep") as sleep, \
+             redirect_stdout(io.StringIO()) as out:
+            require_green_ci(sha)
+        sleep.assert_called_once_with(10)
+        self.assertEqual(run.call_args_list[-1].args[0], watch)
+        self.assertIn("waiting for CI to start", out.getvalue())
+        self.assertIn("Watching CI", out.getvalue())
+
+    def test_require_green_ci_still_fails_without_a_run_noninteractively(self):
+        sha = "a" * 40
+        api = ["gh", "api", f"repos/{release['REPO']}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"]
+        with mock.patch.object(release["sys"], "stdin", mock.Mock(isatty=lambda: False)), \
+             mock.patch.object(release["subprocess"], "run", return_value=subprocess.CompletedProcess(api, 0, '{"workflow_runs": []}', "")):
+            with self.assertRaisesRegex(SystemExit, "No CI run found"):
+                require_green_ci(sha)
+
     def test_channels_share_a_daily_counter(self):
         day = "20261228"
         self.assertEqual(plan([], day, False, False), (day, "2026122801"))

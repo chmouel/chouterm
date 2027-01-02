@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,18 +42,35 @@ def plan(tags, today, nightly, scheduled):
 
 
 def require_green_ci(sha):
-    result = subprocess.run(["gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        raise SystemExit(f"Could not query CI runs for {sha}: {result.stderr.strip()}")
-    runs = json.loads(result.stdout).get("workflow_runs", [])
-    if not runs:
-        raise SystemExit(f"No CI run found for main commit {sha[:12]}; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
-    run = runs[0]
-    if run.get("status") != "completed":
-        raise SystemExit(f"CI is still {run.get('status')} for {sha[:12]} ({run.get('html_url')}); wait for it to pass before releasing.")
-    if run.get("conclusion") != "success":
-        raise SystemExit(f"CI did not pass for {sha[:12]} (conclusion: {run.get('conclusion')}): {run.get('html_url')}")
+    interactive = sys.stdin.isatty()
+    waiting_for_run = False
+    while True:
+        result = subprocess.run(["gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise SystemExit(f"Could not query CI runs for {sha}: {result.stderr.strip()}")
+        runs = json.loads(result.stdout).get("workflow_runs", [])
+        if not runs:
+            if not interactive:
+                raise SystemExit(f"No CI run found for main commit {sha[:12]}; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
+            if not waiting_for_run:
+                print(f"No CI run found for main commit {sha[:12]}; waiting for CI to start (Ctrl-C to cancel).", flush=True)
+                waiting_for_run = True
+            time.sleep(10)
+            continue
+
+        run = runs[0]
+        if run.get("status") != "completed":
+            if not interactive:
+                raise SystemExit(f"CI is still {run.get('status')} for {sha[:12]} ({run.get('html_url')}); wait for it to pass before releasing.")
+            print(f"Watching CI for {sha[:12]} ({run.get('html_url')})...", flush=True)
+            watched = subprocess.run(["gh", "run", "watch", str(run["id"]), "--repo", REPO, "--exit-status"])
+            if watched.returncode != 0:
+                raise SystemExit(watched.returncode)
+            return
+        if run.get("conclusion") != "success":
+            raise SystemExit(f"CI did not pass for {sha[:12]} (conclusion: {run.get('conclusion')}): {run.get('html_url')}")
+        return
 
 def generate_local_notes(channel, root=None, runner=subprocess.run):
     cwd = root or Path(__file__).resolve().parents[1]
