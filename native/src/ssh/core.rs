@@ -56,14 +56,28 @@ pub(super) async fn probe(
     limit: usize,
 ) -> Result<Vec<u8>> {
     let mut channel = connection.0.channel_open_session().await?;
+    let bytes = read_probe(&mut channel, command.into_bytes(), limit + 1).await?;
+    if bytes.len() > limit {
+        return Err(Failure::Core);
+    }
+    Ok(bytes)
+}
+
+pub(super) async fn read_probe(
+    channel: &mut Channel<Msg>,
+    command: Vec<u8>,
+    limit: usize,
+) -> Result<Vec<u8>> {
     channel.exec(false, command).await?;
     let mut output = Vec::new();
     while let Some(msg) = channel.wait().await {
         match msg {
-            ChannelMsg::Data { data } if output.len() + data.len() <= limit => {
-                output.extend_from_slice(&data)
+            ChannelMsg::Data { data } => {
+                output.extend_from_slice(&data[..data.len().min(limit - output.len())]);
+                if output.len() == limit {
+                    break;
+                }
             }
-            ChannelMsg::Data { .. } => return Err(Failure::Core),
             ChannelMsg::Close | ChannelMsg::Eof => break,
             _ => {}
         }

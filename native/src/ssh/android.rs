@@ -268,6 +268,74 @@ pub extern "system" fn Java_com_chmouel_chouterm_SshNative_send(
     }
 }
 
+// Keep paths as bytes. Git permits non-UTF-8 names, tabs and embedded newlines.
+fn git_command(args: &[u8]) -> Vec<u8> {
+    use herdr_protocol::hc::endpoint::posix_command;
+    let mut command = format!("{} sh", posix_command(include_str!("git.sh"))).into_bytes();
+    for arg in args.split(|&b| b == 0) {
+        command.extend_from_slice(b" '");
+        for &b in arg {
+            if b == b'\'' {
+                command.extend_from_slice(b"'\"'\"'");
+            } else if b == b'\\' {
+                command.extend_from_slice(br#"'"\\"'"#);
+            } else {
+                command.push(b);
+            }
+        }
+        command.push(b'\'');
+    }
+    command
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_chmouel_chouterm_SshNative_git(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    args: JByteArray,
+    active: JObject,
+) -> jbyteArray {
+    let (Some(shell), Ok(args)) = (lookup(id), env.convert_byte_array(args)) else {
+        return null_mut();
+    };
+    let command = git_command(&args);
+    let bytes = IO.block_on(async {
+        let deadline = tokio::time::sleep(Duration::from_secs(10));
+        tokio::pin!(deadline);
+        let cancelled = async {
+            loop {
+                let running = env
+                    .call_method(&active, "getAsBoolean", "()Z", &[])
+                    .and_then(|v| v.z());
+                if !matches!(running, Ok(true)) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::pin!(cancelled);
+        let Ok(mut channel) = (tokio::select! {
+            biased;
+            _ = &mut cancelled => return None,
+            _ = &mut deadline => return Some(b"timeout\0".to_vec()),
+            result = shell.connection.0.channel_open_session() => result,
+        }) else {
+            return None;
+        };
+        let result = tokio::select! {
+            _ = cancelled => None,
+            _ = deadline => Some(b"timeout\0".to_vec()),
+            result = core::read_probe(&mut channel, command, 512 * 1024 + 1) => result.ok(),
+        };
+        let _ = timeout(Duration::from_millis(250), channel.close()).await;
+        result
+    });
+    bytes
+        .and_then(|data| env.byte_array_from_slice(&data).ok())
+        .map_or(null_mut(), |s| s.into_raw())
+}
+
 fn projects_command(root: &str) -> String {
     use herdr_protocol::hc::endpoint::{posix_command, shell_quote};
     format!(
@@ -449,6 +517,63 @@ fn shutdown(shell: Arc<Shell>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git_reads_literal_paths_from_the_pane_without_touching_the_index() {
+        use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt, process::Command};
+        let root = std::env::temp_dir().join(format!("git-{}'s repo", rand::random::<u64>()));
+        let pane = root.join("subdir");
+        fs::create_dir_all(&pane).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .env("HOME", &root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        let name = ":(glob)* '$HOME' $(false)\t\n";
+        fs::write(root.join(name), "original\n").unwrap();
+        git(&["add", "--all"]);
+        fs::write(root.join(name), "review\n").unwrap();
+        let unusual = OsStr::from_bytes(b"new-\xff");
+        fs::write(root.join(unusual), "untracked\n").unwrap();
+        let index = || fs::read(root.join(".git/index")).unwrap();
+        let before = index();
+        let run = |op: &str, expected: &std::path::Path, path: &OsStr| {
+            let args = [
+                pane.as_os_str().as_bytes(),
+                op.as_bytes(),
+                expected.as_os_str().as_bytes(),
+                path.as_bytes(),
+            ]
+            .join(&0);
+            let output = Command::new("sh")
+                .env("HOME", &root)
+                .arg("-c")
+                .arg(OsStr::from_bytes(&git_command(&args)))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let status = run("status", &root, name.as_ref());
+        assert!(status.contains(&format!("1\t0\t{name}\0\0")));
+        assert!(status.contains(&format!("1\t1\t{name}\0\0")));
+        let staged = run("staged", &root, name.as_ref());
+        assert!(staged.contains("+original\n"));
+        assert!(!staged.contains("+review\n"));
+        assert!(run("unstaged", &root, name.as_ref()).contains("-original\n+review\n"));
+        assert!(run("untracked", &root, unusual).contains("+untracked\n"));
+        assert!(run("counts", &root, unusual).contains("1\t0\t\0/dev/null\0"));
+        assert_eq!(run("unstaged", &pane, name.as_ref()), "changed\0");
+        assert_eq!(before, index());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn projects_include_nested_checkouts_without_remote_credentials() {
         use std::{fs, process::Command};

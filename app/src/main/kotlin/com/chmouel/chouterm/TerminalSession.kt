@@ -64,6 +64,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
     val inputEpoch = MutableStateFlow(0L)
     fun invalidateInput() = inputEpoch.update { it + 1 }
     fun inputTarget() = InputTarget(this, inputEpoch.value, layout.value?.channel ?: 0L)
+    val shellCwd = MutableStateFlow<String?>(null)
     val uploads = MutableStateFlow<List<UploadedFile>>(emptyList())
     val layout = MutableStateFlow<CoreLayout?>(null)
     @Volatile var restoring = previous
@@ -667,6 +668,7 @@ internal class TerminalSession(val host: Profile, private val share: Long = 0, r
                 return@postDelayed
             }
             val channel = layout.value?.channel
+            if (!host.core) shellCwd.value = TerminalNative.metadata(false)?.let(::directoryPath)
             val data = TerminalNative.frame(full)
             val images = TerminalNative.images()?.let(imageCache::load)
             val frame = TerminalFrame(data, TerminalNative.clipboard(), images, rexGrid ?: requireNotNull(grid),

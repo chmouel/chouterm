@@ -164,6 +164,7 @@ internal class TerminalView(
         private set
     private var drawFrame: ((TerminalFrame) -> Unit)? = null
     var hasAgents: () -> Boolean = { false }
+    var openGitChanges: () -> Unit = {}
     var sendToAgent: (String) -> Unit = {}
     var selection: TerminalSelection? = null
         private set
@@ -688,6 +689,7 @@ internal class TerminalView(
         }
         if (event.isCtrlPressed && event.isShiftPressed) {
             when (code) {
+                KeyEvent.KEYCODE_G -> { if (event.repeatCount == 0) openGitChanges(); return true }
                 KeyEvent.KEYCODE_V -> { actions.paste(); return true }
                 KeyEvent.KEYCODE_C -> { actions.lastOutput(); return true }
             }

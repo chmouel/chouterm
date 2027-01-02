@@ -58,6 +58,7 @@ internal fun KeyAction.description(snippets: List<Snippet>): String = when (this
         "dictate" -> "Dictate message with offline voice input"
         "agent" -> "Agent shortcuts"
         "hints" -> "Hints"
+        "git_changes" -> "Git Changes"
         "autocomplete" -> "Toggle suggestions"
         "esc" -> "Escape"
         "pgup" -> "Page up"

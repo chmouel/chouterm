@@ -18,6 +18,12 @@ Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/her
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/dictation.png" alt="Offline dictation transcribing “Run the tests and show me what failed.”">
 </p>
 
+<p align="center">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/jump-to-agent.png" alt="Agent picker showing Codex, Claude and OpenCode sessions">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/git-changes.png" alt="Git Changes showing a unified diff with line numbers and hunk navigation">
+  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/build-your-keyboard.png" alt="Custom terminal keyboard with a Git Changes key">
+</p>
+
 ## Gestures
 
 <p align="center">

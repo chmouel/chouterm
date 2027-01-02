@@ -34,7 +34,7 @@ internal val iconGroups = mapOf(
 internal val keyboardIcons = iconGroups.values.flatten().toSet()
 
 internal fun KeyAction.suggestedIcon(): String? = when (this) {
-    is KeyAction.Control -> id.takeIf { it in keyboardIcons }
+    is KeyAction.Control -> if (id == "git_changes") "branch" else id.takeIf { it in keyboardIcons }
     is KeyAction.Herdr -> entry.id.takeIf { it in keyboardIcons }
     is KeyAction.Literal, is KeyAction.LinkedSnippet, is KeyAction.Shortcut -> null
 }

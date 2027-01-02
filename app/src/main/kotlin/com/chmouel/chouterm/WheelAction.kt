@@ -18,6 +18,7 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
     NextPane("Next pane", keyIcon("next_pane")!!),
     NextAgent("Next agent", keyIcon("next_agent")!!),
     Commands("Commands", keyIcon("prefix")!!),
+    GitChanges("Git Changes", keyIcon("branch")!!),
     Hints("Hints", keyIcon("hints")!!);
 
     fun label(ssh: Boolean) = if (ssh && this == NewTab) "New shell" else label

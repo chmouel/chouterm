@@ -125,6 +125,16 @@ class KeyboardLayoutTest {
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
     }
 
+    @Test fun gitChangesCanBeSavedAsALocalKeyAndWheelAction() {
+        val action = actionChoices("Git Changes", emptyMap(), emptyList()).getValue("Terminal").single()
+        assertEquals(KeyAction.Control("git_changes"), action)
+        val layout = KeyboardLayout(listOf(listOf(ToolbarKey(action)), emptyList()))
+        assertEquals(layout, KeyboardLayout.parse(layout.configJson()))
+        val wheel = WheelAction(WheelBuiltin.GitChanges)
+        assertEquals(wheel, parseWheelAction(wheelActionJson(wheel), WheelAction.NewTab))
+        assertTrue(wheel.available(null, 1, false))
+    }
+
     @Test fun spacersAlignKeysAcrossRowsAndStayOutOfOtherPickers() {
         val layout = KeyboardLayout.parse("""[["esc","spacer","arrow_up"],["tab","arrow_left","arrow_down"]]""")
         assertEquals(layout, KeyboardLayout.parse(layout.configJson()))

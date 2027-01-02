@@ -179,6 +179,11 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     var palette by remember(current, core?.channel, status) { mutableStateOf(false) }
     var snippets by remember(current, core?.channel, status) { mutableStateOf(false) }
     val focused = core?.focus
+    var gitOpen by remember(current, core?.channel, focused, status) { mutableStateOf(false) }
+    val gitDirectory = if (current != null && !current.host.core) {
+        key(current.id) { current.shellCwd.collectAsState().value }
+    } else live?.current?.destinations?.find { it.focus == focused }?.pane?.cwd
+    var gitSummary by remember(current, focused, gitDirectory, status) { mutableStateOf<String?>(null) }
     val split = core?.tabs?.find { it.id == focused?.tab && it.panes.size > 1 }
     val showing = picking && split != null && status == ShellState.Active
     var closingTab by remember(current, core?.channel, core?.version, status) { mutableStateOf<CoreTab?>(null) }
@@ -194,7 +199,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
         (keyboardSettings && loaded) ||
         (agentShortcutEdit != null && loaded) ||
         (jump && current != null) ||
-        (searching && current != null) ||
+        gitOpen || (searching && current != null) ||
         (palette && core != null && status == ShellState.Active) ||
         (snippets && current != null && status == ShellState.Active) ||
         agentText != null
@@ -223,6 +228,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
             keyboardSettings = false
             agentShortcutEdit = null
             jump = false
+            gitOpen = false
             searching = false
             picking = false
             palette = false
@@ -260,6 +266,9 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
     ) {
         if (jump && current != null) key(current, core?.channel) {
             TabJump(model, tabs, current) { jump = false }
+        }
+        if (gitOpen && current != null && status == ShellState.Active) key(current, focused, gitDirectory) {
+            GitChangesSheet(current, gitDirectory, resumed, { gitSummary = it }) { gitOpen = false }
         }
         if (searching && current != null) key(current, core?.channel) {
             HistorySearch(current) { searching = false }
@@ -361,6 +370,17 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         DropdownMenuItem(text = { Text("Workspaces") }, leadingIcon = { KeyIcon(stack, null, 24.dp) },
                             onClick = { expanded = false; jump = true })
                         if (!current.host.core || focused != null) {
+                            DropdownMenuItem(text = {
+                                Column {
+                                    Text("Git Changes")
+                                    gitSummary?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }, leadingIcon = { KeyIcon(keyIcon("branch")!!, null, 24.dp) },
+                                onClick = { expanded = false; gitOpen = true })
                             DropdownMenuItem(text = { Text("Hints") },
                                 leadingIcon = { KeyIcon(keyIcon("hints")!!, null, 24.dp) },
                                 onClick = { expanded = false; terminalView?.openHints(hostColors[current.host.color].toArgb()) })
@@ -454,6 +474,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         sendToAgent = model::requestAgentSend
                     }
                 }
+                SideEffect { view.openGitChanges = { gitOpen = true } }
                 DisposableEffect(view) {
                     terminalView = view
                     onDispose { if (terminalView === view) terminalView = null }
@@ -563,6 +584,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                         when (action) {
                             is KeyAction.Control -> when (action.id) {
                                 "agent" -> wheelAgentMenu = agent != null
+                                "git_changes" -> gitOpen = true
                                 "hints" -> view.toggleHints(accent.toArgb())
                                 "esc" -> if (view.hints != null) view.closeHints()
                                     else view.press(target, action.id, keyboardLayout.prefix)
@@ -676,6 +698,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                     WheelBuiltin.NextPane -> model.navigate(current, "next_pane")
                     WheelBuiltin.NextAgent -> model.navigate(current, "next_agent")
                     WheelBuiltin.Commands -> palette = true
+                    WheelBuiltin.GitChanges -> gitOpen = true
                     WheelBuiltin.Hints -> view.toggleHints(hostColors[current.host.color].toArgb())
                 }
             }
