@@ -197,7 +197,7 @@ class ActionWheelTest {
         idle(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 200)
         assertEquals(listOf(0), edits)
         touch(MotionEvent.ACTION_UP, 195, -120)
-        assertEquals(listOf(WheelAction.Search, WheelAction.CopyOutput), actions)
+        assertEquals(listOf(WheelAction(WheelBuiltin.GitChanges), WheelAction.CopyOutput), actions)
         assertTrue(navigation.isEmpty())
     }
 }

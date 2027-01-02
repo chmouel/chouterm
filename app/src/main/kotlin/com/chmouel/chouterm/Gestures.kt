@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 
 internal enum class GestureAction(val swipe: String, val tap: String = swipe) {
@@ -80,12 +81,25 @@ internal fun GestureSettings(library: Library, save: (Map<TerminalGesture, Gestu
                 }
                 Text("Swipe left or up to go forward, right or down to go back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(onClick = { wheelSettings = true }) { Text("Edit wheel") }
-                    TextButton(onClick = { save(defaultGestures) }, enabled = bindings != defaultGestures) {
-                        Text("Restore defaults")
+                Surface(onClick = { wheelSettings = true }, shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(76.dp).clearAndSetSemantics {}) {
+                            WheelFace(library.wheel, accent, false, null, { true }, {}, {},
+                                Modifier.fillMaxSize(), showLabels = false)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Action wheel", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Edit wheel", style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                        Glyph(R.drawable.ic_chevron_right, null)
                     }
                 }
+                TextButton(onClick = { save(defaultGestures) }, enabled = bindings != defaultGestures,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Restore defaults") }
                 Spacer(Modifier.height(4.dp))
             }
         }

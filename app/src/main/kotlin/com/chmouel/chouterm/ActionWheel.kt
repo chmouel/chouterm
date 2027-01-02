@@ -174,7 +174,7 @@ private fun wedge(radius: Float, outer: Float, count: Int): Path {
 @Composable
 internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, selected: Int?,
     enabled: (WheelAction) -> Boolean, choose: (Int?) -> Unit, edit: (Int) -> Unit, modifier: Modifier,
-    snippets: List<Snippet> = emptyList()) {
+    snippets: List<Snippet> = emptyList(), showLabels: Boolean = true) {
     val base = Color(0xff101318)
     val ink = Color(0xfff6faf7)
     val surface = accent.copy(alpha = .08f).compositeOver(base)
@@ -220,7 +220,7 @@ internal fun WheelFace(actions: List<WheelAction>, accent: Color, ssh: Boolean, 
                 onLongClick("Change action") { edit(index); true }
             }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 KeyIcon(action.icon, null, icon, if (available && index != active) accent else color)
-                BasicText(label, style = TextStyle(color = color, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                if (showLabels) BasicText(label, style = TextStyle(color = color, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     autoSize = TextAutoSize.StepBased(minFontSize = font * .75f, maxFontSize = font, stepSize = .5.sp))
             }
         }

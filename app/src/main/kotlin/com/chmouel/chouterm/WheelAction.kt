@@ -102,10 +102,10 @@ internal fun parseWheelAction(value: Any?, fallback: WheelAction): WheelAction =
     }
 } catch (_: Exception) { fallback }
 
-internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction.Search,
+internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction(WheelBuiltin.GitChanges),
     WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
 
-internal val sshDefaultWheel = listOf(WheelAction.NewTab, WheelAction.Keyboard, WheelAction.Search,
+internal val sshDefaultWheel = listOf(WheelAction.NewTab, WheelAction.Keyboard, WheelAction(WheelBuiltin.GitChanges),
     WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
 
 internal fun wheelFor(host: Profile, wheel: List<WheelAction>) =
