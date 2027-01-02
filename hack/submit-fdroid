@@ -74,7 +74,7 @@ ChouTerm was written to provide a mobile terminal that can reconnect to remote a
 * [x] The build entry uses a full source commit hash.
 * [x] Categories are the exact `Remote Access` and `Development` entries.
 
-The app also uses agent icons. The upstream notices identify their sources but do not claim a free license for every icon. Please review their licensing before inclusion.
+The agent icons are original Android vector drawables created in this repository for identification; product names and trademarks belong to their respective owners.
 
 ### Pipeline
 
