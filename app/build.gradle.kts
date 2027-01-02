@@ -1,4 +1,32 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+// Release signing is optional and kept out of git: if keystore.properties
+// is absent (e.g. on a fresh clone or in CI), the release build type stays
+// unsigned, which is what the GitHub release workflow expects.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties()
+val releaseKeystoreFile =
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use(keystoreProperties::load)
+        val missingProperties =
+            listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+                .filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+        if (missingProperties.isNotEmpty()) {
+            throw GradleException(
+                "Invalid keystore.properties: missing ${missingProperties.joinToString()}.",
+            )
+        }
+        rootProject.file(keystoreProperties.getProperty("storeFile")).also {
+            if (!it.isFile) {
+                throw GradleException(
+                    "Release signing keystore does not exist: ${it.absolutePath}",
+                )
+            }
+        }
+    } else {
+        null
+    }
 
 plugins {
     alias(libs.plugins.android.application)
@@ -25,12 +53,27 @@ android {
         it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     }
 
+    signingConfigs {
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         debug {
             ndk.abiFilters += listOf("arm64-v8a", "x86_64")
         }
         release {
             ndk.abiFilters += listOf("arm64-v8a", "x86_64")
+            if (releaseKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
