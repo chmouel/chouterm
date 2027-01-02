@@ -138,6 +138,13 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
 
     fun style(value: Appearance) = update(library.value.copy(appearance = value))
 
+    fun agentShortcuts(agent: AgentMark, config: AgentShortcutConfig) {
+        val current = library.value
+        val updated = if (config == agent.defaultShortcuts()) current.agentShortcuts - agent
+            else current.agentShortcuts + (agent to config)
+        update(current.copy(agentShortcuts = updated))
+    }
+
     fun backgroundMinutes(value: Int) {
         getApplication<ChouTermApp>().sessions.configure(value)
         update(library.value.copy(backgroundMinutes = value))

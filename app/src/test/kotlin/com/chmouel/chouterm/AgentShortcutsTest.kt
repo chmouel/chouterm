@@ -43,7 +43,7 @@ class AgentShortcutsTest {
             agent.value = AgentMark.Claude
             compose.onAllNodesWithContentDescription("Claude Code shortcuts")[0].performClick()
             compose.onNodeWithText("/context").performClick()
-            assertEquals(listOf(KeyAction.Literal("/context")), actions)
+            assertEquals(listOf(KeyAction.Literal("/context ")), actions)
             compose.onNodeWithText("AI").performClick()
             agent.value = null
             compose.onNodeWithText("/context").assertDoesNotExist()
@@ -67,7 +67,7 @@ class AgentShortcutsTest {
                 open()
                 compose.onNodeWithText("Shift+$arrow").performClick()
             }
-            assertEquals(listOf(KeyAction.Literal("/model"), KeyAction.Shortcut(listOf(KeyStep("arrow_left", 1))),
+            assertEquals(listOf(KeyAction.Literal("/model "), KeyAction.Shortcut(listOf(KeyStep("arrow_left", 1))),
                 KeyAction.Shortcut(listOf(KeyStep("arrow_right", 1)))), actions)
             open()
             agent.value = AgentMark.Claude
@@ -78,7 +78,7 @@ class AgentShortcutsTest {
             agent.value = AgentMark.OpenCode
             open()
             compose.onNodeWithText("/models").performClick()
-            assertEquals(KeyAction.Literal("/models"), actions.last())
+            assertEquals(KeyAction.Literal("/models "), actions.last())
             agent.value = AgentMark.Pi
             open()
             compose.onNodeWithText("/tree").assertIsDisplayed()

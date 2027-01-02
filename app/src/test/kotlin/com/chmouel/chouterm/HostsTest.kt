@@ -1,7 +1,11 @@
 package com.chmouel.chouterm
 
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -195,6 +199,55 @@ class HostsTest {
             store.save(Library(appearance = style))
             assertEquals(style, store.load().appearance)
         }
+    }
+
+    @Test fun agentShortcutOverridesSurviveReloadAndDefaultsAreOmitted() = runBlocking {
+        val store = Hosts(RuntimeEnvironment.getApplication())
+        val changed = AgentMark.Codex.defaultShortcuts().copy(
+            commands = listOf(AgentShortcutCommand("/model"), AgentShortcutCommand("/commit", true)),
+            snippets = listOf(AgentShortcutSnippet("review"), AgentShortcutSnippet("always", true),
+                AgentShortcutSnippet("never", false)),
+            keys = listOf(AgentShortcutKey("Submit", listOf("ctrl+enter", "arrow_down"))),
+        )
+        val saved = Library(agentShortcuts = mapOf(AgentMark.Codex to changed))
+        store.save(saved)
+        assertEquals(saved, store.load())
+        assertEquals(AgentMark.Claude.defaultShortcuts(), store.load().agentShortcutsFor(AgentMark.Claude))
+        store.save(Library(agentShortcuts = mapOf(AgentMark.Codex to AgentMark.Codex.defaultShortcuts())))
+        assertTrue(store.load().agentShortcuts.isEmpty())
+        store.save(Library())
+    }
+
+    @Test fun agentCommandsNormalizeAndRejectUnsafeValues() {
+        assertEquals("/commit", validAgentCommand("  commit  "))
+        assertEquals("/usage", validAgentCommand("/usage"))
+        assertNull(validAgentCommand("/two words"))
+        assertNull(validAgentCommand("/bad\u0000command"))
+        assertNull(validAgentCommand("/"))
+    }
+
+    @Test fun legacyAndInvalidAgentShortcutDataFallBackPerAgent() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Hosts(app)
+        val key = stringPreferencesKey("library")
+        store.save(Library())
+        val legacy = JSONObject(app.settings.data.first()[key]!!).apply { remove("agentShortcuts") }
+        app.settings.edit { it[key] = legacy.toString() }
+        assertTrue(store.load().agentShortcuts.isEmpty())
+
+        val valid = JSONObject().put("commands", JSONArray()).put("snippets", JSONArray()).put("keys", JSONArray())
+        val badSnippets = JSONObject().put("commands", JSONArray()).put("snippets", "bad").put("keys", JSONArray())
+        val duplicateCommands = JSONObject().put("commands", JSONArray(listOf(
+            JSONObject().put("command", "/usage"), JSONObject().put("command", "/usage"))))
+            .put("snippets", JSONArray()).put("keys", JSONArray())
+        val raw = legacy.put("agentShortcuts", JSONObject().put(AgentMark.Codex.name, valid)
+            .put(AgentMark.Claude.name, badSnippets).put(AgentMark.Pi.name, duplicateCommands)).toString()
+        app.settings.edit { it[key] = raw }
+        val loaded = store.load()
+        assertEquals(AgentShortcutConfig(emptyList(), emptyList(), emptyList()), loaded.agentShortcutsFor(AgentMark.Codex))
+        assertEquals(AgentMark.Claude.defaultShortcuts(), loaded.agentShortcutsFor(AgentMark.Claude))
+        assertEquals(AgentMark.Pi.defaultShortcuts(), loaded.agentShortcutsFor(AgentMark.Pi))
+        store.save(Library())
     }
 
     @Test fun savedHostsPinsAndSettingsSurviveReload() = runBlocking {

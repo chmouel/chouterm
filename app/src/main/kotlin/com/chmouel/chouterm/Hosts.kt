@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
+import java.util.Locale
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -138,12 +139,15 @@ internal data class Library(
     val gestures: Map<TerminalGesture, GestureAction> = defaultGestures,
     val wheel: List<WheelAction> = defaultWheel,
     val hostStyles: Map<String, Appearance> = emptyMap(),
+    val agentShortcuts: Map<AgentMark, AgentShortcutConfig> = emptyMap(),
 ) {
     fun withoutHostKey(endpoint: String) = copy(hosts = hosts.map { host ->
         if (host.endpoint == endpoint) host.copy(fingerprint = "") else host
     })
 
     fun styleFor(id: String) = hostStyles[id]?.let(appearance::withDisplay) ?: appearance
+
+    fun agentShortcutsFor(agent: AgentMark) = agentShortcuts[agent] ?: agent.defaultShortcuts()
 
     val usesPin get() = keys.any { it.protection == KeyProtection.Pin }
     val startupHost get() = hosts.firstOrNull { it.id == autoConnect && it.canAutoConnect }
@@ -162,6 +166,56 @@ internal data class Library(
 
 internal val Context.settings by preferencesDataStore("terminal")
 private val libraryKey = stringPreferencesKey("library")
+
+private fun parseAgentShortcuts(value: JSONObject?): Map<AgentMark, AgentShortcutConfig> = buildMap {
+    for (agent in AgentMark.entries) {
+        val saved = value?.optJSONObject(agent.name) ?: continue
+        val config = runCatching {
+            val commandsJson = saved.getJSONArray("commands")
+            require(commandsJson.length() <= 32)
+            val commands = List(commandsJson.length()) { index ->
+                val row = commandsJson.getJSONObject(index)
+                val command = row.getString("command")
+                require(validAgentCommand(command) == command)
+                AgentShortcutCommand(command, row.optBoolean("sendEnter"))
+            }
+            require(commands.map { it.command.lowercase(Locale.ROOT) }.distinct().size == commands.size)
+            val snippetsJson = when (saved.opt("snippets")) {
+                null, JSONObject.NULL -> JSONArray()
+                else -> saved.getJSONArray("snippets")
+            }
+            require(snippetsJson.length() <= 32)
+            val snippets = List(snippetsJson.length()) { index ->
+                val row = snippetsJson.getJSONObject(index)
+                val id = row.getString("id")
+                require(id.isNotBlank() && id.length <= 128)
+                val sendEnter = row.opt("sendEnter")?.takeUnless { it == JSONObject.NULL }?.let { it as Boolean }
+                AgentShortcutSnippet(id, sendEnter)
+            }
+            require(snippets.map { it.id }.distinct().size == snippets.size)
+            val keysJson = saved.getJSONArray("keys")
+            require(keysJson.length() <= 32)
+            val keys = List(keysJson.length()) { index ->
+                val row = keysJson.getJSONObject(index)
+                val label = row.getString("label")
+                require(label.isNotBlank() && label.length <= 64 && label.none(Char::isISOControl))
+                val stepsJson = row.getJSONArray("steps")
+                require(stepsJson.length() in 1..64)
+                val steps = List(stepsJson.length()) { step -> KeyStep.parse(stepsJson.getString(step)).json() }
+                AgentShortcutKey(label, steps)
+            }
+            require(keys.map { it.label.lowercase(Locale.ROOT) }.distinct().size == keys.size)
+            AgentShortcutConfig(commands, snippets, keys)
+        }.getOrNull() ?: continue
+        if (config != agent.defaultShortcuts()) put(agent, config)
+    }
+}
+
+internal fun validAgentCommand(value: String): String? {
+    val command = value.trim().let { if (it.startsWith('/')) it else "/$it" }
+    return command.takeIf { it.length in 2..80 && it.none(Char::isISOControl) &&
+        it.drop(1).none(Char::isWhitespace) }
+}
 
 internal class Hosts(private val context: Context) {
     suspend fun load(): Library {
@@ -216,7 +270,7 @@ internal class Hosts(private val context: Context) {
                 parseWheelAction(wheel?.opt(index), defaultWheel[index % defaultWheel.size])
             }, hosts.mapNotNull { host ->
                 data.optJSONObject("hostStyles")?.optJSONObject(host.id)?.let { host.id to it.display() }
-            }.toMap())
+            }.toMap(), parseAgentShortcuts(data.optJSONObject("agentShortcuts")))
     }
 
     suspend fun save(library: Library) {
@@ -247,6 +301,15 @@ internal class Hosts(private val context: Context) {
                 .put("keyboard", library.keyboard.configJson()).put("keySize", library.keyboard.size.name)
                 .put("prefix", library.keyboard.prefix).put("snippets", snippets)
                 .put("hostStyles", JSONObject(library.hostStyles.mapValues { it.value.displayJson() }))
+                .put("agentShortcuts", JSONObject(library.agentShortcuts.mapKeys { it.key.name }.mapValues { (_, config) ->
+                    JSONObject().put("commands", JSONArray(config.commands.map { command ->
+                        JSONObject().put("command", command.command).put("sendEnter", command.sendEnter)
+                    })).put("snippets", JSONArray(config.snippets.map { snippet ->
+                        JSONObject().put("id", snippet.id).put("sendEnter", snippet.sendEnter)
+                    })).put("keys", JSONArray(config.keys.map { key ->
+                        JSONObject().put("label", key.label).put("steps", JSONArray(key.steps))
+                    }))
+                }))
                 .put("scrollPercent", scrollPercent).put("followOutput", followOutput).put("bell", bell.name)
                 .put("copyOnSelect", copyOnSelect).put("confirmAll", confirmAll)
                 .put("history", history).put("keyboardResize", keyboardResize.name)

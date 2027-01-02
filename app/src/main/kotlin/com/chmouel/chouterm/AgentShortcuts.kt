@@ -9,56 +9,63 @@ import androidx.compose.ui.unit.dp
 internal val CoreLayout.focusedAgent: AgentMark?
     get() = agentMark(current?.destinations?.firstOrNull { it.focus == focus }?.pane?.agent)
 
-private class AgentShortcuts(val commands: List<String>, val keys: List<Pair<String, KeyStep>>)
+internal data class AgentShortcutCommand(val command: String, val sendEnter: Boolean = false)
+internal data class AgentShortcutSnippet(val id: String, val sendEnter: Boolean? = null)
+internal data class AgentShortcutKey(val label: String, val steps: List<String>)
+internal data class AgentShortcutConfig(
+    val commands: List<AgentShortcutCommand>,
+    val snippets: List<AgentShortcutSnippet> = emptyList(),
+    val keys: List<AgentShortcutKey>,
+)
 
-private fun AgentMark.shortcuts() = when (this) {
-    AgentMark.Codex -> AgentShortcuts(
-        listOf("/model", "/plan", "/review", "/diff", "/status", "/compact"),
-        listOf(
-            "Question or queued edit" to KeyStep.parse("shift+arrow_left"),
-            "Back toward prompt" to KeyStep.parse("shift+arrow_right"),
-            "Increase effort" to KeyStep.parse("shift+arrow_up"),
-            "Decrease effort" to KeyStep.parse("shift+arrow_down"),
-            "Transcript" to KeyStep.parse("ctrl+t"),
-            "Search history" to KeyStep.parse("ctrl+r"),
+internal fun AgentMark.defaultShortcuts() = when (this) {
+    AgentMark.Codex -> AgentShortcutConfig(
+        listOf("/model", "/plan", "/review", "/diff", "/status", "/compact").map(::AgentShortcutCommand),
+        keys = listOf(
+            AgentShortcutKey("Question or queued edit", listOf("shift+arrow_left")),
+            AgentShortcutKey("Back toward prompt", listOf("shift+arrow_right")),
+            AgentShortcutKey("Increase effort", listOf("shift+arrow_up")),
+            AgentShortcutKey("Decrease effort", listOf("shift+arrow_down")),
+            AgentShortcutKey("Transcript", listOf("ctrl+t")),
+            AgentShortcutKey("Search history", listOf("ctrl+r")),
         ),
     )
-    AgentMark.Claude -> AgentShortcuts(
-        listOf("/model", "/plan", "/context", "/compact", "/diff", "/resume"),
-        listOf(
-            "Cycle permissions" to KeyStep.parse("shift+tab"),
-            "Transcript" to KeyStep.parse("ctrl+o"),
-            "Task list" to KeyStep.parse("ctrl+t"),
-            "Search history" to KeyStep.parse("ctrl+r"),
-            "Earlier /btw answer" to KeyStep.parse("shift+arrow_left"),
-            "Later /btw answer" to KeyStep.parse("shift+arrow_right"),
+    AgentMark.Claude -> AgentShortcutConfig(
+        listOf("/model", "/plan", "/context", "/compact", "/diff", "/resume").map(::AgentShortcutCommand),
+        keys = listOf(
+            AgentShortcutKey("Cycle permissions", listOf("shift+tab")),
+            AgentShortcutKey("Transcript", listOf("ctrl+o")),
+            AgentShortcutKey("Task list", listOf("ctrl+t")),
+            AgentShortcutKey("Search history", listOf("ctrl+r")),
+            AgentShortcutKey("Earlier /btw answer", listOf("shift+arrow_left")),
+            AgentShortcutKey("Later /btw answer", listOf("shift+arrow_right")),
         ),
     )
-    AgentMark.OpenCode -> AgentShortcuts(
-        listOf("/models", "/agents", "/sessions", "/new", "/editor", "/btw"),
-        listOf(
-            "Commands" to KeyStep.parse("ctrl+p"),
-            "Cycle agents" to KeyStep.parse("shift+tab"),
-            "Cycle recent models" to KeyStep.parse("f2"),
-            "Recent sessions" to KeyStep.parse("ctrl+o"),
+    AgentMark.OpenCode -> AgentShortcutConfig(
+        listOf("/models", "/agents", "/sessions", "/new", "/editor", "/btw").map(::AgentShortcutCommand),
+        keys = listOf(
+            AgentShortcutKey("Commands", listOf("ctrl+p")),
+            AgentShortcutKey("Cycle agents", listOf("shift+tab")),
+            AgentShortcutKey("Cycle recent models", listOf("f2")),
+            AgentShortcutKey("Recent sessions", listOf("ctrl+o")),
         ),
     )
-    AgentMark.Pi -> AgentShortcuts(
-        listOf("/model", "/settings", "/tree", "/compact", "/resume", "/new"),
-        listOf(
-            "Cycle thinking level" to KeyStep.parse("shift+tab"),
-            "Next model" to KeyStep.parse("ctrl+p"),
-            "Toggle thinking" to KeyStep.parse("ctrl+t"),
-            "Toggle tool output" to KeyStep.parse("ctrl+o"),
+    AgentMark.Pi -> AgentShortcutConfig(
+        listOf("/model", "/settings", "/tree", "/compact", "/resume", "/new").map(::AgentShortcutCommand),
+        keys = listOf(
+            AgentShortcutKey("Cycle thinking level", listOf("shift+tab")),
+            AgentShortcutKey("Next model", listOf("ctrl+p")),
+            AgentShortcutKey("Toggle thinking", listOf("ctrl+t")),
+            AgentShortcutKey("Toggle tool output", listOf("ctrl+o")),
         ),
     )
-    AgentMark.Antigravity -> AgentShortcuts(
-        listOf("/model", "/plan", "/context", "/compact", "/tasks", "/resume"),
-        listOf(
-            "Cycle modes" to KeyStep.parse("shift+tab"),
-            "Toggle steps" to KeyStep.parse("ctrl+o"),
-            "Review artifact" to KeyStep.parse("ctrl+r"),
-            "Open editor" to KeyStep.parse("ctrl+g"),
+    AgentMark.Antigravity -> AgentShortcutConfig(
+        listOf("/model", "/plan", "/context", "/compact", "/tasks", "/resume").map(::AgentShortcutCommand),
+        keys = listOf(
+            AgentShortcutKey("Cycle modes", listOf("shift+tab")),
+            AgentShortcutKey("Toggle steps", listOf("ctrl+o")),
+            AgentShortcutKey("Review artifact", listOf("ctrl+r")),
+            AgentShortcutKey("Open editor", listOf("ctrl+g")),
         ),
     )
 }
@@ -82,21 +89,23 @@ internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> U
         action(event)
     }
     DropdownMenu(expanded = open, onDismissRequest = dismiss, modifier = Modifier.width(280.dp)) {
-        val shortcuts = remember(agent) { agent.shortcuts() }
+        val shortcuts = remember(agent) { agent.defaultShortcuts() }
         Text("Insert command", Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         for (row in shortcuts.commands.chunked(2)) {
             Row(Modifier.fillMaxWidth()) {
-                for (command in row) {
+                for (item in row) {
+                    val command = item.command
                     DropdownMenuItem(text = { Text(command) }, modifier = Modifier.weight(1f),
-                        onClick = { choose(KeyAction.Literal("$command ")) })
+                        onClick = { choose(KeyAction.Literal(if (item.sendEnter) "$command\r" else "$command ")) })
                 }
             }
         }
         HorizontalDivider()
-        for ((label, step) in shortcuts.keys) {
-            DropdownMenuItem(text = { Text(label) }, trailingIcon = { Text(step.label) },
-                onClick = { choose(KeyAction.Shortcut(listOf(step))) })
+        for (item in shortcuts.keys) {
+            val steps = item.steps.map(KeyStep::parse)
+            DropdownMenuItem(text = { Text(item.label) }, trailingIcon = { Text(steps.joinToString(" › ") { it.label }) },
+                onClick = { choose(KeyAction.Shortcut(steps)) })
         }
     }
 }
