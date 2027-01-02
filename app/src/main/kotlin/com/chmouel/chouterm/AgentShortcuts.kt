@@ -89,7 +89,7 @@ internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> U
             Row(Modifier.fillMaxWidth()) {
                 for (command in row) {
                     DropdownMenuItem(text = { Text(command) }, modifier = Modifier.weight(1f),
-                        onClick = { choose(KeyAction.Literal(command)) })
+                        onClick = { choose(KeyAction.Literal("$command ")) })
                 }
             }
         }
