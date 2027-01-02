@@ -56,7 +56,9 @@ jobs:
       - name: Cache Cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/registry
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
           restore-keys: cargo-registry-${{ runner.os }}-
 
@@ -69,14 +71,20 @@ jobs:
           key: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/ci.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-${{ hashFiles('native/build.rs', 'native/src/**', 'native/vendor/**') }}
           restore-keys: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/ci.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-
 
+      - name: Cache release tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/chouterm-tools
+          key: release-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hack/prepare-release-tools') }}
+
       - name: Install Android and native toolchains
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006"
           rustup target add aarch64-linux-android x86_64-linux-android
           sudo apt-get update
           sudo apt-get install -y libclang-18-dev python3-yaml
-          hack/prepare-release-tools "$RUNNER_TEMP/chouterm-tools"
-          echo "$RUNNER_TEMP/chouterm-tools/zig" >> "$GITHUB_PATH"
+          hack/prepare-release-tools "$HOME/chouterm-tools"
+          echo "$HOME/chouterm-tools/zig" >> "$GITHUB_PATH"
           echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
 
       - name: Prepare native sources
