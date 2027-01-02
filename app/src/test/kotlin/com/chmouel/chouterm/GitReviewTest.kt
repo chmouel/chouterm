@@ -19,7 +19,7 @@ import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30], qualifiers = "w412dp-h850dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w412dp-h850dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GitReviewTest {
     @get:Rule val compose = createEmptyComposeRule()
