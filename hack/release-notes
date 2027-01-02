@@ -19,17 +19,31 @@ COMPARE = f"https://github.com/{REPO}/compare"
 MODEL = os.environ.get("CHOUTERM_RELEASE_NOTES_MODEL", "enmaas/rits/thinkingmachines/Inkling-2-Small")
 STABLE = re.compile(r"v(\d{8})(?:\.([1-9]\d?))?$")
 COMMIT = re.compile(r"^(?P<type>[A-Za-z]+)(\([^)]*\))?(?P<bang>!)?: (?P<subject>.+)$")
-BREAKING = re.compile(r"^BREAKING[ -]CHANGE:\s*", re.MULTILINE)
+BREAKING = re.compile(r"^BREAKING[ -]CHANGE:\s*(.+)", re.MULTILINE)
+TRAILER = re.compile(r"^(?:Signed-off-by|Co-authored-by|Reviewed-by|Acked-by|Tested-by|Change-Id):\s+.*$", re.IGNORECASE)
 BULLET = re.compile(r"^\s*[-*] \S", re.MULTILINE)
 FENCE = re.compile(r"^```[A-Za-z0-9_-]*\n(.*)\n```$", re.DOTALL)
+APP_PREFIXES = ("app/", "native/")
+DIFF_PATHSPECS = ("app/src/main", "native/src", ":(exclude)app/src/main/res/drawable/*")
+MAX_COMMIT_DIFF = 3500
+MAX_TOTAL_DIFF = 24000
 SECTIONS = [("feat", "What's new"), ("fix", "Fixes"), ("perf", "Performance")]
 POLISH_SYSTEM = (
-    "You write release notes for ChouTerm, an Android SSH terminal app. "
-    "Rewrite the draft notes the user provides as polished, user-facing Markdown release notes. "
-    "Stay factual: never invent features, fixes or details that are not in the draft. "
-    "Keep the same sections (Breaking changes / What's new / Fixes / Performance), dropping empty ones. "
-    "Group related items, remove duplicates, one short line per item. "
-    "No preamble, no sign-off, no title, no code fences: output only the Markdown body."
+    "You write detailed, user-facing release notes for ChouTerm, an Android SSH terminal app. "
+    "Use the provided commit summaries, commit bodies, and code diff excerpts to write clear, "
+    "informative Markdown release notes. "
+    "Stay strictly factual: never invent features, settings, UI labels, or behaviors that are not "
+    "supported by the provided context. "
+    "Structure the output with:\n"
+    "- `### Highlights`: 1-3 concise bullets spotlighting the biggest user-facing changes in this release "
+    "(omit this section if the release only has 1-2 small changes).\n"
+    "- `### Breaking changes`, `### What's new`, `### Fixes`, `### Performance`: include only non-empty sections.\n"
+    "Group closely related commits into a single cohesive bullet instead of listing implementation steps separately. "
+    "Format each bullet with a **bold lead-in title** followed by 1-2 concrete sentences explaining what changed "
+    "and how it helps or works for the user. "
+    "Translate internal class/file names into plain user-facing language, and skip internal test, CI, or "
+    "packaging details unless they directly affect users. "
+    "No preamble, no sign-off, no top-level title, no code fences: output only the Markdown body."
 )
 
 
@@ -57,43 +71,145 @@ def previous_stable_tag(exclude=None, cwd=None):
 
 
 def commits(prev, cwd=None):
-    log = git("log", "--no-merges", "--format=%s%x00%b%x00", f"{prev}..HEAD" if prev else "HEAD", cwd=cwd)
-    items = log.split("\x00")
-    for i in range(0, len(items) - 1, 2):
-        subject, body = items[i].strip(), items[i + 1]
-        if subject:
-            yield subject, body
+    log = subprocess.check_output(
+        ["git", "log", "--no-merges", "--name-only",
+         "--format=%x1e%H%x1f%s%x1f%b%x1f",
+         f"{prev}..HEAD" if prev else "HEAD"],
+        cwd=cwd or ROOT,
+        text=True,
+    )
+    for record in log.split("\x1e"):
+        if not record:
+            continue
+        parts = record.split("\x1f", 3)
+        if len(parts) < 4:
+            continue
+        sha, subject, body, raw_files = parts
+        subject = subject.strip()
+        if not subject:
+            continue
+        files = [line.strip() for line in raw_files.splitlines() if line.strip()]
+        yield sha.strip(), subject, body, files
+
+
+def is_app_commit(files):
+    return not files or any(path.startswith(APP_PREFIXES) for path in files)
+
+
+def clean_body(body):
+    paragraphs, current = [], []
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current:
+                paragraphs.append(" ".join(current))
+                current = []
+            continue
+        if TRAILER.match(line):
+            continue
+        breaking_match = BREAKING.match(line)
+        if breaking_match:
+            if current:
+                paragraphs.append(" ".join(current))
+                current = []
+            paragraphs.append(breaking_match.group(1).strip())
+            continue
+        current.append(line)
+    if current:
+        paragraphs.append(" ".join(current))
+    return "\n\n".join(paragraphs)
 
 
 def collect(prev, cwd=None):
     breaking, grouped = [], {title: [] for _, title in SECTIONS}
-    for subject, body in commits(prev, cwd=cwd):
+    for sha, subject, body, files in commits(prev, cwd=cwd):
         match = COMMIT.match(subject)
         if not match:
+            continue
+        if not is_app_commit(files):
             continue
         text = match["subject"].strip()
         if not text:
             continue
         text = text[0].upper() + text[1:]
+        item = {
+            "sha": sha,
+            "subject": text,
+            "body": clean_body(body),
+            "files": [f for f in files if f.startswith(APP_PREFIXES)],
+        }
         if match["bang"] or BREAKING.search(body):
-            breaking.append(text)
+            breaking.append(item)
             continue
         for type_, title in SECTIONS:
             if match["type"].lower() == type_:
-                grouped[title].append(text)
+                grouped[title].append(item)
                 break
     return breaking, grouped
+
+
+def format_draft_item(item):
+    if not item["body"]:
+        return f"- {item['subject']}"
+    first_para = item["body"].split("\n\n", 1)[0]
+    return f"- **{item['subject']}** — {first_para}"
 
 
 def draft(prev, cwd=None):
     breaking, grouped = collect(prev, cwd=cwd)
     parts = []
     if breaking:
-        parts.append("### Breaking changes\n" + "\n".join(f"- {item}" for item in breaking))
+        parts.append("### Breaking changes\n" + "\n".join(format_draft_item(i) for i in breaking))
     for _, title in SECTIONS:
         if grouped[title]:
-            parts.append(f"### {title}\n" + "\n".join(f"- {item}" for item in grouped[title]))
+            parts.append(f"### {title}\n" + "\n".join(format_draft_item(i) for i in grouped[title]))
     return "\n\n".join(parts) + "\n" if parts else ""
+
+
+def commit_diff(sha, limit, cwd=None):
+    if not sha or limit <= 0:
+        return ""
+    try:
+        diff = git("show", "--format=", "-U1", sha, "--", *DIFF_PATHSPECS, cwd=cwd)
+    except subprocess.CalledProcessError:
+        return ""
+    if not diff:
+        return ""
+    if len(diff) <= limit:
+        return diff
+    cut = diff.rfind("\n", 0, limit)
+    if cut <= 0:
+        cut = limit
+    return diff[:cut] + "\n... [truncated]"
+
+
+def polish_context(prev, cwd=None):
+    breaking, grouped = collect(prev, cwd=cwd)
+    sections = []
+    if breaking:
+        sections.append(("Breaking changes", breaking))
+    for _, title in SECTIONS:
+        if grouped[title]:
+            sections.append((title, grouped[title]))
+    if not sections:
+        return ""
+    remaining = MAX_TOTAL_DIFF
+    parts = []
+    for title, items in sections:
+        block = [f"## {title}"]
+        for item in items:
+            entry = [f"### {item['subject']}"]
+            if item["body"]:
+                entry.append(f"Commit message:\n{item['body']}")
+            if item["files"]:
+                entry.append("Files: " + ", ".join(item["files"]))
+            diff = commit_diff(item["sha"], min(MAX_COMMIT_DIFF, remaining), cwd=cwd)
+            if diff:
+                remaining -= len(diff)
+                entry.append(f"Diff excerpt:\n{diff}")
+            block.append("\n".join(entry))
+        parts.append("\n\n".join(block))
+    return "\n\n".join(parts) + "\n"
 
 
 def compare_line(prev, version):
@@ -114,18 +230,19 @@ def clean_polished(output):
     return text + "\n"
 
 
-def polish(text, cwd=None):
+def polish(text, context=None, cwd=None):
     pi = shutil.which("pi")
     if not pi:
         print("pi not found; using the draft notes.", file=sys.stderr)
         return text
+    prompt_input = f"Release commit context:\n\n{context}" if context else f"Draft release notes:\n\n{text}"
     try:
         result = subprocess.run(
             [pi, "-p", "--no-tools", "--no-session", "--no-context-files",
              "--no-extensions", "--no-skills", "--no-mcp",
              "--model", MODEL, "--system-prompt", POLISH_SYSTEM],
-            input=f"Draft release notes:\n\n{text}", cwd=cwd or ROOT,
-            capture_output=True, text=True, timeout=90)
+            input=prompt_input, cwd=cwd or ROOT,
+            capture_output=True, text=True, timeout=120)
         cleaned = clean_polished(result.stdout) if result.returncode == 0 else None
         if cleaned:
             return cleaned
@@ -158,7 +275,7 @@ def main():
         print("No user-facing changes found since the last stable tag.", file=sys.stderr)
         return 1
     if not args.no_polish:
-        text = polish(text)
+        text = polish(text, context=polish_context(prev))
     if not args.no_compare:
         link = compare_line(prev, args.version)
         if link:

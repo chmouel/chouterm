@@ -145,12 +145,49 @@ class ReleaseNotesTest(unittest.TestCase):
             )
 
             body = release_notes["draft"]("v20261228.10", cwd=repo)
-            self.assertIn("### Breaking changes\n- Footer breaking\n- Drop old config", body)
+            self.assertIn("### Breaking changes\n- **Footer breaking** — Details\n- Drop old config", body)
             self.assertIn("### What's new\n- Save passphrase\n- Nightly only", body)
             self.assertIn("### Fixes\n- Keep focus", body)
             self.assertIn("### Performance\n- Faster rendering", body)
             self.assertNotIn("Mention BREAKING CHANGE", body)
             self.assertNotIn("Full changelog", body)
+
+    def test_filters_non_app_commits_and_builds_polish_context(self):
+        with tempfile.TemporaryDirectory() as repo:
+            git = self._init_repo(repo)
+            git("commit", "-qm", "feat: initial", "--allow-empty")
+            git("tag", "v20261228")
+
+            # Tooling-only commit should be omitted from user-facing notes.
+            Path(repo, "hack").mkdir()
+            Path(repo, "hack/release-helper").write_text("echo ok\n")
+            git("add", "hack/release-helper")
+            git("commit", "-qm", "feat: add release helper")
+
+            # App commit with body + trailer + code + drawable XML.
+            code_file = Path(repo, "app/src/main/kotlin/Foo.kt")
+            code_file.parent.mkdir(parents=True)
+            code_file.write_text("fun greet() = \"hello\"\n")
+            icon_file = Path(repo, "app/src/main/res/drawable/icon.xml")
+            icon_file.parent.mkdir(parents=True)
+            icon_file.write_text("<vector/>\n")
+            git("add", "app")
+            git("commit", "-qm", "feat: add greeting",
+                "-m", "Show a greeting banner.\n\nSigned-off-by: Dev <dev@example.org>")
+
+            body = release_notes["draft"]("v20261228", cwd=repo)
+            self.assertIn("- **Add greeting** — Show a greeting banner.", body)
+            self.assertNotIn("Add release helper", body)
+            self.assertNotIn("Signed-off-by", body)
+
+            context = release_notes["polish_context"]("v20261228", cwd=repo)
+            self.assertIn("## What's new", context)
+            self.assertIn("### Add greeting", context)
+            self.assertIn("Show a greeting banner.", context)
+            self.assertIn("app/src/main/kotlin/Foo.kt", context)
+            self.assertIn("fun greet()", context)
+            self.assertNotIn("<vector/>", context)
+            self.assertNotIn("Add release helper", context)
 
     def test_draft_returns_empty_when_only_internal_commits(self):
         with tempfile.TemporaryDirectory() as repo:
@@ -171,11 +208,12 @@ class ReleaseNotesTest(unittest.TestCase):
         draft_text = "### Fixes\n- Keep focus\n"
         err = io.StringIO()
         with mock.patch("shutil.which", return_value="/usr/bin/pi"), \
-             mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(["pi"], 1, "", "auth expired")), \
+             mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(["pi"], 1, "", "auth expired")) as run_mock, \
              redirect_stderr(err):
-            result = release_notes["polish"](draft_text)
+            result = release_notes["polish"](draft_text, context="## Fixes\n### Keep focus\nDiff excerpt:\n+focus()")
         self.assertEqual(result, draft_text)
         self.assertIn("auth expired", err.getvalue())
+        self.assertIn("Diff excerpt:", run_mock.call_args.kwargs["input"])
 
 
 if __name__ == "__main__":
