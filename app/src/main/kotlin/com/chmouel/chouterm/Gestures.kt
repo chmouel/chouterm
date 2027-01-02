@@ -41,7 +41,7 @@ internal enum class TerminalGesture(val label: String, @DrawableRes val image: I
     TwoHorizontal("Two fingers · Left or right", R.drawable.gesture_two_horizontal, GestureAction.Workspace),
     TwoVertical("Two fingers · Up or down", R.drawable.gesture_two_vertical, GestureAction.Host),
     DoubleTap("Double-tap", R.drawable.gesture_double_tap, GestureAction.Wheel),
-    TwoTap("Two-finger tap", R.drawable.gesture_two_tap, GestureAction.Wheel);
+    TwoTap("Two-finger tap", R.drawable.gesture_two_tap, GestureAction.Keyboard);
 
     val actions get() = GestureAction.entries
 

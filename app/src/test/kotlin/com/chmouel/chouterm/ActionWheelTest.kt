@@ -60,11 +60,18 @@ class ActionWheelTest {
         assertNull(wheelBounds(800, 607, 2f, edge, null, 40))
     }
 
+    @Test fun twoFingerTapDefaultsToKeyboardAndDoubleTapKeepsTheWheel() {
+        assertEquals(GestureAction.Keyboard, defaultGestures[TerminalGesture.TwoTap])
+        assertEquals("keyboard", TerminalGesture.TwoTap.default.command(true))
+        assertEquals("wheel", TerminalGesture.DoubleTap.default.command(true))
+    }
+
     private val main = shadowOf(Looper.getMainLooper())
     private fun idle(ms: Long = 80) = main.idleFor(Duration.ofMillis(ms))
     private val actions = mutableListOf<WheelAction>()
     private val edits = mutableListOf<Int>()
     private val navigation = mutableListOf<String>()
+    private val wheelGestures = defaultGestures + (TerminalGesture.TwoTap to GestureAction.Wheel)
 
     private val keys = mutableListOf<KeyAction>()
 
@@ -77,6 +84,7 @@ class ActionWheelTest {
             val session = TerminalSession(Profile("Test", "test", 22, "user", 0))
             session.state.value = ShellState.Active
             val view = TerminalView(activity, session, Appearance(systemFont = true), { 0 }, {}, navigation::add)
+            view.bind(0, false, wheelGestures)
             activity.setContent {
                 Column(Modifier.fillMaxSize().padding(top = 40.dp)) {
                     AndroidView({ view }, Modifier.weight(1f).fillMaxWidth())
@@ -143,7 +151,7 @@ class ActionWheelTest {
         view.bind(0, false, defaultGestures + (TerminalGesture.TwoTap to GestureAction.Host))
         tap(view)
         assertEquals(listOf("next_host"), navigation)
-        view.bind(0, false, defaultGestures)
+        view.bind(0, false, wheelGestures)
         tap(view)
         assertEquals(Offset(195f, 220f), view.wheel!!.bounds.center)
         view.bind(1, false, defaultGestures)
