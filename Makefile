@@ -14,9 +14,12 @@ DEBUG_APK := app/build/outputs/apk/debug/app-debug.apk
 OPTIMIZED_APK := app/build/outputs/apk/optimized/app-optimized.apk
 
 # Resolve once so install and launch use the same phone. Wireless serials can contain spaces.
+# With several phones connected, prefer the local WiFi one: mDNS-discovered serials
+# and IPv4 serials on directly connected LAN ranges. Serials reached through
+# Tailscale/CGNAT (100.64.0.0/10) or public addresses rank lower.
 ifneq ($(filter install run logcat phone,$(MAKECMDGOALS)),)
 ifndef PHONE
-PHONE := $(shell $(ADB) devices | awk -F'\t' '!/^emulator-/ && $$2=="device" {serial=$$1; n++} END {if(n==1) print serial}')
+PHONE := $(shell $(ADB) devices | awk -F'\t' 'function rank(s) { return (s ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)/ || s ~ /\._tcp$$/) ? 0 : 1 } !/^emulator-/ && $$2=="device" { r=rank($$1); cnt[r]++; if (cnt[r]==1) pick[r]=$$1 } END { if (cnt[0]==1) print pick[0]; else if (cnt[0]==0 && cnt[1]==1) print pick[1] }')
 endif
 endif
 export PHONE

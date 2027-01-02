@@ -16,7 +16,10 @@ access. `make clean` keeps the native compiler and download caches.
 ## Running the app
 
 `make run` installs the optimized ARM64 build on the connected phone
-and launches it. Set `PHONE=<serial>` to choose between devices.
+and launches it. With several phones connected it picks the local WiFi
+one (mDNS-discovered or a directly connected LAN address); a phone
+reachable only through Tailscale or another route is used when it is
+the only one connected. Set `PHONE=<serial>` to choose explicitly.
 `make install` skips launch. `make logcat` follows the app's logs.
 
 `make run-bg` starts the debug app on an emulator. Set `AVD` and

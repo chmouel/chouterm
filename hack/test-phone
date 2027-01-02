@@ -2,9 +2,10 @@
 set -euo pipefail
 
 tmp=$(mktemp -d)
-trap 'rm -- "$tmp/adb" "$tmp/trace" "$tmp/errors" && rmdir "$tmp"' EXIT
+trap 'rm -f -- "$tmp/adb" "$tmp/trace" "$tmp/trace.picked" "$tmp/errors" && rmdir "$tmp"' EXIT
 export trace="$tmp/trace"
 export serial='phone (2)._adb-tls-connect._tcp'
+export second='second'
 unset PHONE MAKEFLAGS MAKEOVERRIDES
 cat > "$tmp/adb" <<'ADB'
 #!/usr/bin/env bash
@@ -12,10 +13,11 @@ set -eu
 if [[ $1 == devices ]]; then
     printf 'List of devices attached\nemulator-5554\tdevice\nusb\toffline\n'
     if (( phones >= 1 )); then printf '%s\tdevice\n' "$serial"; fi
-    if (( phones >= 2 )); then printf 'second\tdevice\n'; fi
+    if (( phones >= 2 )); then printf '%s\tdevice\n' "$second"; fi
     exit 0
 fi
-[[ $1 == -s && $2 == "$serial" ]] || exit 1
+[[ $1 == -s && ( $2 == "$serial" || $2 == "$second" ) ]] || exit 1
+printf '%s\n' "$2" > "$trace.picked"
 shift 2
 echo "$*" >> "$trace"
 if [[ $1 == install && -n ${fail_install:-} ]]; then exit 1; fi
@@ -35,7 +37,8 @@ reject_phone() {
 }
 
 phones=0 reject_phone
-phones=2 reject_phone
+phones=2 second='other (3)._adb-tls-connect._tcp' reject_phone
+phones=2 serial='100.122.92.117:5555' second='203.0.113.9:5555' reject_phone
 phones=1 reject_phone PHONE=emulator-5554
 
 phones=1 run_phone
@@ -43,6 +46,21 @@ diff -u - "$trace" <<'EXPECTED'
 assembleOptimized
 install -r app/build/outputs/apk/optimized/app-optimized.apk
 shell am start -n com.chmouel.chouterm/.MainActivity
+EXPECTED
+
+phones=1 serial='100.122.92.117:5555' run_phone
+diff -u - "$trace.picked" <<'EXPECTED'
+100.122.92.117:5555
+EXPECTED
+
+phones=2 second='100.122.92.117:5555' run_phone
+diff -u - "$trace.picked" <<'EXPECTED'
+phone (2)._adb-tls-connect._tcp
+EXPECTED
+
+phones=2 serial='192.168.1.50:5555' second='100.122.92.117:5555' run_phone
+diff -u - "$trace.picked" <<'EXPECTED'
+192.168.1.50:5555
 EXPECTED
 
 phones=2 run_phone PHONE="$serial"
