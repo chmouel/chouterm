@@ -1,5 +1,6 @@
 package com.chmouel.chouterm
 
+import java.util.Base64
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
@@ -13,10 +14,11 @@ class BackupTest {
     private val password = "test only café"
     private val id = UUID.randomUUID().toString()
     private val key = BackupKey(id, "Work", "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n", true)
+    private val snippet = Snippet(UUID.randomUUID().toString(), "Status", "git status", false)
     private val host = Profile("Test 👨‍💻", "example.org", 2222, "tester", 2, encrypted = "localOnly",
         fingerprint = "pin", keyId = id, backend = Backend.Herdr, focus = "last pane", projectsDirectory = "~/personal")
     private val login = host.copy(name = "Shell", id = UUID.randomUUID().toString(), keyId = "", backend = Backend.SSH)
-    private val backup = Backup(listOf(host, login), listOf(key))
+    private val backup = Backup(listOf(host, login), listOf(key), listOf(snippet))
 
     @Test fun saveExplainsShortMissingAndMismatchedPasswords() {
         val valid = "abcdefghijkl"
@@ -38,6 +40,13 @@ class BackupTest {
         assertEquals(key.pem, result.keys.single().pem)
         assertTrue(result.keys.single().needsPassphrase)
         assertEquals(id, result.keys.single().id)
+        assertEquals(listOf(snippet), result.snippets)
+    }
+
+    @Test fun readsLegacyBackupsWithoutSnippets() {
+        val bytes = Base64.getDecoder().decode("Q2hvdVRlcm0xAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGwo8o4v5IFk0vaqA08gnFoNrZ+bJEIWE8ZJXUlxVWWXrQfXPpgVM")
+        val restored = Backup.read(bytes.inputStream(), "legacy backup password")
+        assertTrue(restored.snippets.isEmpty())
     }
 
     @Test fun rexIsDistinctFromHerdrOnTheSameHost() {
@@ -64,6 +73,14 @@ class BackupTest {
         }
     }
 
+    @Test fun refusesInvalidSnippets() {
+        for (invalid in listOf(snippet.copy(id = " "), snippet.copy(title = "bad\ntitle"), snippet.copy(command = ""))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                Backup(emptyList(), emptyList(), listOf(invalid)).encrypt(password)
+            }
+        }
+    }
+
     @Test fun mergeKeepsEditsAndNeverMatchesKeysByNameAlone() {
         val existing = VaultKey("device", "Work", "sealed", source = id)
         val library = Library(hosts = listOf(login.copy(name = "Edited")), keys = listOf(existing))
@@ -74,5 +91,12 @@ class BackupTest {
         assertTrue(conflict.keys.isEmpty())
         assertTrue(conflict.hosts.isEmpty())
         assertEquals(2, backup.missing(Library()).hosts.size)
+    }
+
+    @Test fun mergeKeepsExistingSnippetsAndAddsMissingOnes() {
+        val other = Snippet(UUID.randomUUID().toString(), "Deploy", "./deploy", true)
+        val edited = snippet.copy(command = "edited locally")
+        val missing = Backup(emptyList(), emptyList(), listOf(snippet, other)).missing(Library(snippets = listOf(edited)))
+        assertEquals(listOf(other), missing.snippets)
     }
 }

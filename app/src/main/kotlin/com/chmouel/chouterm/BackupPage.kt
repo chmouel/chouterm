@@ -144,15 +144,16 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                     Text("Existing entries stay unchanged. Check each server’s fingerprint when you reconnect.")
                     pending.hosts.forEach { Text("${it.name} · ${it.user}@${it.endpoint}") }
                     pending.keys.forEach { Text("SSH key · ${it.name}") }
+                    pending.snippets.forEach { Text("Snippet · ${it.title}") }
                     Button(onClick = {
                         runTask("Restore failed. Check the file and try again.") {
                             model.restore(context, pending, requestPin)
                             clear()
-                            message = "Restore complete. Open a host to connect."
+                            message = "Restore complete."
                         }
                     }) { Text("Restore") }
                 } else if (creating || uri != null) {
-                    Text(if (creating) "You’ll need this password to restore your hosts and keys."
+                    Text(if (creating) "You’ll need this password to restore your hosts, snippets, and keys."
                         else "Enter the password you used for this backup.")
                     Field("Backup password", password, Modifier.focusRequester(first),
                         type = KeyboardType.Password, reveal = true,
@@ -178,23 +179,24 @@ internal fun BackupPage(model: TerminalModel, library: Library, saveFile: (ByteA
                                 }
                                 password = ""
                                 val missing = backup.missing(model.library.value)
-                                if (missing.hosts.isEmpty() && missing.keys.isEmpty()) {
+                                if (missing.hosts.isEmpty() && missing.keys.isEmpty() && missing.snippets.isEmpty()) {
                                     clear()
-                                    message = "Nothing to add. Existing hosts and key names were skipped."
+                                    message = "Nothing to add. Existing hosts, snippets, and key names were skipped."
                                 } else preview = missing
                             }
                         }) { Text("Review backup") }
                     }
                 } else {
-                    Text("Hosts · ${library.hosts.size}     SSH keys · ${library.keys.size}", style = MaterialTheme.typography.titleLarge)
-                    Text("Save an encrypted file with your connections and private keys. Unlock your keys to include them.")
+                    Text("Hosts · ${library.hosts.size}     Snippets · ${library.snippets.size}     SSH keys · ${library.keys.size}",
+                        style = MaterialTheme.typography.titleLarge)
+                    Text("Save an encrypted file with your hosts, snippets, and private keys. Unlock your keys to include them.")
                     Text("Login passwords and key passphrases stay out of the backup.")
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val button = Modifier.weight(1f).fillMaxHeight()
                         val padding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                         Button(modifier = button, contentPadding = padding,
-                            enabled = library.keys.isNotEmpty() || library.hosts.isNotEmpty(),
+                            enabled = library.keys.isNotEmpty() || library.hosts.isNotEmpty() || library.snippets.isNotEmpty(),
                             onClick = { creating = true; message = "" }) {
                             Text("Create backup", textAlign = TextAlign.Center)
                         }

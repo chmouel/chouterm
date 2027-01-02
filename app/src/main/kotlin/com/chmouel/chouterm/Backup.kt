@@ -14,7 +14,11 @@ import org.json.JSONObject
 
 internal class BackupKey(val id: String, val name: String, val pem: String, val needsPassphrase: Boolean)
 
-internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
+internal class Backup(
+    val hosts: List<Profile>,
+    val keys: List<BackupKey>,
+    val snippets: List<Snippet> = emptyList(),
+) {
     fun missing(library: Library): Backup {
         val known = library.keys.map { it.source }.toSet()
         val add = keys.filter { key -> key.id !in known && library.keys.none { it.name.equals(key.name, true) } }
@@ -25,7 +29,8 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
                     it.backend == host.backend && it.name == host.name && it.rexSocket == host.rexSocket)
             }
         }
-        return Backup(connections, add)
+        val savedSnippets = snippets.filter { snippet -> library.snippets.none { it.id == snippet.id } }
+        return Backup(connections, add, savedSnippets)
     }
 
     fun encrypt(password: String): ByteArray {
@@ -33,6 +38,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
             validProjectsDirectory(it.projectsDirectory) &&
             it.rexSocket.none(Char::isISOControl) && (it.rexSocket.isEmpty() || it.rexSocket.startsWith('/')) } &&
             keys.all { validLabel(it.name) })
+        require(snippets.all(::validSnippet) && snippets.map { it.id }.distinct().size == snippets.size)
         val rows = JSONArray(hosts.map {
             JSONObject().put("id", it.id).put("name", it.name).put("address", it.address)
                 .put("user", it.user).put("port", it.port).put("core", it.core).put("rex", it.rex)
@@ -43,7 +49,12 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
             JSONObject().put("id", it.id).put("name", it.name).put("pem", it.pem)
                 .put("protected", it.needsPassphrase)
         })
-        val bytes = JSONObject().put("hosts", rows).put("keys", entries).toString().toByteArray()
+        val savedSnippets = JSONArray(snippets.map {
+            JSONObject().put("id", it.id).put("title", it.title).put("command", it.command)
+                .put("sendEnter", it.sendEnter)
+        })
+        val bytes = JSONObject().put("hosts", rows).put("keys", entries).put("snippets", savedSnippets)
+            .toString().toByteArray()
         try {
             require(bytes.size <= LIMIT - 64)
             val random = SecureRandom()
@@ -57,6 +68,9 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
         private fun validLabel(value: String) = value.isNotBlank() && value.none {
             it.isISOControl() || it.code in 0x202a..0x202e || it.code in 0x2066..0x2069
         }
+
+        private fun validSnippet(snippet: Snippet) = validLabel(snippet.id) && validLabel(snippet.title) &&
+            snippet.command.isNotEmpty()
 
         private fun validAddress(value: String) = validLabel(value) && value.none {
             it.isWhitespace() || it.category == CharCategory.FORMAT || it in "/@"
@@ -109,6 +123,15 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
             }
             val ids = keys.map { it.id }.toSet()
             require(ids.size == keys.size && keys.distinctBy { it.name.lowercase() }.size == keys.size)
+            val snippetsValue = data.opt("snippets")
+            val savedSnippets = if (snippetsValue == null || snippetsValue == JSONObject.NULL) JSONArray()
+                else data.getJSONArray("snippets")
+            val snippets = List(savedSnippets.length()) {
+                with(savedSnippets.getJSONObject(it)) {
+                    Snippet(getString("id"), getString("title"), getString("command"), getBoolean("sendEnter"))
+                }
+            }
+            require(snippets.all(::validSnippet) && snippets.map { it.id }.distinct().size == snippets.size)
             val rows = data.getJSONArray("hosts")
             val hosts = List(rows.length()) {
                 with(rows.getJSONObject(it)) {
@@ -129,7 +152,7 @@ internal class Backup(val hosts: List<Profile>, val keys: List<BackupKey>) {
                 }
             }
             require(hosts.distinctBy { it.id }.size == hosts.size)
-            return Backup(hosts, keys)
+            return Backup(hosts, keys, snippets)
         }
     }
 }
@@ -141,5 +164,5 @@ internal suspend fun exportBackup(context: android.content.Context, library: Lib
     return Backup(library.hosts.map { host ->
         val source = if (host.keyId.isEmpty()) "" else keys.getValue(host.keyId).id
         host.copy(keyId = source, encrypted = "", fingerprint = "", focus = "")
-    }, keys.values.toList())
+    }, keys.values.toList(), library.snippets)
 }

@@ -95,8 +95,9 @@ class PinVaultTest {
         Shadow.extract<ShadowBiometricManager>(manager).setCanAuthenticate(false)
         val model = (app as ChouTermApp).model
         val vault = PinVault(app) { device }
+        val snippet = Snippet("snippet-id", "Status", "git status", false)
         val backup = Backup(emptyList(), listOf(BackupKey("a", "One", "first", true),
-            BackupKey("b", "Two", "second", false)))
+            BackupKey("b", "Two", "second", false)), listOf(snippet))
         var prompts = 0
         model.restore(app, backup) { prompts++; vault.setup(pin) }
         assertEquals(1, prompts)
@@ -104,8 +105,10 @@ class PinVaultTest {
         val restored = store.load()
         assertTrue(restored.keys.all { it.protection == KeyProtection.Pin })
         assertEquals(listOf(true, false), restored.keys.map { it.askPassphrase })
+        assertEquals(listOf(snippet), restored.snippets)
         val exported = exportBackup(app, restored) { vault.unlock(pin) }
         assertEquals(backup.keys.map { it.id to it.pem }, exported.keys.map { it.id to it.pem })
+        assertEquals(listOf(snippet), exported.snippets)
         store.save(Library())
     }
 

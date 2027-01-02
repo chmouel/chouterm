@@ -59,7 +59,7 @@ internal fun Settings(initial: Appearance, save: (Appearance) -> Unit, model: Te
             Link("SSH keys", when (val n = library.keys.size) { 0 -> "None imported"; 1 -> "1 key"; else -> "$n keys" }) {
                 page = "keys"
             }
-            Link("Backup and restore", "Hosts and SSH keys") { page = "backup" }
+            Link("Backup and restore", "Hosts, snippets, and SSH keys") { page = "backup" }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Link("Advanced", "Terminal appearance, scrolling and keyboards") { page = "advanced" }
             Text("ChouTerm $version", Modifier.align(Alignment.CenterHorizontally).padding(16.dp),

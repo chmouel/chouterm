@@ -216,10 +216,11 @@ internal class TerminalModel(app: Application) : AndroidViewModel(app) {
                 writes.withLock {
                     val current = library.value
                     val missing = backup.missing(current.copy(keys = current.keys + added))
-                    check(missing.hosts.size == hosts.size && added.none { key ->
+                    check(missing.hosts.size == hosts.size && missing.snippets.size == backup.snippets.size && added.none { key ->
                         current.keys.any { it.source == key.source || it.name.equals(key.name, true) }
                     })
-                    fun merge(base: Library) = base.copy(hosts = base.hosts + hosts, keys = base.keys + added)
+                    fun merge(base: Library) = base.copy(hosts = base.hosts + hosts, keys = base.keys + added,
+                        snippets = base.snippets + backup.snippets)
                     store.save(merge(current))
                     // Preserve focus or appearance changes made during the disk write.
                     update(merge(library.value))
