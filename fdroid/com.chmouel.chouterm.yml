@@ -14,7 +14,7 @@ Binaries: https://github.com/chmouel/chouterm/releases/download/v%v/chouterm-v%v
 
 Builds: []
 
-AllowedAPKSigningKeys: 394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c6650a94
+AllowedAPKSigningKeys: 333f3f0023165bc0b5c30c989007e7ded38d3393a471d0dc76831aec24c418a6
 
 AutoUpdateMode: None
 UpdateCheckMode: HTTP

@@ -7,7 +7,7 @@ sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 tools="$sdk/build-tools/37.0.0"
 unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
 name="chouterm-v$version.apk"
-cert=394e0413024451b8782c492fee203f9470871e63d6e41088e42af3f7c6650a94
+cert=333f3f0023165bc0b5c30c989007e7ded38d3393a471d0dc76831aec24c418a6
 
 info=$("$tools/aapt2" dump badging "$unsigned")
 [[ $info == "package: name='com.chmouel.chouterm' versionCode='$code' versionName='$version' "* &&
@@ -26,9 +26,9 @@ if [[ ${GITHUB_ACTIONS:-} == true ]]; then
     alias=${CHOUTERM_KEY_ALIAS:?}
     unset CHOUTERM_KEYSTORE_BASE64 CHOUTERM_KEYSTORE_PASSWORD CHOUTERM_KEY_ALIAS
 else
-    pass show android/liseur.keystore.p12 | base64 -d > "$tmp/release.p12"
-    password=$(pass show android/liseur.keystore-password)
-    alias=$(pass show android/liseur.keystore-alias)
+    pass show android/chouterm.upload.p12 | base64 -d > "$tmp/release.p12"
+    password=$(pass show android/chouterm.upload-password)
+    alias=$(pass show android/chouterm.upload-alias)
 fi
 mkdir -p build/release
 printf '%s\n%s\n' "$password" "$password" | "$tools/apksigner" sign \
