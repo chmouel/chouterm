@@ -143,13 +143,21 @@ jobs:
           ORG_GRADLE_PROJECT_choutermVersion: ${{ steps.plan.outputs.version }}
           ORG_GRADLE_PROJECT_choutermCode: ${{ steps.plan.outputs.code }}
         run: |
-          ./gradlew --no-configuration-cache assembleRelease
+          ./gradlew --no-configuration-cache assembleRelease bundleRelease
 
       - if: steps.plan.outputs.version
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-${{ github.run_attempt }}
           path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - if: steps.plan.outputs.version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-aab-${{ github.run_attempt }}
+          path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 7
 
@@ -258,3 +266,63 @@ jobs:
           GITLAB_TOKEN: ${{ secrets.CHOUTERM_GITLAB_TOKEN }}
           VERSION: ${{ inputs.fdroid_version || needs.build.outputs.version }}
         run: hack/release --fdroid-only "$VERSION"
+
+  play:
+    needs: [build, publish]
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'chmouel/chouterm' && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'success' && needs.publish.result == 'success' &&
+      needs.build.outputs.version)
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      CODE: ${{ needs.build.outputs.code }}
+      CERT: 333f3f0023165bc0b5c30c989007e7ded38d3393a471d0dc76831aec24c418a6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-aab-${{ github.run_attempt }}
+          path: .
+      - name: Sign the bundle
+        env:
+          CHOUTERM_KEYSTORE_BASE64: ${{ secrets.CHOUTERM_KEYSTORE_BASE64 }}
+          CHOUTERM_KEYSTORE_PASSWORD: ${{ secrets.CHOUTERM_KEYSTORE_PASSWORD }}
+          CHOUTERM_KEY_ALIAS: ${{ secrets.CHOUTERM_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          printf '%s' "$CHOUTERM_KEYSTORE_BASE64" | base64 -d > "$tmp/release.p12"
+          unsigned=app-release.aab
+          if jarsigner -verify -verbose "$unsigned" 2>&1 | grep -q "jar verified"; then
+            echo "Bundle is already signed." >&2
+            exit 1
+          fi
+          jarsigner -keystore "$tmp/release.p12" -storepass "$CHOUTERM_KEYSTORE_PASSWORD" \
+            -keypass "$CHOUTERM_KEYSTORE_PASSWORD" -signedjar chouterm-release.aab "$unsigned" "$CHOUTERM_KEY_ALIAS"
+          report=$(keytool -printcert -jarfile chouterm-release.aab)
+          digest=$(sed -nE 's/^\s*SHA256: //p' <<<"$report" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if [[ "$digest" != "$CERT" ]]; then
+            echo "Wrong bundle signing certificate." >&2
+            exit 1
+          fi
+          rm -rf "$tmp"
+      - name: Upload to Play internal testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.CHOUTERM_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/play-sa.json"
+          sudo gem install fastlane -v 2.243.1 --no-document
+          cd fastlane
+          SUPPLY_JSON_KEY="$RUNNER_TEMP/play-sa.json" AAB="$GITHUB_WORKSPACE/chouterm-release.aab" fastlane internal
+          rm -f "$RUNNER_TEMP/play-sa.json"

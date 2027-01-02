@@ -1,0 +1,31 @@
+# Google Play uploads only. Nothing here is part of building ChouTerm.
+# The Play release is built and signed by the GitHub release workflow
+# (.github/workflows/nightly.yml): the bundle arrives via the AAB env var,
+# already signed with the Play upload key, and each lane pushes it to a
+# track. Metadata lives in fastlane/metadata/android (written for F-Droid,
+# which supply also reads); the lanes skip it so a release push never
+# silently rewrites the listing.
+
+default_platform(:android)
+
+platform :android do
+  desc "Upload the signed AAB in the AAB env var to the internal testing track"
+  lane :internal do
+    bundle = ENV.fetch("AAB") do
+      UI.user_error!("Set AAB to the signed bundle path")
+    end
+    UI.user_error!("no bundle at #{bundle}") unless File.exist?(bundle)
+
+    upload_to_play_store(
+      track: "internal",
+      aab: bundle,
+      skip_upload_apk: true,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      skip_upload_changelogs: true,
+      release_status: "completed",
+      validate_only: ENV["PLAY_VALIDATE_ONLY"] == "true"
+    )
+  end
+end

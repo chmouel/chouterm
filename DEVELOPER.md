@@ -121,6 +121,16 @@ Signing reads `CHOUTERM_KEYSTORE_BASE64`, `CHOUTERM_KEYSTORE_PASSWORD` and
 API access to `chmouel/fdroiddata`. The signing script checks the package,
 version, native libraries and signing certificate before upload.
 
+CI also builds and signs the release AAB and uploads it to the Play
+internal testing track after every published release (nightly and
+stable). The `play` job in the release workflow signs the bundle with
+the Play upload key from `CHOUTERM_KEYSTORE_BASE64`, verifies the
+certificate and pushes it with `fastlane internal` using the service
+account in `CHOUTERM_PLAY_SERVICE_ACCOUNT_JSON`; both secrets live in
+the `release` environment. Nightlies and stables go to the internal
+track only; promote from the console when a build should leave the
+testers' hands.
+
 The Android listing lives in [fastlane/metadata/android/en-US](fastlane/metadata/android/en-US).
 The listing and README screenshots live in
 `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
