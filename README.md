@@ -8,9 +8,9 @@
 Connect to a server over SSH. If you use [Herdr](https://github.com/herdrdev/herdr-core) or [Rex](docs/rex.md), you can pick up a terminal you left open on your computer. Switching tabs on your phone leaves your desktop where it was.
 
 <p align="center">
-  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
-  <img width="29.4%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/codex.jpg" alt="Agent status and notifications in ChouTerm, with a Codex demo session">
-  <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/workspace-switched.png" alt="Expanded workspaces with Codex, Claude and terminal sessions">
+  <img width="31%" style="vertical-align: top" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="SSH session showing Git status and test results">
+  <img width="29.4%" style="vertical-align: top" src="fastlane/metadata/android/en-US/images/phoneScreenshots/codex.jpg" alt="Agent status and notifications in ChouTerm, with a Codex demo session">
+  <img width="31%" style="vertical-align: top" src="fastlane/metadata/android/en-US/images/phoneScreenshots/workspace-switched.png" alt="Expanded workspaces with Codex, Claude and terminal sessions">
 </p>
 <p align="center">
   <img width="31%" src="fastlane/metadata/android/en-US/images/phoneScreenshots/hints.png" alt="Pick text with Hints: select terminal paths, links and commits using letter labels">
