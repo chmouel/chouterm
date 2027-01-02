@@ -60,6 +60,12 @@ for a run that covers newer code changes, then watches active runs with
 `gh run watch`. Noninteractive invocations fail while required CI is
 missing or running.
 
+Before dispatching a stable release, `hack/release` plans the version and
+runs `hack/verify-reproducible VERSION CODE` locally. The check builds the
+committed revision twice in separate directories and compares the unsigned
+APKs. It keeps both builds on failure for inspection. Nightlies skip this
+check.
+
 The first build of a UTC day uses the date. A release tagged `v20261228`
 could be followed by `v20261228.2-nightly` and then `v20261228.3`.
 Both channels share one counter. Android version codes append the
@@ -71,12 +77,9 @@ the tags and run `./hack/release --dry-run`. This runs the checks and
 uses the signing key in `pass` to write the APK and checksum under
 `build/release/`. It leaves GitHub and the phone untouched.
 
-Stable GitHub releases must pass `hack/verify-reproducible VERSION CODE` before
-signing. It builds the same committed revision in two separate directories,
-compares unsigned APK bytes and saves the verified APK under
-`build/reproducible/`. Failures retain both builds for inspection. Use
-`--working-tree` to check local edits; release CI always checks committed
-source. Nightlies do not run this gate.
+Use `hack/verify-reproducible VERSION CODE --working-tree` to check local
+edits. Stable releases run the check against committed source before the
+workflow starts.
 
 CI uses the verified Java and Zig downloads in `hack/prepare-release-tools`.
 The F-Droid recipe uses the installed JDK 21, verified Zig, Rust from

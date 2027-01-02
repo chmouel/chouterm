@@ -118,6 +118,13 @@ def generate_local_notes(channel, root=None, runner=subprocess.run):
     return notes.stdout
 
 
+def verify_reproducibility(version, code, nightly=False, runner=subprocess.run):
+    if nightly:
+        return
+    print(f"Checking reproducibility for stable release v{version}...", flush=True)
+    runner(["hack/verify-reproducible", version, code], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nightly", action="store_true", help="publish a GitHub prerelease")
@@ -154,10 +161,19 @@ def main():
     if remote != output("git", "rev-parse", "HEAD"):
         parser.error("local main and GitHub main differ")
     require_green_ci(remote)
+    release_version = None
+    release_code = None
+    if not args.nightly:
+        subprocess.run(["git", "fetch", "--tags", "--quiet"], check=True)
+        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        release_version, release_code = plan(output("git", "tag", "--list", "v*").splitlines(),
+                                             today, False, False)
+        verify_reproducibility(release_version, release_code)
     channel = "nightly" if args.nightly else "release"
     command = ["gh", "workflow", "run", "nightly.yml", "--repo", REPO,
                "--ref", "main", "-f", f"channel={channel}"]
     if not args.nightly:
+        command += ["-f", f"version={release_version}", "-f", f"code={release_code}"]
         notes = generate_local_notes(channel)
         if notes:
             command += ["-f", f"notes={notes}"]

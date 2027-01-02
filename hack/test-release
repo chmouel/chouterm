@@ -13,10 +13,19 @@ release = runpy.run_path(str(Path(__file__).with_name("release")))
 plan = release["plan"]
 generate_local_notes = release["generate_local_notes"]
 require_green_ci = release["require_green_ci"]
+verify_reproducibility = release["verify_reproducibility"]
 release_notes = runpy.run_path(str(Path(__file__).with_name("release-notes")))
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_reproducibility_runs_for_stable_and_skips_nightly(self):
+        runner = mock.Mock()
+        with redirect_stdout(io.StringIO()):
+            verify_reproducibility("20261228.2", "2026122802", runner=runner)
+            verify_reproducibility("20261228-nightly", "2026122803", nightly=True, runner=runner)
+        runner.assert_called_once_with(
+            ["hack/verify-reproducible", "20261228.2", "2026122802"], check=True)
+
     def test_require_green_ci_waits_for_run_and_watches_it_interactively(self):
         sha = "a" * 40
         prior_sha = "b" * 40
