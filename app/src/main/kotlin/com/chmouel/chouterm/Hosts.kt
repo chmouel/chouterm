@@ -265,9 +265,9 @@ internal class Hosts(private val context: Context) {
                 val action = gestures?.optString(gesture.name)
                 gesture.actions.find { it.name == action } ?: gesture.default
             },
-            List((wheel?.length() ?: 6).coerceIn(6, 12)) { index ->
+            List((wheel?.length() ?: defaultWheel.size).coerceIn(6, 12)) { index ->
                 parseWheelAction(wheel?.opt(index), defaultWheel[index % defaultWheel.size])
-            }, hosts.mapNotNull { host ->
+            }.takeUnless { it == previousDefaultWheel } ?: defaultWheel, hosts.mapNotNull { host ->
                 data.optJSONObject("hostStyles")?.optJSONObject(host.id)?.let { host.id to it.display() }
             }.toMap(), parseAgentShortcuts(data.optJSONObject("agentShortcuts")))
     }

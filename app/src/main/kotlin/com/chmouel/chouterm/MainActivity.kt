@@ -694,6 +694,7 @@ private fun Workspace(model: TerminalModel, resumed: Boolean, requestNotificatio
                 } else when (builtin) {
                     WheelBuiltin.NewTab -> model.navigate(current, "new_tab")
                     WheelBuiltin.Workspaces -> openJump()
+                    WheelBuiltin.NewWorkspace -> if (core?.canCreateWorkspace == true) naming = true
                     WheelBuiltin.Search -> searching = true
                     WheelBuiltin.CopyOutput -> view.copyLastOutput()
                     WheelBuiltin.Upload -> pickFile(UploadSource.Files, target)

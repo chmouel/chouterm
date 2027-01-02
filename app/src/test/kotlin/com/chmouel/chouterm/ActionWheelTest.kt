@@ -91,7 +91,10 @@ class ActionWheelTest {
                     TerminalKeyboard(KeyboardLayout.default, emptyList(), view, hostColors[0], false, keys::add)
                 }
                 view.wheel?.let { request ->
-                    ActionWheel(view, request, defaultWheel, hostColors[0], { it != WheelAction.Upload },
+                    // Pinned 6-slot layout: slot angles are position-sensitive.
+                    val wheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction(WheelBuiltin.GitChanges),
+                        WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
+                    ActionWheel(view, request, wheel, hostColors[0], { it != WheelAction.Upload },
                         { edits.add(it) }, { actions.add(it) })
                 }
             }

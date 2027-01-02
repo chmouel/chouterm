@@ -5,6 +5,7 @@ import org.json.JSONObject
 internal enum class WheelBuiltin(val label: String, val icon: String) {
     NewTab("New tab", "M7 3H17Q21 3 21 7V17Q21 21 17 21H7Q3 21 3 17V7Q3 3 7 3Z M8 12H16 M12 8V16"),
     Workspaces("Workspaces", stack),
+    NewWorkspace("New workspace", keyIcon("new_workspace")!!),
     Search("Search", search),
     CopyOutput("Copy output", "M6 7H14Q17 7 17 10V19Q17 22 14 22H6Q3 22 3 19V10Q3 7 6 7Z " +
         "M7 7V5Q7 2 10 2H18Q21 2 21 5V14Q21 17 18 17H17"),
@@ -26,6 +27,7 @@ internal enum class WheelBuiltin(val label: String, val icon: String) {
 
     fun available(layout: CoreLayout?, shellCount: Int, uploading: Boolean) = when (this) {
         NewTab -> layout == null || layout.shared
+        NewWorkspace -> layout?.canCreateWorkspace == true
         Upload -> !uploading
         NextTab -> (layout?.tabs?.size ?: shellCount) > 1
         NextPane -> layout != null && layout.tabs.any { it.id == layout.focus?.tab && it.panes.size > 1 }
@@ -60,6 +62,7 @@ internal data class WheelAction(val builtin: WheelBuiltin? = null, val key: Tool
     companion object {
         val NewTab = WheelAction(WheelBuiltin.NewTab)
         val Workspaces = WheelAction(WheelBuiltin.Workspaces)
+        val NewWorkspace = WheelAction(WheelBuiltin.NewWorkspace)
         val Search = WheelAction(WheelBuiltin.Search)
         val CopyOutput = WheelAction(WheelBuiltin.CopyOutput)
         val Upload = WheelAction(WheelBuiltin.Upload)
@@ -106,7 +109,10 @@ internal fun parseWheelAction(value: Any?, fallback: WheelAction): WheelAction =
     }
 } catch (_: Exception) { fallback }
 
-internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction(WheelBuiltin.GitChanges),
+internal val previousDefaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction(WheelBuiltin.GitChanges),
+    WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
+
+internal val defaultWheel = listOf(WheelAction.NewTab, WheelAction.Workspaces, WheelAction.NewWorkspace, WheelAction(WheelBuiltin.GitChanges),
     WheelAction.CopyOutput, WheelAction.Upload, WheelAction.Hosts)
 
 internal val sshDefaultWheel = listOf(WheelAction.NewTab, WheelAction.Keyboard, WheelAction(WheelBuiltin.GitChanges),
