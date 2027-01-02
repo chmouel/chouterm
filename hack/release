@@ -40,6 +40,20 @@ def plan(tags, today, nightly, scheduled):
     return version, f"{today}{sequence:02d}"
 
 
+def require_green_ci(sha):
+    result = subprocess.run(["gh", "api", f"repos/{REPO}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=1"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"Could not query CI runs for {sha}: {result.stderr.strip()}")
+    runs = json.loads(result.stdout).get("workflow_runs", [])
+    if not runs:
+        raise SystemExit(f"No CI run found for main commit {sha[:12]}; wait for CI to pass on https://github.com/{REPO}/actions before releasing.")
+    run = runs[0]
+    if run.get("status") != "completed":
+        raise SystemExit(f"CI is still {run.get('status')} for {sha[:12]} ({run.get('html_url')}); wait for it to pass before releasing.")
+    if run.get("conclusion") != "success":
+        raise SystemExit(f"CI did not pass for {sha[:12]} (conclusion: {run.get('conclusion')}): {run.get('html_url')}")
+
 def generate_local_notes(channel, root=None, runner=subprocess.run):
     cwd = root or Path(__file__).resolve().parents[1]
     try:
@@ -101,6 +115,7 @@ def main():
     remote = output("gh", "api", f"repos/{REPO}/commits/main", "--jq", ".sha")
     if remote != output("git", "rev-parse", "HEAD"):
         parser.error("local main and GitHub main differ")
+    require_green_ci(remote)
     channel = "nightly" if args.nightly else "release"
     command = ["gh", "workflow", "run", "nightly.yml", "--repo", REPO,
                "--ref", "main", "-f", f"channel={channel}"]

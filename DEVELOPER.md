@@ -49,6 +49,14 @@ publish a signed APK and its SHA-256 checksum. `make nightly` forces a
 prerelease. Both commands use the GitHub CLI. The scheduled job checks
 for app and build changes at 03:17 UTC each day.
 
+Tests and lint run in the CI workflow (`.github/workflows/ci.yml`) on
+pushes and pull requests to `main`, where `make check` covers the phone
+selection tests, Rust and JVM tests, Android lint and both local builds.
+Before dispatching the release workflow, `hack/release` requires the CI
+run for the exact `main` commit to have completed with a successful
+conclusion; nightlies included. If no run exists or CI is still running,
+it aborts with a link to the Actions page.
+
 The first build of a UTC day uses the date. A release tagged `v20261228`
 could be followed by `v20261228.2-nightly` and then `v20261228.3`.
 Both channels share one counter. Android version codes append the

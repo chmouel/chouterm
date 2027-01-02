@@ -74,23 +74,6 @@ jobs:
         id: cache-keys
         run: |
           echo "rust=$(rustc -vV | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import re
-          from pathlib import Path
-
-          sdks = set()
-          for test in Path("app/src/test").rglob("*.kt"):
-              for config in re.findall(r"sdk\s*=\s*\[([\d,\s]+)\]", test.read_text()):
-                  sdks.update(int(sdk) for sdk in config.split(",") if sdk.strip())
-          print("robolectric-sdks=" + "-".join(map(str, sorted(sdks))))
-          PY
-
-      - name: Cache Robolectric android-all artifacts
-        if: steps.plan.outputs.version
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-${{ steps.cache-keys.outputs.robolectric-sdks }}
 
       - name: Cache Cargo registry
         if: steps.plan.outputs.version
@@ -126,14 +109,13 @@ jobs:
         if: steps.plan.outputs.version
         run: hack/build-native prepare
 
-      - name: Test, lint and build
+      - name: Build
         if: steps.plan.outputs.version
         env:
           ORG_GRADLE_PROJECT_choutermVersion: ${{ steps.plan.outputs.version }}
           ORG_GRADLE_PROJECT_choutermCode: ${{ steps.plan.outputs.code }}
         run: |
-          make test-phone test-release test-native
-          ./gradlew --no-configuration-cache testDebugUnitTest lintRelease assembleRelease
+          ./gradlew --no-configuration-cache assembleRelease
 
       - name: Verify stable release reproducibility
         if: steps.plan.outputs.version && !endsWith(steps.plan.outputs.version, '-nightly')

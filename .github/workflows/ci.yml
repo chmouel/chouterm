@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v5
+        with:
+          distribution: temurin
+          java-version: "17.0.21.1+2"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Select pinned Rust
+        run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+
+      - name: Compute cache keys
+        id: cache-keys
+        run: |
+          echo "rust=$(rustc -vV | sha256sum | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re
+          from pathlib import Path
+
+          sdks = set()
+          for test in Path("app/src/test").rglob("*.kt"):
+              for config in re.findall(r"sdk\s*=\s*\[([\d,\s]+)\]", test.read_text()):
+                  sdks.update(int(sdk) for sdk in config.split(",") if sdk.strip())
+          print("robolectric-sdks=" + "-".join(map(str, sorted(sdks))))
+          PY
+
+      - name: Cache Robolectric android-all artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-${{ steps.cache-keys.outputs.robolectric-sdks }}
+
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: Cache native builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/native
+            native/target
+          key: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/ci.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-${{ hashFiles('native/build.rs', 'native/src/**', 'native/vendor/**') }}
+          restore-keys: native-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-keys.outputs.rust }}-${{ hashFiles('.github/workflows/ci.yml', 'hack/build-native', 'native/Cargo.lock', 'native/**/Cargo.toml') }}-
+
+      - name: Install Android and native toolchains
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0" "ndk;27.1.12297006"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          sudo apt-get update
+          sudo apt-get install -y libclang-18-dev python3-yaml
+          hack/prepare-release-tools "$RUNNER_TEMP/chouterm-tools"
+          echo "$RUNNER_TEMP/chouterm-tools/zig" >> "$GITHUB_PATH"
+          echo "LIBCLANG_PATH=/usr/lib/llvm-18/lib" >> "$GITHUB_ENV"
+
+      - name: Prepare native sources
+        run: hack/build-native prepare
+
+      - name: Check
+        run: make check
