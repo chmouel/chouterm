@@ -1,10 +1,20 @@
 package com.chmouel.chouterm
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -97,8 +107,38 @@ internal fun AgentShortcutMenu(agent: AgentMark, open: Boolean, dismiss: () -> U
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             AgentIcon(agent, Modifier.size(20.dp))
             Text(agent.label, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleSmall)
-            IconButton(onClick = { dismiss(); customize() }) {
-                Glyph(R.drawable.ic_edit, "Customize ${agent.label} shortcuts")
+            val customizeShape = RoundedCornerShape(12.dp)
+            OutlinedIconButton(onClick = { dismiss(); customize() },
+                modifier = Modifier.semantics { contentDescription = "Customize ${agent.label} shortcuts" },
+                shape = customizeShape,
+                colors = IconButtonDefaults.outlinedIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                val outline = MaterialTheme.colorScheme.onSurfaceVariant
+                val active = MaterialTheme.colorScheme.primary
+                val keyFill = MaterialTheme.colorScheme.surfaceContainerHighest
+                Canvas(Modifier.size(24.dp)) {
+                    val edge = 6.5.dp.toPx()
+                    val gap = 2.5.dp.toPx()
+                    val grid = edge * 2 + gap
+                    val x = (size.width - grid) / 2
+                    val y = (size.height - grid) / 2
+                    val radius = CornerRadius(1.5.dp.toPx())
+                    for (row in 0..1) for (column in 0..1) {
+                        if (row == 1 && column == 1) continue
+                        val topLeft = Offset(x + column * (edge + gap), y + row * (edge + gap))
+                        drawRoundRect(keyFill, topLeft, Size(edge, edge), radius)
+                        val inset = 0.5.dp.toPx()
+                        drawRoundRect(outline, topLeft + Offset(inset, inset),
+                            Size(edge - inset * 2, edge - inset * 2), radius,
+                            style = Stroke(1.dp.toPx()))
+                    }
+
+                    val pencilStart = Offset(x + edge + gap + 0.6.dp.toPx(), y + edge * 2 + gap - 0.5.dp.toPx())
+                    val pencilEnd = Offset(x + edge * 2 + gap - 0.6.dp.toPx(), y + edge + gap + 0.5.dp.toPx())
+                    drawLine(keyFill, pencilStart, pencilEnd, strokeWidth = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(active, pencilStart, pencilEnd, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                }
             }
         }
         if (shortcuts.commands.isNotEmpty()) {
